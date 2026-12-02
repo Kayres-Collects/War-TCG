@@ -1,0 +1,176 @@
+rules_version = '2';
+
+// Paste into Firebase Console → Firestore Database → Rules (or deploy with the Firebase CLI).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function myUsername() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.username;
+    }
+    function shareOf(code) {
+      return get(/databases/$(database)/documents/shares/$(code)).data;
+    }
+    // A share code that belongs to `owner` and hasn't expired or been stopped.
+    function liveShareFor(owner, code) {
+      return exists(/databases/$(database)/documents/shares/$(code))
+        && shareOf(code).owner == owner
+        && request.time < shareOf(code).expiresAt;
+    }
+    function grantPath(owner) {
+      return /databases/$(database)/documents/users/$(owner)/grants/$(request.auth.uid);
+    }
+    // The signed-in user redeemed one of `owner`'s share codes and it's still live.
+    function viewerAllowed(owner) {
+      return signedIn()
+        && exists(grantPath(owner))
+        && liveShareFor(owner, get(grantPath(owner)).data.code);
+    }
+
+    // usernames/{lowercaseName} → { uid }. Reserves a name so no two players share one.
+    match /usernames/{name} {
+      allow read: if true;
+      allow create: if request.auth != null
+        && name.matches('^[a-z0-9_]{3,20}$')
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        // A player may only claim one name, and only together with creating their profile.
+        && !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == name;
+      allow update, delete: if false;
+    }
+
+    // users/{uid} → public player profile.
+    match /users/{uid} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['username', 'usernameLower', 'displayName', 'photoURL', 'berries', 'createdAt'])
+        && request.resource.data.username is string
+        && request.resource.data.usernameLower == request.resource.data.username.lower()
+        && request.resource.data.berries == 0
+        && request.resource.data.createdAt == request.time
+        && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.usernameLower)).data.uid == uid;
+      // Players can tweak cosmetic fields only; username and berries are locked.
+      allow update: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'photoURL']);
+      allow delete: if false;
+    }
+
+    // users/{uid}/filters/{id} → a player's saved card-database filters (private).
+    match /users/{uid}/filters/{filterId} {
+      allow read, delete: if request.auth != null && request.auth.uid == uid;
+      allow create: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'keywords', 'colors', 'categories', 'alts', 'createdAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 40
+        && request.resource.data.keywords is list
+        && request.resource.data.keywords.size() <= 20
+        && request.resource.data.colors is list
+        && request.resource.data.categories is list
+        && request.resource.data.alts is bool
+        && request.resource.data.createdAt == request.time;
+      allow update: if false;
+    }
+
+    // users/{uid}/sections/{id} → one storage location (drawer, binder…) and the cards in it (private).
+    // items is a map of entryKey → small JSON string describing that card entry.
+    match /users/{uid}/sections/{sectionId} {
+      function validSection() {
+        return request.resource.data.keys().hasOnly(['name', 'order', 'items', 'createdAt'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 40
+          && request.resource.data.order is number
+          && request.resource.data.items is map
+          && request.resource.data.items.size() <= 7000;
+      }
+      allow read, delete: if request.auth != null && request.auth.uid == uid;
+      // Friends with a live share code can read the sections that code covers.
+      allow get: if viewerAllowed(uid)
+        && sectionId in shareOf(get(grantPath(uid)).data.code).sectionIds;
+      allow create: if request.auth != null && request.auth.uid == uid
+        && validSection()
+        && request.resource.data.createdAt == request.time;
+      allow update: if request.auth != null && request.auth.uid == uid
+        && validSection()
+        && request.resource.data.createdAt == resource.data.createdAt;
+    }
+  
+    // shares/{code} → a temporary, read-only link to some of a player's inventory sections.
+    match /shares/{code} {
+      allow get: if signedIn();
+      allow list, delete: if signedIn() && resource.data.owner == request.auth.uid;
+      allow create: if signedIn()
+        && code.matches('^[A-HJ-NP-Z2-9]{6}$')
+        && request.resource.data.keys().hasOnly(['owner', 'ownerName', 'sectionIds', 'expiresAt', 'createdAt'])
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.ownerName == myUsername()
+        && request.resource.data.sectionIds is list
+        && request.resource.data.sectionIds.size() > 0
+        && request.resource.data.sectionIds.size() <= 50
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        // 24 hours max (plus a few minutes of slack for phone clocks).
+        && request.resource.data.expiresAt <= request.time + duration.value(1445, 'm');
+      allow update: if false;
+    }
+
+    // users/{owner}/grants/{viewerUid} → which share code a friend redeemed (checked by the rules above).
+    match /users/{uid}/grants/{viewerId} {
+      allow read, delete: if signedIn() && (request.auth.uid == uid || request.auth.uid == viewerId);
+      allow create, update: if signedIn()
+        && request.auth.uid == viewerId
+        && viewerId != uid
+        && request.resource.data.keys().hasOnly(['code', 'at'])
+        && request.resource.data.code is string
+        && request.resource.data.at == request.time
+        && liveShareFor(uid, request.resource.data.code);
+    }
+
+    // users/{owner}/requests/{id} → "I'm interested in these cards" from a friend viewing a share.
+    match /users/{uid}/requests/{requestId} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow create: if signedIn()
+        && request.auth.uid != uid
+        && request.resource.data.keys().hasOnly(['fromUid', 'fromName', 'code', 'items', 'read', 'createdAt'])
+        && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.fromName == myUsername()
+        && request.resource.data.read == false
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.items is list
+        && request.resource.data.items.size() > 0
+        && request.resource.data.items.size() <= 200
+        && viewerAllowed(uid)
+        && request.resource.data.code == get(grantPath(uid)).data.code;
+    }
+  
+    // users/{uid}/decks/{id} → a deck list: leader card id + { cardId: copies } (private).
+    match /users/{uid}/decks/{deckId} {
+      function validDeck() {
+        return request.resource.data.keys().hasOnly(['name', 'leader', 'cards', 'createdAt', 'updatedAt'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 40
+          && request.resource.data.leader is string
+          && request.resource.data.leader.size() <= 20
+          && request.resource.data.cards is map
+          && request.resource.data.cards.size() <= 100
+          && request.resource.data.updatedAt == request.time;
+      }
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid && validDeck()
+        && request.resource.data.createdAt == request.time;
+      allow update: if signedIn() && request.auth.uid == uid && validDeck()
+        && request.resource.data.createdAt == resource.data.createdAt;
+    }
+  }
+}

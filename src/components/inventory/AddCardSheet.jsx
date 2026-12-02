@@ -1,0 +1,163 @@
+import { useDeferredValue, useMemo, useState } from 'react';
+import { ChevronLeft, Search, Sparkles } from 'lucide-react';
+import Sheet from '../Sheet';
+import { useCardDb } from '../../hooks/useCardDb';
+import { useInventory } from '../../inventory/context';
+import { matchesSearch } from '../../lib/cardFilter';
+import { CONDITIONS, VARIANTS, today } from '../../lib/inventory';
+import { ErrorNote, PrimaryButton } from '../auth/fields';
+import { ChoicePills, FieldLabel, ItemThumb, QtyStepper, SectionPicker } from './parts';
+
+function CardPicker({ onPick }) {
+  const { cards } = useCardDb();
+  const [text, setText] = useState('');
+  const q = useDeferredValue(text.trim().toLowerCase());
+  const results = useMemo(() => (q.length < 2 ? [] : cards.filter((c) => matchesSearch(c, q)).slice(0, 40)), [cards, q]);
+
+  return (
+    <div className="space-y-3 pt-2">
+      <h2 className="text-center text-2xl font-black tracking-tight">Add cards</h2>
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+        <input
+          autoFocus
+          type="search"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="Card name or number (OP15-029)"
+          className="w-full rounded-2xl bg-ink-800/90 py-3 pl-11 pr-4 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
+        />
+      </div>
+      {q.length < 2 ? (
+        <p className="py-6 text-center text-sm text-zinc-500">Start typing to find a card.</p>
+      ) : results.length === 0 ? (
+        <p className="py-6 text-center text-sm text-zinc-500">No cards match “{text}”.</p>
+      ) : (
+        <ul className="divide-y divide-white/5 overflow-hidden rounded-2xl bg-ink-850 ring-1 ring-white/10">
+          {results.map((c) => (
+            <li key={c.uid}>
+              <button type="button" onClick={() => onPick(c)} className="flex w-full items-center gap-3 p-2.5 text-left active:bg-ink-700">
+                <ItemThumb card={c} className="aspect-[63/88] w-10 shrink-0" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-bold">{c.name}</span>
+                  <span className="flex items-center gap-1.5 text-xs text-zinc-500">
+                    <span className="font-bold text-blood-400">{c.id}</span>
+                    {c.rarity}
+                    {c.isAlt && (
+                      <span className="flex items-center gap-0.5 text-amber-300">
+                        <Sparkles className="h-3 w-3" /> Alt art
+                      </span>
+                    )}
+                  </span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+export default function AddCardSheet({ initialCard = null, defaultSectionId = '', onClose }) {
+  const inv = useInventory();
+  const [card, setCard] = useState(initialCard);
+  const [qty, setQty] = useState(1);
+  const [variant, setVariant] = useState('Normal');
+  const [cond, setCond] = useState('Near Mint');
+  const [target, setTarget] = useState({
+    sectionId: defaultSectionId || inv.sections[0]?.id || '',
+    newName: inv.sections.length ? '' : 'My Collection'
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [added, setAdded] = useState('');
+
+  const owned = card ? inv.ownedByCard.get(card.id) ?? 0 : 0;
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!target.sectionId && !target.newName.trim()) return setError('Name the new section first.');
+    setBusy(true);
+    setError('');
+    try {
+      const sectionId = target.sectionId || (await inv.createSection(target.newName));
+      await inv.addItem(sectionId, {
+        card: card.id,
+        num: card.baseId,
+        name: card.name,
+        variant,
+        cond,
+        grade: '',
+        qty,
+        price: 0,
+        cost: 0,
+        added: today(),
+        notes: ''
+      });
+      const name = target.sectionId ? inv.sections.find((s) => s.id === target.sectionId)?.name : target.newName;
+      setAdded(`Added ${qty} × ${card.name} to ${name}`);
+      setTarget({ sectionId, newName: '' });
+      setQty(1);
+      if (!initialCard) setCard(null);
+    } catch (err) {
+      setError(err.code === 'inventory/too-large' ? err.message : 'Couldn’t add that card. Check your connection and try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet label="Add to inventory" onClose={onClose}>
+      {added && (
+        <p className="mb-3 mt-8 rounded-2xl bg-emerald-500/10 px-4 py-2.5 text-center text-sm font-semibold text-emerald-300 ring-1 ring-emerald-500/30 animate-fade-in">
+          ✓ {added}
+        </p>
+      )}
+      {!card ? (
+        <CardPicker onPick={(c) => { setCard(c); setAdded(''); }} />
+      ) : (
+        <form onSubmit={submit} className="space-y-5 pt-2">
+          <div className="flex items-center gap-4">
+            <ItemThumb card={card} className="aspect-[63/88] w-20 shrink-0 shadow-xl shadow-black/60" />
+            <div className="min-w-0">
+              {!initialCard && (
+                <button type="button" onClick={() => setCard(null)} className="mb-1 flex items-center gap-0.5 text-xs font-bold text-blood-400">
+                  <ChevronLeft className="h-3.5 w-3.5" /> Pick a different card
+                </button>
+              )}
+              <p className="text-xs font-bold text-blood-400">{card.id}</p>
+              <h2 className="truncate text-xl font-black tracking-tight">{card.name}</h2>
+              <p className="text-xs text-zinc-500">
+                {card.rarity}
+                {owned > 0 && <span className="text-zinc-300"> · You own {owned}</span>}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between">
+            <FieldLabel>Quantity</FieldLabel>
+            <QtyStepper value={qty} onChange={setQty} />
+          </div>
+          <div>
+            <FieldLabel>Variant</FieldLabel>
+            <ChoicePills options={VARIANTS} value={variant} onChange={setVariant} />
+          </div>
+          <div>
+            <FieldLabel>Condition</FieldLabel>
+            <ChoicePills options={CONDITIONS.map((c) => ({ value: c.name, label: c.short }))} value={cond} onChange={setCond} />
+          </div>
+          <div>
+            <FieldLabel>Section</FieldLabel>
+            <SectionPicker sections={inv.sections} value={target} onChange={setTarget} />
+          </div>
+
+          <ErrorNote>{error}</ErrorNote>
+          <PrimaryButton type="submit" loading={busy}>
+            Add {qty} to inventory
+          </PrimaryButton>
+        </form>
+      )}
+    </Sheet>
+  );
+}

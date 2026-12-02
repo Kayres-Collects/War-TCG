@@ -1,0 +1,11 @@
+export default function Splash() {
+  return (
+    <div className="grid min-h-dvh place-items-center">
+      <img
+        src={`${import.meta.env.BASE_URL}logo.webp`}
+        alt="War TCG"
+        className="h-20 w-20 animate-pulse object-contain drop-shadow-[0_8px_30px_rgba(239,43,45,0.55)]"
+      />
+    </div>
+  );
+}
