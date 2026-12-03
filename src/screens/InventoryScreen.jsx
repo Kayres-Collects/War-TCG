@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, ArrowUpDown, Download, FileUp, FolderPlus, KeyRound, Pencil, Plus, Search, Share2, X } from 'lucide-react';
+import { Archive, ArrowUpDown, ChevronDown, MapPin, Download, FileUp, FolderPlus, KeyRound, Plus, Search, Share2, X } from 'lucide-react';
 import { useCardDb } from '../hooks/useCardDb';
 import { useInventory } from '../inventory/context';
 import { buildCardIndex, conditionShort, inventoryToCsv, money } from '../lib/inventory';
@@ -7,6 +7,7 @@ import AddCardSheet from '../components/inventory/AddCardSheet';
 import ImportSheet from '../components/inventory/ImportSheet';
 import ItemSheet from '../components/inventory/ItemSheet';
 import SectionSheet from '../components/inventory/SectionSheet';
+import LocationSheet from '../components/inventory/LocationSheet';
 import ShareSheet from '../components/share/ShareSheet';
 import EnterCodeSheet from '../components/share/EnterCodeSheet';
 import { ItemThumb, QtyStepper } from '../components/inventory/parts';
@@ -54,7 +55,7 @@ function ActionButton({ icon: Icon, children, primary, ...props }) {
   );
 }
 
-function InventoryBody({ inv, index, packs, setSheet, selected, setSelected }) {
+function InventoryBody({ inv, index, packs, setSheet, selected }) {
   const [text, setText] = useState('');
   const q = useDeferredValue(text.trim().toLowerCase());
   const [sort, setSort] = useState('set');
@@ -62,7 +63,6 @@ function InventoryBody({ inv, index, packs, setSheet, selected, setSelected }) {
   const sentinel = useRef(null);
 
   const section = inv.sections.find((s) => s.id === selected) ?? null;
-  const activeId = section ? section.id : 'all';
 
   const scoped = useMemo(() => {
     const list = section ? [section] : inv.sections;
@@ -117,10 +117,6 @@ function InventoryBody({ inv, index, packs, setSheet, selected, setSelected }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
-  const pick = (id) => {
-    setSelected(id);
-    setVisible(PAGE);
-  };
 
   if (!inv.loaded) {
     return (
@@ -172,32 +168,18 @@ function InventoryBody({ inv, index, packs, setSheet, selected, setSelected }) {
         <Stat label="Value" value={money(stats.value)} />
       </div>
 
-      <div className="-mx-3 flex items-center gap-2 overflow-x-auto no-scrollbar px-3">
-        {[{ id: 'all', name: 'All' }, ...inv.sections].map((s) => {
-          const active = activeId === s.id;
-          const count = s.id === 'all' ? null : s.items.reduce((n, i) => n + i.qty, 0);
-          return (
-            <button
-              key={s.id}
-              onClick={() => (active && s.id !== 'all' ? setSheet({ type: 'section', section: s }) : pick(s.id))}
-              className={`flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold ring-1 transition active:scale-95 ${
-                active ? 'bg-white text-ink-900 ring-white' : 'bg-ink-800 text-zinc-300 ring-white/10'
-              }`}
-            >
-              {s.name}
-              {count !== null && <span className={active ? 'text-zinc-500' : 'text-zinc-500'}>{count.toLocaleString()}</span>}
-              {active && s.id !== 'all' && <Pencil className="h-3 w-3 text-zinc-500" />}
-            </button>
-          );
-        })}
-        <button
-          onClick={() => setSheet({ type: 'section', section: null })}
-          aria-label="New section"
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ink-800 text-blood-300 ring-1 ring-white/10 active:scale-95"
-        >
-          <Plus className="h-4 w-4" />
-        </button>
-      </div>
+      <button
+        onClick={() => setSheet({ type: 'location' })}
+        aria-label={`Location: ${section ? section.name : 'All'}. Change location`}
+        className="flex w-full items-center gap-3 rounded-2xl bg-ink-850 px-4 py-3 text-left ring-1 ring-white/10 transition active:scale-[0.99]"
+      >
+        <MapPin className="h-5 w-5 shrink-0 text-blood-400" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-500">Location</span>
+          <span className="block truncate text-base font-black">{section ? section.name : 'All locations'}</span>
+        </span>
+        <ChevronDown className="h-5 w-5 shrink-0 text-zinc-400" />
+      </button>
 
       <div className="grid grid-cols-[1fr_auto_auto] gap-2">
         <ActionButton icon={Plus} primary onClick={() => setSheet({ type: 'add' })}>
@@ -327,6 +309,16 @@ export default function InventoryScreen() {
       {sheet?.type === 'add' && <AddCardSheet defaultSectionId={selectedSection?.id} onClose={() => setSheet(null)} />}
       {sheet?.type === 'import' && <ImportSheet index={index} onClose={() => setSheet(null)} />}
       {sheet?.type === 'share' && <ShareSheet onClose={() => setSheet(null)} />}
+      {sheet?.type === 'location' && (
+        <LocationSheet
+          sections={inv.sections}
+          selected={selected}
+          onSelect={(id) => setSelected(id)}
+          onEdit={(section) => setSheet({ type: 'section', section })}
+          onCreate={() => setSheet({ type: 'section', section: null })}
+          onClose={() => setSheet(null)}
+        />
+      )}
       {sheet?.type === 'code' && <EnterCodeSheet onClose={() => setSheet(null)} />}
       {sheet?.type === 'section' && (
         <SectionSheet section={sheet.section} onClose={() => setSheet(null)} onCreated={onCreated} />
@@ -341,13 +333,13 @@ export default function InventoryScreen() {
   return (
     <>
       <InventoryBody
+        key={selected}
         inv={inv}
         index={index}
         packs={packs}
         sheet={sheet}
         setSheet={setSheet}
         selected={selected}
-        setSelected={setSelected}
       />
       {sheets}
     </>

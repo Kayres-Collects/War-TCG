@@ -17,6 +17,10 @@ import { useAuth } from '../auth/context';
 import { MAX_ITEMS_PER_SECTION, decodeItem, encodeItem, itemKey } from '../lib/inventory';
 import { InventoryContext } from './context';
 
+// Natural alphanumeric order: "Drawer 2" before "Drawer 10".
+const sectionCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const bySectionName = (a, b) => sectionCollator.compare(a.name, b.name);
+
 const fail = (message) => Object.assign(new Error(message), { code: 'inventory/too-large' });
 
 // Each section (drawer, binder, box…) is one document: users/{uid}/sections/{id}
@@ -45,6 +49,7 @@ export default function InventoryProvider({ children }) {
                 .filter(Boolean)
             };
           })
+          .sort(bySectionName)
         }),
       () => setState({ uid, loaded: true, sections: [] })
     );

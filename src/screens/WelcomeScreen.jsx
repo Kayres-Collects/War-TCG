@@ -4,6 +4,7 @@ import { useAuth } from '../auth/context';
 import CardWallRow from '../components/CardWallRow';
 import AuthSheet from '../components/auth/AuthSheet';
 import { clearPendingShare } from '../share/pendingShare';
+import { closeGame } from '../play/pendingGame';
 
 const SHOWCASE_RARITIES = new Set(['Leader', 'SuperRare', 'SecretRare', 'Special', 'TreasureRare']);
 // Speeds in px/second; slightly different so the rows drift against each other.
@@ -19,7 +20,7 @@ function shuffle(list) {
   return a;
 }
 
-export default function WelcomeScreen({ shareInvite = false }) {
+export default function WelcomeScreen({ invite = null }) {
   const { cards } = useCardDb();
   const { continueAsGuest, redirectError } = useAuth();
   const [sheet, setSheet] = useState(null);
@@ -69,13 +70,15 @@ export default function WelcomeScreen({ shareInvite = false }) {
           Every One Piece card, your decks, and tournaments, all in your pocket.
         </p>
 
-        {shareInvite && (
+        {invite && (
           <div className="mx-auto mt-4 max-w-sm rounded-2xl bg-blood-500/10 px-4 py-3 text-sm text-zinc-200 ring-1 ring-blood-500/30 animate-fade-in">
             <p>
-              <span className="font-bold text-white">A friend shared their inventory with you.</span> Log in or create an
-              account to see it.
+              <span className="font-bold text-white">
+                {invite === 'game' ? 'You’ve been invited to a game.' : 'A friend shared their inventory with you.'}
+              </span>{' '}
+              Log in or create an account to {invite === 'game' ? 'join' : 'see it'}.
             </p>
-            <button onClick={clearPendingShare} className="mt-1 text-xs font-bold text-zinc-400">
+            <button onClick={() => (invite === 'game' ? closeGame() : clearPendingShare())} className="mt-1 text-xs font-bold text-zinc-400">
               Not now
             </button>
           </div>

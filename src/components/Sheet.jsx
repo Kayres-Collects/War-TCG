@@ -6,8 +6,10 @@ import { X } from 'lucide-react';
 const openSheets = [];
 
 // Bottom sheet on phones, centered dialog on wider screens. Animates out before calling onClose.
-export default function Sheet({ label, onClose, children, glow = true }) {
-  const [closing, setClosing] = useState(false);
+// closeNow lets the parent trigger the close animation (e.g. after picking an option).
+export default function Sheet({ label, onClose, children, glow = true, closeNow = false }) {
+  const [closingSelf, setClosing] = useState(false);
+  const closing = closingSelf || closeNow;
   const id = useId();
 
   useEffect(() => {

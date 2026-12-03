@@ -2,14 +2,14 @@ import { useState } from 'react';
 import { Minus, Package, Plus } from 'lucide-react';
 import CardImage from '../CardImage';
 
-export function QtyStepper({ value, onChange, min = 1, max = 9999, size = 'md' }) {
+export function QtyStepper({ value, onChange, min = 1, max = 9999, step = 1, size = 'md' }) {
   const big = size === 'md';
   const btn = `grid place-items-center rounded-full bg-ink-700 text-white ring-1 ring-white/10 transition active:scale-90 disabled:opacity-30 ${
     big ? 'h-10 w-10' : 'h-8 w-8'
   }`;
   return (
     <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-      <button type="button" aria-label="Decrease" className={btn} disabled={value <= min} onClick={() => onChange(value - 1)}>
+      <button type="button" aria-label="Decrease" className={btn} disabled={value <= min} onClick={() => onChange(Math.max(min, value - step))}>
         <Minus className="h-4 w-4" />
       </button>
       {big ? (
@@ -25,7 +25,7 @@ export function QtyStepper({ value, onChange, min = 1, max = 9999, size = 'md' }
       ) : (
         <span className="min-w-7 text-center text-sm font-black tabular-nums">{value}</span>
       )}
-      <button type="button" aria-label="Increase" className={btn} disabled={value >= max} onClick={() => onChange(Math.min(max, value + 1))}>
+      <button type="button" aria-label="Increase" className={btn} disabled={value >= max} onClick={() => onChange(Math.min(max, value + step))}>
         <Plus className="h-4 w-4" />
       </button>
     </div>

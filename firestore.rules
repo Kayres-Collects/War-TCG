@@ -172,5 +172,123 @@ service cloud.firestore {
       allow update: if signedIn() && request.auth.uid == uid && validDeck()
         && request.resource.data.createdAt == resource.data.createdAt;
     }
+  
+    // ---- Play: hosted games ----
+    function gameOf(code) {
+      return get(/databases/$(database)/documents/games/$(code)).data;
+    }
+
+    // games/{code} → settings + (after start) frozen roster, seed, deck pool. Only the host writes it.
+    match /games/{code} {
+      allow get: if signedIn();
+      allow create: if signedIn()
+        && code.matches('^[A-HJ-NP-Z2-9]{6}$')
+        && request.resource.data.keys().hasOnly(['host', 'hostName', 'settings', 'status', 'createdAt'])
+        && request.resource.data.host == request.auth.uid
+        && request.resource.data.hostName == myUsername()
+        && request.resource.data.status == 'lobby'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.settings.keys().hasOnly(['maxPlayers', 'tables', 'mode', 'decks', 'bestOf', 'swissRounds',
+             'doubleElim', 'leaderElim', 'kothTarget', 'longDraft', 'movieChoose', 'loserSpins', 'matchMinutes', 'overtimeMinutes'])
+        && request.resource.data.settings.maxPlayers is int
+        && request.resource.data.settings.maxPlayers >= 2
+        && request.resource.data.settings.maxPlayers <= 64
+        && request.resource.data.settings.tables is int
+        && request.resource.data.settings.tables >= 1
+        && request.resource.data.settings.tables <= 32
+        && request.resource.data.settings.mode in ['bracket', 'swiss', 'koth', 'life', 'movie', 'casual']
+        && request.resource.data.settings.decks in ['own', 'pool']
+        && request.resource.data.settings.bestOf in [1, 3]
+        && request.resource.data.settings.matchMinutes is int
+        && request.resource.data.settings.matchMinutes >= 0
+        && request.resource.data.settings.matchMinutes <= 180;
+      allow update: if signedIn() && resource.data.host == request.auth.uid
+        && request.resource.data.host == resource.data.host
+        && request.resource.data.hostName == resource.data.hostName
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.status in ['lobby', 'running', 'done'];
+      allow delete: if signedIn() && resource.data.host == request.auth.uid;
+
+      // games/{code}/players/{uid} → a player's entry and chosen deck(s), editable only in the lobby.
+      match /players/{playerId} {
+        allow read: if signedIn();
+        allow create, update: if signedIn()
+          && request.auth.uid == playerId
+          && gameOf(code).status == 'lobby'
+          && request.resource.data.keys().hasOnly(['name', 'decks', 'movies', 'joinedAt'])
+          && request.resource.data.name == myUsername()
+          && request.resource.data.decks is list
+          && request.resource.data.decks.size() <= 20
+          && (!('movies' in request.resource.data) || (request.resource.data.movies is list && request.resource.data.movies.size() <= 200))
+          && request.resource.data.joinedAt is timestamp;
+        allow delete: if signedIn()
+          && ((request.auth.uid == playerId && gameOf(code).status == 'lobby') || gameOf(code).host == request.auth.uid);
+      }
+
+      // games/{code}/results/{matchId} → a match result. A player reports, their opponent confirms;
+      // the host can set or clear any result. Clients ignore results that don't match the real pairing.
+      match /results/{matchId} {
+        function validResult() {
+          let d = request.resource.data;
+          let g = gameOf(code);
+          return g.status == 'running'
+            && d.keys().hasOnly(['a', 'b', 'winner', 'score', 'reporter', 'confirmed', 'confirmedBy', 'at'])
+            && d.a != d.b
+            && d.a in g.rosterUids
+            && d.b in g.rosterUids
+            && d.winner in [d.a, d.b]
+            && d.score is string
+            && d.score.size() <= 5
+            && d.confirmed is bool
+            && d.at == request.time;
+        }
+        function isHost() {
+          return gameOf(code).host == request.auth.uid;
+        }
+        function inMatch() {
+          return request.auth.uid in [request.resource.data.a, request.resource.data.b];
+        }
+        function isReport() {
+          return request.resource.data.reporter == request.auth.uid
+            && request.resource.data.confirmed == false
+            && request.resource.data.confirmedBy == null;
+        }
+        allow read: if signedIn();
+        allow create: if signedIn() && validResult() && (isHost() || (inMatch() && isReport()));
+        allow update: if signedIn() && validResult() && (
+          isHost()
+          || (inMatch()
+            && resource.data.confirmed == false
+            && request.resource.data.a == resource.data.a
+            && request.resource.data.b == resource.data.b
+            && (isReport()
+              || (resource.data.reporter != request.auth.uid
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['confirmed', 'confirmedBy', 'at'])
+                && request.resource.data.confirmed == true
+                && request.resource.data.confirmedBy == request.auth.uid))));
+        allow delete: if signedIn() && isHost();
+      }
+
+      // games/{code}/actions/{id} → Movie Night picks, wheel spins, and lock-ins. Clients only honor actions from
+      // the right player (e.g. only the spinner's spin counts), so the rules just check who's writing.
+      match /actions/{actionId} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && gameOf(code).status == 'running'
+          && (request.auth.uid in gameOf(code).rosterUids || gameOf(code).host == request.auth.uid)
+          && request.resource.data.keys().hasOnly(['uid', 'type', 'round', 'data', 'at'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.type in ['pick', 'spin', 'lock']
+          && request.resource.data.round is int
+          && request.resource.data.data is map
+          && request.resource.data.at == request.time;
+        allow delete: if signedIn() && gameOf(code).host == request.auth.uid;
+      }
+    }
+
+    // users/{uid}/games/{code} → games this player hosted or joined (for the Play tab list).
+    match /users/{uid}/games/{code} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
   }
 }

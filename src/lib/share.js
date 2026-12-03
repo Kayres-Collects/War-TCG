@@ -21,7 +21,7 @@ export const SHARE_HOURS = [1, 6, 24];
 export const normalizeCode = (raw) => (raw ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, CODE_LENGTH);
 export const isValidCode = (code) => new RegExp(`^[${ALPHABET}]{${CODE_LENGTH}}$`).test(code);
 
-const randomCode = () => {
+export const randomCode = () => {
   const bytes = crypto.getRandomValues(new Uint8Array(CODE_LENGTH));
   return [...bytes].map((b) => ALPHABET[b % ALPHABET.length]).join('');
 };

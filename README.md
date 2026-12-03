@@ -65,3 +65,14 @@ cards sharing a color with the Leader, plus Leader-specific rules parsed from th
 Tap a card to add it; the builder enforces 50 cards and 4 copies per card number (alt arts count together) and autosaves to
 `users/{uid}/decks/{id}`. The Deck view shows legality, cost curve, type counts, and how many of each card you own in your inventory.
 The official ban/restricted list isn't in the card data, so it isn't checked.
+
+## Play (hosted games)
+
+The center **Play** tab hosts in-person events. **Host** sets players, tables, mode (Tournament, Deck Pool, 1v1), bracket
+(single elim, double elim, Swiss), and Bo1/Bo3, then shares a join code / QR / `?g=CODE` link. Players **Join**, pick a deck
+(or several for a Deck Pool; unfinished decks warn but are allowed), and the host starts.
+
+Pairings, table seating, pool deck assignments, and standings are computed identically on every phone by `src/lib/play.js`
+from the frozen roster, a random seed, and confirmed results, so nothing needs a server. One player reports a result and the
+opponent confirms; the host can enter, change, or clear any result and drop players.
+Data: `games/{code}` (host-written), `games/{code}/players/{uid}`, `games/{code}/results/{matchId}`, and `users/{uid}/games/{code}`.

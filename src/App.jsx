@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Layers, Trophy, Coins, X, SlidersHorizontal, Archive, Bell } from 'lucide-react';
+import { Search, Layers, Swords, Coins, X, SlidersHorizontal, Archive, Bell } from 'lucide-react';
 import { useCardDb } from './hooks/useCardDb';
 import { useAuth } from './auth/context';
 import Avatar from './components/auth/Avatar';
@@ -12,6 +12,9 @@ import InventoryScreen from './screens/InventoryScreen';
 import DecksScreen from './screens/DecksScreen';
 import DeckBuilder from './screens/DeckBuilder';
 import { useDecks } from './hooks/useDecks';
+import PlayScreen from './screens/PlayScreen';
+import GameView from './screens/GameView';
+import { closeGame, useOpenGame } from './play/pendingGame';
 import SharedInventoryView from './screens/SharedInventoryView';
 import RequestsSheet from './components/share/RequestsSheet';
 import { useShareRequests } from './hooks/useShareRequests';
@@ -33,8 +36,8 @@ const PRIORITY_COUNT = 9;
 const TABS = [
   { id: 'cards', label: 'Cards', icon: Search, blurb: '' },
   { id: 'inventory', label: 'Inventory', icon: Archive, blurb: '' },
+  { id: 'play', label: 'Play', icon: Swords, blurb: '' },
   { id: 'decks', label: 'Decks', icon: Layers, blurb: 'Build, save, and share decklists.' },
-  { id: 'play', label: 'Tourney', icon: Trophy, blurb: 'Brackets, pairings, and live standings.' },
   { id: 'bounties', label: 'Bounties', icon: Coins, blurb: 'Earn Berries and climb the wanted board.' }
 ];
 
@@ -111,6 +114,7 @@ export default function App() {
   const shareRequests = useShareRequests();
   const pendingShare = usePendingShare();
   const decksApi = useDecks();
+  const openGameCode = useOpenGame();
   const [openDeckId, setOpenDeckId] = useState(null);
   const openDeck = decksApi.decks.find((d) => d.id === openDeckId) ?? null;
 
@@ -331,6 +335,8 @@ export default function App() {
           </>
         ) : activeTab === 'inventory' ? (
           <InventoryScreen />
+        ) : activeTab === 'play' ? (
+          <PlayScreen />
         ) : activeTab === 'decks' ? (
           <DecksScreen decksApi={decksApi} onOpen={setOpenDeckId} />
         ) : (
@@ -361,6 +367,8 @@ export default function App() {
       {openDeck && !isGuest && (
         <DeckBuilder key={openDeck.id} deck={openDeck} decksApi={decksApi} onClose={() => setOpenDeckId(null)} />
       )}
+
+      {openGameCode && !isGuest && <GameView key={openGameCode} code={openGameCode} onClose={closeGame} />}
 
       {pendingShare && !isGuest && <SharedInventoryView key={pendingShare} code={pendingShare} onClose={clearPendingShare} />}
 

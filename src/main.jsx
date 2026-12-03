@@ -5,8 +5,10 @@ import AuthProvider from './auth/AuthProvider.jsx'
 import Root from './Root.jsx'
 import { registerSW } from 'virtual:pwa-register'
 import { captureShareFromUrl } from './share/pendingShare'
+import { captureGameFromUrl } from './play/pendingGame'
 
 captureShareFromUrl()
+captureGameFromUrl()
 
 // Reload into the newest deploy as soon as it's available, and re-check
 // whenever the installed app is brought back to the foreground.
