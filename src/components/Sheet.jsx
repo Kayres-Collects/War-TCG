@@ -5,12 +5,19 @@ import { X } from 'lucide-react';
 // Open sheets, newest last: Escape closes only the top one, and page scroll stays locked until all are closed.
 const openSheets = [];
 
+const SIZE_CLS = {
+  md: 'max-w-md lg:max-w-lg',
+  lg: 'max-w-md lg:max-w-2xl',
+  xl: 'max-w-md lg:max-w-3xl'
+};
+
 // Bottom sheet on phones, centered dialog on wider screens. Animates out before calling onClose.
 // closeNow lets the parent trigger the close animation (e.g. after picking an option).
-export default function Sheet({ label, onClose, children, glow = true, closeNow = false }) {
+export default function Sheet({ label, onClose, children, glow = true, accent = 'red', size = 'md', closeNow = false }) {
   const [closingSelf, setClosing] = useState(false);
   const closing = closingSelf || closeNow;
   const id = useId();
+  const blue = accent === 'blue';
 
   useEffect(() => {
     if (!closing) return;
@@ -43,12 +50,20 @@ export default function Sheet({ label, onClose, children, glow = true, closeNow 
         aria-modal="true"
         aria-label={label}
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain no-scrollbar rounded-t-[28px] sm:rounded-[28px] bg-ink-900 ring-1 ring-white/10 shadow-[0_-20px_60px_-10px_rgba(200,20,28,0.35)] transition-transform duration-200 ease-in ${
+        className={`relative w-full ${SIZE_CLS[size] ?? SIZE_CLS.md} max-h-[92dvh] lg:max-h-[86dvh] overflow-y-auto overscroll-contain no-scrollbar rounded-t-[28px] sm:rounded-[28px] bg-ink-900 ring-1 ring-white/10 transition-transform duration-200 ease-in ${
+          blue ? 'shadow-[0_-20px_60px_-10px_rgba(37,99,235,0.35)]' : 'shadow-[0_-20px_60px_-10px_rgba(200,20,28,0.35)]'
+        } ${
           closing ? 'translate-y-full sm:translate-y-8' : 'animate-sheet-up'
         }`}
       >
         {glow && (
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-[radial-gradient(70%_100%_at_50%_0%,rgba(239,43,45,0.35),transparent_70%)]" />
+          <div
+            className={`pointer-events-none absolute inset-x-0 top-0 h-72 ${
+              blue
+                ? 'bg-[radial-gradient(70%_100%_at_50%_0%,rgba(56,189,248,0.3),transparent_70%)]'
+                : 'bg-[radial-gradient(70%_100%_at_50%_0%,rgba(239,43,45,0.35),transparent_70%)]'
+            }`}
+          />
         )}
 
         <div className="sticky top-0 z-10 flex items-center justify-between px-5 pt-3 pb-2">

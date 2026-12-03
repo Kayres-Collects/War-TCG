@@ -31,8 +31,8 @@ function Shell({ title, subtitle, onClose, right, children }) {
   return (
     <div className="fixed inset-0 z-[45] overflow-y-auto overscroll-contain bg-ink-900 animate-fade-in" role="dialog" aria-label={title}>
       <header className="glass sticky top-0 z-20 border-b border-white/5 pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex max-w-4xl items-center gap-2 px-3 py-2.5">
-          <button type="button" onClick={onClose} aria-label="Back" className="rounded-full p-1.5 text-zinc-300 active:scale-90 transition">
+        <div className="mx-auto flex max-w-4xl lg:max-w-6xl items-center gap-2 px-3 lg:px-6 py-2.5">
+          <button type="button" onClick={onClose} aria-label="Back" className="rounded-full p-1.5 text-zinc-300 hover:bg-white/5 active:scale-90 transition">
             <ChevronLeft className="h-6 w-6" />
           </button>
           <div className="min-w-0 flex-1">
@@ -42,7 +42,7 @@ function Shell({ title, subtitle, onClose, right, children }) {
           {right}
         </div>
       </header>
-      <div className="mx-auto max-w-4xl space-y-4 px-3 pb-[max(8rem,calc(env(safe-area-inset-bottom)+7rem))] pt-4">{children}</div>
+      <div className="mx-auto max-w-4xl lg:max-w-6xl space-y-4 px-3 lg:px-6 pb-[max(8rem,calc(env(safe-area-inset-bottom)+7rem))] pt-4 lg:pt-6">{children}</div>
     </div>
   );
 }

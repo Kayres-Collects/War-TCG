@@ -1,6 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Search, Layers, Swords, Coins, Archive, Bell } from 'lucide-react';
 import { useCardDb } from './hooks/useCardDb';
+import { formatCompactPrice, getCardPrice, usePrices } from './hooks/usePrices';
 import { useAuth } from './auth/context';
 import Avatar from './components/auth/Avatar';
 import AccountSheet from './components/auth/AccountSheet';
@@ -60,27 +61,35 @@ function Logo() {
   );
 }
 
-function CardGrid({ cards, onSelect }) {
+function CardGrid({ cards, prices, onSelect }) {
   return (
-    <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2.5 sm:gap-3">
-      {cards.map((card, i) => (
-        <button
-          key={card.uid}
-          onClick={() => onSelect(card)}
-          style={{ animationDelay: `${(i % PAGE_SIZE) * 12}ms` }}
-          className="group relative aspect-[63/88] rounded-xl text-left animate-rise transition-transform duration-200 ease-smooth active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-blood-500"
-        >
-          <CardImage
-            card={card}
-            priority={i < PRIORITY_COUNT}
-            className="absolute inset-0 rounded-xl ring-1 ring-white/10 shadow-lg shadow-black/50"
-          />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 rounded-b-xl bg-gradient-to-t from-black via-black/70 to-transparent px-1.5 pb-1.5 pt-6">
-            <p className="text-[9px] font-black tracking-wider text-blood-400">{card.id}</p>
-            <p className="truncate text-[11px] font-semibold text-white">{card.name}</p>
-          </div>
-        </button>
-      ))}
+    <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 sm:gap-3 lg:gap-4">
+      {cards.map((card, i) => {
+        const tag = formatCompactPrice(getCardPrice(prices, card.id)?.effective);
+        return (
+          <button
+            key={card.uid}
+            onClick={() => onSelect(card)}
+            style={{ animationDelay: `${(i % PAGE_SIZE) * 12}ms` }}
+            className="group relative aspect-[63/88] rounded-xl text-left animate-rise transition-transform duration-200 ease-smooth lg:hover:-translate-y-1.5 lg:hover:z-10 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-blood-500"
+          >
+            <CardImage
+              card={card}
+              priority={i < PRIORITY_COUNT}
+              className="absolute inset-0 rounded-xl ring-1 ring-white/10 shadow-lg shadow-black/50 transition lg:group-hover:ring-white/30 lg:group-hover:shadow-2xl lg:group-hover:shadow-black/80"
+            />
+            {tag && (
+              <span className="pointer-events-none absolute right-1.5 top-1.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-black text-emerald-300 tabular-nums backdrop-blur-sm ring-1 ring-white/10">
+                {tag}
+              </span>
+            )}
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 rounded-b-xl bg-gradient-to-t from-black via-black/70 to-transparent px-1.5 pb-1.5 pt-6">
+              <p className="text-[9px] font-black tracking-wider text-blood-400">{card.id}</p>
+              <p className="truncate text-[11px] font-semibold text-white">{card.name}</p>
+            </div>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -88,6 +97,7 @@ function CardGrid({ cards, onSelect }) {
 
 export default function App() {
   const { cards, packs, loading, error } = useCardDb();
+  const { prices } = usePrices();
   const { status, user, profile, signOut } = useAuth();
   const isGuest = status === 'guest';
   const [selectedTab, setActiveTab] = useState('cards');
@@ -148,18 +158,52 @@ export default function App() {
 
 
   return (
-    <div className={`min-h-dvh text-zinc-100 ${isGuest ? 'pb-10' : 'pb-28'}`}>
+    <div className={`min-h-dvh text-zinc-100 ${isGuest ? 'pb-10' : 'pb-28 lg:pb-12'}`}>
       <header className="glass sticky top-0 z-30 border-b border-white/5 pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-3">
-          <Logo />
-          <div className="flex items-center gap-2">
-            <span className="hidden text-[11px] font-medium text-zinc-500 sm:inline">
-              {loading ? 'Loading…' : `${cards.length.toLocaleString()} cards`}
-            </span>
+        <div className="mx-auto flex max-w-4xl lg:max-w-7xl items-center justify-between gap-4 px-4 lg:px-6 py-3">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('cards');
+              window.scrollTo({ top: 0 });
+            }}
+            className="text-left focus-visible:outline-none"
+          >
+            <Logo />
+          </button>
+
+          {!isGuest && (
+            <nav aria-label="Primary" className="hidden lg:flex items-center gap-1 rounded-2xl bg-ink-850/90 p-1 ring-1 ring-white/10">
+              {TABS.map(({ id, label, icon: Icon }) => {
+                const active = activeTab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(id);
+                      window.scrollTo({ top: 0 });
+                    }}
+                    aria-current={active ? 'page' : undefined}
+                    className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold tracking-wide transition duration-200 ${
+                      active
+                        ? 'bg-gradient-to-b from-blood-500 to-blood-600 text-white shadow-md shadow-blood-600/35 ring-1 ring-white/15'
+                        : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-100'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" strokeWidth={active ? 2.4 : 2} />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+
+          <div className="flex items-center gap-2 lg:gap-2.5">
             {isGuest ? (
               <button
                 onClick={signOut}
-                className="rounded-full bg-gradient-to-b from-blood-500 to-blood-600 px-4 py-2 text-xs font-black text-white shadow-lg shadow-blood-600/40 ring-1 ring-white/15 transition active:scale-95"
+                className="rounded-full bg-gradient-to-b from-blood-500 to-blood-600 px-4 py-2 text-xs font-black text-white shadow-lg shadow-blood-600/40 ring-1 ring-white/15 transition hover:brightness-110 active:scale-95"
               >
                 Sign up
               </button>
@@ -172,7 +216,7 @@ export default function App() {
                 <button
                   onClick={() => setShowRequests(true)}
                   aria-label={shareRequests.unread ? `Requests (${shareRequests.unread} new)` : 'Requests'}
-                  className="relative grid h-9 w-9 place-items-center rounded-full bg-ink-800 text-zinc-300 ring-1 ring-white/10 transition active:scale-90"
+                  className="relative grid h-9 w-9 place-items-center rounded-full bg-ink-800 text-zinc-300 ring-1 ring-white/10 transition hover:bg-ink-700 hover:text-white active:scale-90"
                 >
                   <Bell className="h-[18px] w-[18px]" />
                   {shareRequests.unread > 0 && (
@@ -184,9 +228,14 @@ export default function App() {
                 <button
                   onClick={() => setShowAccount(true)}
                   aria-label="Account"
-                  className="rounded-full transition active:scale-90"
+                  className="rounded-full transition active:scale-90 lg:flex lg:items-center lg:gap-2 lg:bg-ink-800 lg:py-0.5 lg:pl-0.5 lg:pr-3 lg:ring-1 lg:ring-white/10 lg:hover:bg-ink-700"
                 >
                   <Avatar profile={profile} />
+                  {profile?.username && (
+                    <span className="hidden lg:inline max-w-28 truncate text-xs font-bold text-zinc-200">
+                      {profile.username}
+                    </span>
+                  )}
                 </button>
               </>
             )}
@@ -206,7 +255,6 @@ export default function App() {
             onOpenChange={setFilterOpen}
             onPanelClose={() => window.scrollTo({ top: 0 })}
             placeholder="Search name, ID, or effect"
-            resultCount={filteredCards.length}
             suggestionIndex={suggestionIndex}
             savedFilters={savedFilters}
           />
@@ -221,7 +269,7 @@ export default function App() {
         />
       )}
 
-      <main className="mx-auto max-w-4xl px-3 pt-4">
+      <main className="mx-auto max-w-4xl lg:max-w-7xl px-3 lg:px-6 pt-4 lg:pt-6">
         {activeTab === 'cards' ? (
           <>
             {error && (
@@ -231,7 +279,7 @@ export default function App() {
             )}
 
             {loading ? (
-              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2.5 sm:gap-3">
+              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 sm:gap-3 lg:gap-4">
                 {Array.from({ length: 15 }).map((_, i) => (
                   <div key={i} className="skeleton aspect-[63/88] rounded-xl" />
                 ))}
@@ -243,7 +291,7 @@ export default function App() {
                 {activeCount > 0 && (
                   <button
                     onClick={() => setFilter(EMPTY_FILTER)}
-                    className="mt-4 rounded-full bg-ink-800 px-4 py-2 text-sm font-bold text-blood-300 ring-1 ring-white/10"
+                    className="mt-4 rounded-full bg-ink-800 px-4 py-2 text-sm font-bold text-blood-300 ring-1 ring-white/10 hover:bg-ink-700"
                   >
                     Clear filters
                   </button>
@@ -251,18 +299,15 @@ export default function App() {
               </div>
             ) : (
               <>
-                <div className="mb-2.5 flex items-center justify-between px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500 tabular-nums">
-                  <span>
-                    {filteredCards.length.toLocaleString()} {filteredCards.length === 1 ? 'card' : 'cards'}
-                    {activeCount > 0 && <span className="text-blood-400"> · Filtered</span>}
-                  </span>
-                  {activeCount > 0 && (
-                    <button onClick={() => setFilter(EMPTY_FILTER)} className="font-bold text-zinc-400 active:text-white">
+                {activeCount > 0 && (
+                  <div className="mb-2.5 lg:mb-3 flex items-center justify-between px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+                    <span className="text-blood-400">Filtered</span>
+                    <button onClick={() => setFilter(EMPTY_FILTER)} className="font-bold text-zinc-400 hover:text-white active:text-white">
                       Clear filters
                     </button>
-                  )}
-                </div>
-                <CardGrid cards={displayedCards} onSelect={setInspectCard} />
+                  </div>
+                )}
+                <CardGrid cards={displayedCards} prices={prices} onSelect={setInspectCard} />
                 {hasMore && (
                   <div ref={sentinelRef} className="flex justify-center py-8">
                     <span className="h-6 w-6 animate-spin rounded-full border-2 border-blood-500/30 border-t-blood-500" />
@@ -274,7 +319,7 @@ export default function App() {
         ) : activeTab === 'inventory' ? (
           <InventoryScreen />
         ) : activeTab === 'play' ? (
-          <PlayScreen />
+          <PlayScreen decks={decksApi.decks} />
         ) : activeTab === 'decks' ? (
           <DecksScreen decksApi={decksApi} onOpen={setOpenDeckId} />
         ) : (
@@ -311,7 +356,7 @@ export default function App() {
       {pendingShare && !isGuest && <SharedInventoryView key={pendingShare} code={pendingShare} onClose={clearPendingShare} />}
 
       {!isGuest && (
-        <nav className="fixed inset-x-0 bottom-0 z-40 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <nav className="fixed inset-x-0 bottom-0 z-40 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:hidden">
           <div className="glass mx-auto grid max-w-md grid-cols-5 rounded-[22px] p-1.5 ring-1 ring-white/10 shadow-2xl shadow-black/60">
             {TABS.map(({ id, label, icon: Icon }) => {
               const active = activeTab === id;

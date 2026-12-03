@@ -1,0 +1,44 @@
+name: Sync Daily Card Prices
+
+on:
+  schedule:
+    # Runs daily at 02:30 UTC (after TCGCSV's nightly ~8 PM EST refresh)
+    - cron: '30 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-prices:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Fetch latest TCGplayer prices via TCGCSV
+        run: node scripts/sync-prices.mjs
+
+      - name: Publish data/prices.json to gh-pages
+        run: |
+          cp public/data/prices.json /tmp/prices.json
+          git fetch origin gh-pages
+          git checkout gh-pages
+          mkdir -p data
+          cp /tmp/prices.json data/prices.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet data/prices.json; then
+            echo "No price changes."
+          else
+            git add data/prices.json
+            git commit -m "chore: update daily card prices"
+            git push origin gh-pages
+          fi

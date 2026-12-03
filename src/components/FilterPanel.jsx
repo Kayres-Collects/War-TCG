@@ -47,7 +47,7 @@ function Pill({ active, onClick, children }) {
   );
 }
 
-export default function FilterPanel({ open, filter, onChange, onClose, resultCount, suggestionIndex, savedFilters, showAlts = true }) {
+export default function FilterPanel({ open, filter, onChange, onClose, suggestionIndex, savedFilters, showAlts = true }) {
   const [text, setText] = useState('');
   const [naming, setNaming] = useState(false);
   const [saveName, setSaveName] = useState('');
@@ -100,7 +100,7 @@ export default function FilterPanel({ open, filter, onChange, onClose, resultCou
       inert={!open}
     >
       <div className="overflow-hidden">
-        <div className="mx-auto max-h-[62dvh] max-w-4xl space-y-5 overflow-y-auto overscroll-contain no-scrollbar px-4 pt-1">
+        <div className="mx-auto max-h-[62dvh] max-w-4xl lg:max-w-7xl space-y-5 overflow-y-auto overscroll-contain no-scrollbar px-4 lg:px-6 pt-1">
           {saved.length > 0 && (
             <Section title={synced ? 'Saved filters' : 'Saved on this device'}>
               <div className="-mx-4 flex gap-2 overflow-x-auto no-scrollbar px-4">
@@ -316,9 +316,9 @@ export default function FilterPanel({ open, filter, onChange, onClose, resultCou
                 <button
                   type="button"
                   onClick={onClose}
-                  className="rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 px-4 py-3 text-sm font-black text-white shadow-lg shadow-blood-600/40 ring-1 ring-white/15 transition active:scale-[0.98]"
+                  className="rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 px-4 py-3 text-sm font-black text-white shadow-lg shadow-blood-600/40 ring-1 ring-white/15 transition hover:brightness-110 active:scale-[0.98]"
                 >
-                  Show {resultCount.toLocaleString()} cards
+                  Apply
                 </button>
               </div>
             )}

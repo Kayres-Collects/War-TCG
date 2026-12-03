@@ -37,7 +37,7 @@ function PasteList({ index, onCreate }) {
   );
 }
 
-export default function LeaderPicker({ title = 'Pick a leader', allowPaste = true, onPick, onClose }) {
+export default function LeaderPicker({ title = 'Pick a leader', allowPaste = true, allowAlt = true, accent = 'red', onPick, onClose }) {
   const { cards } = useCardDb();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
   const [mode, setMode] = useState('pick');
@@ -50,16 +50,16 @@ export default function LeaderPicker({ title = 'Pick a leader', allowPaste = tru
     const seen = new Set();
     return cards
       .filter((c) => {
-        if (c.category !== 'Leader' || seen.has(c.id) || (!alts && c.isAlt)) return false;
+        if (c.category !== 'Leader' || seen.has(c.id) || ((!allowAlt || !alts) && c.isAlt)) return false;
         seen.add(c.id);
         if (colors.length && !colors.every((col) => c.colors.includes(col))) return false;
         return !q || c.name.toLowerCase().includes(q) || c.id.toLowerCase().includes(q) || c.types.some((t) => t.toLowerCase().includes(q));
       })
       .sort((a, b) => b.id.localeCompare(a.id, undefined, { numeric: true }));
-  }, [cards, q, colors, alts]);
+  }, [cards, q, colors, alts, allowAlt]);
 
   return (
-    <Sheet label={title} onClose={onClose}>
+    <Sheet label={title} accent={accent} size="lg" onClose={onClose}>
       <div className="space-y-4 pt-2">
         <h2 className="text-center text-2xl font-black tracking-tight">{title}</h2>
 
@@ -74,7 +74,7 @@ export default function LeaderPicker({ title = 'Pick a leader', allowPaste = tru
                 type="button"
                 onClick={() => setMode(id)}
                 className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-sm font-bold transition ${
-                  mode === id ? 'bg-white text-ink-900' : 'text-zinc-400'
+                  mode === id ? 'bg-white text-ink-900' : 'text-zinc-400 hover:text-white'
                 }`}
               >
                 {id === 'paste' && <ClipboardPaste className="h-4 w-4" />}
@@ -95,7 +95,9 @@ export default function LeaderPicker({ title = 'Pick a leader', allowPaste = tru
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 placeholder="Search leaders"
-                className="w-full rounded-2xl bg-ink-800/90 py-3 pl-11 pr-4 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
+                className={`w-full rounded-2xl bg-ink-800/90 py-3 pl-11 pr-4 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 ${
+                  accent === 'blue' ? 'focus:ring-sky-500/70' : 'focus:ring-blood-500/70'
+                }`}
               />
             </div>
             <div className="-mx-5 flex items-center gap-2 overflow-x-auto no-scrollbar px-5">
@@ -108,7 +110,7 @@ export default function LeaderPicker({ title = 'Pick a leader', allowPaste = tru
                     aria-pressed={on}
                     onClick={() => setColors((p) => (on ? p.filter((x) => x !== c) : [...p, c]))}
                     className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold ring-1 transition ${
-                      on ? 'bg-white text-ink-900 ring-white' : 'bg-ink-800 text-zinc-300 ring-white/10'
+                      on ? 'bg-white text-ink-900 ring-white' : 'bg-ink-800 text-zinc-300 ring-white/10 hover:bg-ink-700'
                     }`}
                   >
                     <span className={`h-2.5 w-2.5 rounded-full ${COLOR_DOT[c]}`} />
@@ -116,18 +118,20 @@ export default function LeaderPicker({ title = 'Pick a leader', allowPaste = tru
                   </button>
                 );
               })}
-              <button
-                type="button"
-                aria-pressed={alts}
-                onClick={() => setAlts((a) => !a)}
-                className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ring-1 transition ${
-                  alts ? 'bg-blood-500 text-white ring-blood-400' : 'bg-ink-800 text-zinc-300 ring-white/10'
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5" /> Alt art
-              </button>
+              {allowAlt && (
+                <button
+                  type="button"
+                  aria-pressed={alts}
+                  onClick={() => setAlts((a) => !a)}
+                  className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ring-1 transition ${
+                    alts ? 'bg-blood-500 text-white ring-blood-400' : 'bg-ink-800 text-zinc-300 ring-white/10 hover:bg-ink-700'
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5" /> Alt art
+                </button>
+              )}
             </div>
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-3 lg:grid-cols-4 gap-2.5 lg:gap-3">
               {leaders.map((l) => {
                 const restr = describeRestrictions(leaderRestrictions(l));
                 return (

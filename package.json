@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "sync-cards": "node scripts/sync-cards.mjs && node scripts/build-thumbs.mjs",
+    "sync-prices": "node scripts/sync-prices.mjs",
     "build-thumbs": "node scripts/build-thumbs.mjs",
     "build-icons": "node scripts/build-icons.mjs",
     "deploy": "npm run build && gh-pages -d dist"

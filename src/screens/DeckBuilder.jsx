@@ -17,6 +17,8 @@ import {
   X
 } from 'lucide-react';
 import { useCardDb } from '../hooks/useCardDb';
+import { formatPrice, getCardPrice, usePrices } from '../hooks/usePrices';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useInventory } from '../inventory/context';
 import { buildCardIndex, leaderDisplay } from '../lib/inventory';
 import { matchesSearch } from '../lib/cardFilter';
@@ -77,7 +79,7 @@ function PoolTile({ card, count, baseCount, full, onAdd, onRemove, onInfo }) {
         type="button"
         onClick={() => onAdd(card)}
         aria-label={`Add ${card.name}`}
-        className={`relative block aspect-[63/88] w-full overflow-hidden rounded-xl ring-1 shadow-lg shadow-black/50 transition active:scale-[0.94] ${
+        className={`relative block aspect-[63/88] w-full overflow-hidden rounded-xl ring-1 shadow-lg shadow-black/50 transition lg:hover:-translate-y-1 lg:hover:ring-white/30 active:scale-[0.94] ${
           count ? 'ring-2 ring-blood-500' : 'ring-white/10'
         } ${(maxed || full) && !count ? 'opacity-40' : ''}`}
       >
@@ -273,7 +275,9 @@ function LeaderArtSheet({ printings, current, onPick, onInfo, onClose }) {
 
 export default function DeckBuilder({ deck, decksApi, onClose }) {
   const { cards: allCards } = useCardDb();
+  const { prices } = usePrices();
   const { ownedByCard } = useInventory();
+  const isDesktop = useMediaQuery('(min-width: 1024px)');
   const index = useMemo(() => buildCardIndex(allCards), [allCards]);
 
   const [name, setName] = useState(deck.name);
@@ -313,6 +317,34 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
     }
     return m;
   }, [ownedByCard, index]);
+
+  const deckPricing = useMemo(() => {
+    let totalCost = 0;
+    let missingCost = 0;
+    let missingCount = 0;
+    const leaderUnit = getCardPrice(prices, leaderArt || leaderId)?.effective ?? 0;
+    totalCost += leaderUnit;
+    if (leader && (ownedByBase.get(leader.baseId) ?? 0) < 1) {
+      missingCost += leaderUnit;
+      missingCount += 1;
+    }
+    const usedByBase = new Map();
+    for (const e of stats.entries) {
+      const unit = getCardPrice(prices, e.id)?.effective ?? 0;
+      totalCost += unit * e.qty;
+      const base = e.card?.baseId ?? e.id.split('_')[0];
+      const owned = ownedByBase.get(base) ?? 0;
+      const alreadyUsed = usedByBase.get(base) ?? 0;
+      const covered = Math.max(0, Math.min(e.qty, owned - alreadyUsed));
+      const need = e.qty - covered;
+      usedByBase.set(base, alreadyUsed + e.qty);
+      if (need > 0) {
+        missingCost += unit * need;
+        missingCount += need;
+      }
+    }
+    return { totalCost, missingCost, missingCount };
+  }, [prices, leaderArt, leaderId, leader, stats.entries, ownedByBase]);
 
   // ---- autosave (debounced) ----
   // Compares against the last version *we* saved (not the Firestore copy), so echoes don't trigger re-saves.
@@ -389,14 +421,14 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
 
   useEffect(() => {
     const el = sentinel.current;
-    if (!el || !hasMore || tab !== 'add') return;
+    if (!el || !hasMore || (!isDesktop && tab !== 'add')) return;
     const obs = new IntersectionObserver(([e]) => e.isIntersecting && setVisible((v) => v + PAGE), {
       root: scrollRef.current,
       rootMargin: '800px 0px'
     });
     obs.observe(el);
     return () => obs.disconnect();
-  }, [hasMore, shown.length, tab]);
+  }, [hasMore, shown.length, tab, isDesktop]);
 
   const resetPaging = () => {
     setVisible(PAGE);
@@ -432,11 +464,14 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
   const pct = Math.min(100, (total / DECK_SIZE) * 100);
   const done = total === DECK_SIZE;
 
+  const showPool = isDesktop || tab === 'add';
+  const showDeck = isDesktop || tab === 'deck';
+
   return (
     <div ref={scrollRef} className="fixed inset-0 z-[45] overflow-y-auto overscroll-contain bg-ink-900 animate-fade-in" role="dialog" aria-label={name}>
       <header className="glass sticky top-0 z-10 border-b border-white/5 pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex max-w-4xl items-center gap-2.5 px-3 pt-3">
-          <button type="button" onClick={close} aria-label="Back to decks" className="rounded-full p-1.5 text-zinc-300 active:scale-90 transition">
+        <div className="mx-auto flex max-w-4xl lg:max-w-7xl items-center gap-2.5 px-3 lg:px-6 pt-3">
+          <button type="button" onClick={close} aria-label="Back to decks" className="rounded-full p-1.5 text-zinc-300 hover:bg-white/5 active:scale-90 transition">
             <ChevronLeft className="h-6 w-6" />
           </button>
           <button
@@ -457,7 +492,7 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
               value={name}
               onChange={(e) => setName(e.target.value.slice(0, 40))}
               aria-label="Deck name"
-              className="w-full truncate bg-transparent text-[17px] font-black tracking-tight focus:outline-none focus:ring-0"
+              className="w-full truncate bg-transparent text-[17px] lg:text-xl font-black tracking-tight focus:outline-none focus:ring-0"
             />
             <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
               {leader?.colors.map((c) => <span key={c} className={`h-2 w-2 rounded-full ${COLOR_DOT[c]}`} />)}
@@ -471,12 +506,19 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
               </span>
             </p>
           </div>
-          <button type="button" onClick={() => setSheet('options')} aria-label="Deck options" className="rounded-full bg-ink-800 p-2 text-zinc-300 ring-1 ring-white/10 active:scale-90 transition">
+          <button
+            type="button"
+            onClick={copyList}
+            className="hidden lg:flex items-center gap-1.5 rounded-full bg-ink-800 px-3.5 py-2 text-xs font-bold text-zinc-200 ring-1 ring-white/10 transition hover:bg-ink-700 active:scale-95"
+          >
+            <Copy className="h-3.5 w-3.5" /> Copy list
+          </button>
+          <button type="button" onClick={() => setSheet('options')} aria-label="Deck options" className="rounded-full bg-ink-800 p-2 text-zinc-300 ring-1 ring-white/10 hover:bg-ink-700 active:scale-90 transition">
             <MoreHorizontal className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="mx-auto max-w-4xl px-4 pb-3 pt-2.5">
+        <div className="mx-auto max-w-4xl lg:max-w-7xl px-4 lg:px-6 pb-3 pt-2.5">
           <div className="flex items-center gap-3">
             <div className="h-2 flex-1 overflow-hidden rounded-full bg-ink-700">
               <div
@@ -490,7 +532,7 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
               {total}/{DECK_SIZE}
             </span>
           </div>
-          <div className="mt-2.5 grid grid-cols-2 gap-1 rounded-2xl bg-ink-800 p-1 ring-1 ring-white/10">
+          <div className="mt-2.5 grid grid-cols-2 gap-1 rounded-2xl bg-ink-800 p-1 ring-1 ring-white/10 lg:hidden">
             {[
               ['add', 'Add cards'],
               ['deck', `Deck · ${total}`]
@@ -509,115 +551,136 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
             ))}
           </div>
         </div>
-
       </header>
 
-      <div className="mx-auto max-w-4xl px-3 pb-[max(2rem,env(safe-area-inset-bottom))] pt-4">
+      <div className="mx-auto max-w-4xl lg:max-w-7xl px-3 lg:px-6 pb-[max(2rem,env(safe-area-inset-bottom))] pt-4 lg:pt-6">
         {!leader ? (
           <p className="py-16 text-center text-sm text-zinc-500">This deck’s leader isn’t in the card database.</p>
-        ) : tab === 'add' ? (
-          <>
-            <div className="mb-4 space-y-2">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
-              <input
-                type="search"
-                value={text}
-                onChange={(e) => {
-                  setText(e.target.value);
-                  resetPaging();
-                }}
-                placeholder="Search name, trait, effect"
-                className="w-full rounded-2xl bg-ink-800/90 py-2.5 pl-11 pr-10 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
-              />
-              {text && (
-                <button type="button" onClick={() => setText('')} aria-label="Clear search" className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-ink-600 p-1 text-zinc-300">
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
-            <div className="-mx-3 flex gap-1.5 overflow-x-auto no-scrollbar px-3">
-              {TYPES.map((t) => (
-                <Chip key={t} active={type === t} onClick={() => { setType(t); resetPaging(); }}>
-                  {t}
-                </Chip>
-              ))}
-              <Chip active={alts} onClick={() => { setAlts((a) => !a); resetPaging(); }}>
-                <Sparkles className="h-3.5 w-3.5" /> Alts
-              </Chip>
-            </div>
-            <div className="-mx-3 flex gap-1.5 overflow-x-auto no-scrollbar px-3">
-              {COSTS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => { setCost(c); resetPaging(); }}
-                  aria-label={c === 'All' ? 'Any cost' : `Cost ${c}`}
-                  className={`grid h-8 min-w-8 shrink-0 place-items-center rounded-full px-2 text-xs font-black ring-1 transition active:scale-95 ${
-                    cost === c ? 'bg-blood-500 text-white ring-blood-400' : 'bg-ink-800 text-zinc-400 ring-white/10'
-                  }`}
-                >
-                  {c === 'All' ? 'Any cost' : c}
-                </button>
-              ))}
-            </div>
-          </div>
-            <p className="mb-3 px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
-              {filtered.length.toLocaleString()} cards fit {leader.name}
-              {restrText.length > 0 && <span className="text-amber-300"> · {restrText.join(' · ')}</span>}
-            </p>
-            <div className="grid grid-cols-3 gap-x-3 gap-y-4 sm:grid-cols-4 md:grid-cols-5">
-              {shown.map((c) => (
-                <PoolTile
-                  key={c.id}
-                  card={c}
-                  count={cards[c.id] ?? 0}
-                  baseCount={copiesOfBase(cards, c.baseId, index)}
-                  full={total >= DECK_SIZE}
-                  onAdd={add}
-                  onRemove={remove}
-                  onInfo={setInfo}
-                />
-              ))}
-            </div>
-            {filtered.length === 0 && <p className="py-12 text-center text-sm text-zinc-500">No cards match these filters.</p>}
-            {hasMore && <div ref={sentinel} className="h-10" />}
-          </>
         ) : (
-          <div className="space-y-5">
-            <div className={`rounded-2xl p-4 ring-1 ${stats.valid ? 'bg-emerald-500/10 ring-emerald-500/30' : 'bg-ink-850 ring-white/10'}`}>
-              {stats.valid ? (
-                <p className="flex items-center gap-2 text-sm font-bold text-emerald-300">
-                  <Check className="h-4 w-4" /> Deck is tournament legal
-                </p>
-              ) : (
-                <ul className="space-y-1 text-sm text-zinc-300">
-                  {stats.issues.map((i) => (
-                    <li key={i} className="flex items-start gap-2">
-                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
-                      {i}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <div className="mt-4">
-                <CostCurve curve={stats.curve} />
-              </div>
-              <div className="mt-3 grid grid-cols-4 gap-1.5 text-center">
-                {[
-                  ['Chars', stats.types.Character],
-                  ['Events', stats.types.Event],
-                  ['Stages', stats.types.Stage],
-                  ['Counters', stats.counters]
-                ].map(([l, v]) => (
-                  <div key={l} className="rounded-xl bg-black/25 py-2">
-                    <p className="text-base font-black tabular-nums">{v}</p>
-                    <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500">{l}</p>
+          <div className="lg:grid lg:grid-cols-[1fr_370px] xl:grid-cols-[1fr_410px] lg:items-start lg:gap-6">
+            {showPool && (
+              <div className="min-w-0">
+                <div className="mb-4 space-y-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                    <input
+                      type="search"
+                      value={text}
+                      onChange={(e) => {
+                        setText(e.target.value);
+                        resetPaging();
+                      }}
+                      placeholder="Search name, trait, effect"
+                      className="w-full rounded-2xl bg-ink-800/90 py-2.5 pl-11 pr-10 text-base lg:text-sm ring-1 ring-white/10 placeholder:text-zinc-500 hover:ring-white/20 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
+                    />
+                    {text && (
+                      <button type="button" onClick={() => setText('')} aria-label="Clear search" className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-ink-600 p-1 text-zinc-300 hover:bg-ink-500">
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
-                ))}
+                  <div className="-mx-3 lg:mx-0 flex gap-1.5 overflow-x-auto no-scrollbar px-3 lg:px-0">
+                    {TYPES.map((t) => (
+                      <Chip key={t} active={type === t} onClick={() => { setType(t); resetPaging(); }}>
+                        {t}
+                      </Chip>
+                    ))}
+                    <Chip active={alts} onClick={() => { setAlts((a) => !a); resetPaging(); }}>
+                      <Sparkles className="h-3.5 w-3.5" /> Alts
+                    </Chip>
+                  </div>
+                  <div className="-mx-3 lg:mx-0 flex gap-1.5 overflow-x-auto no-scrollbar px-3 lg:px-0">
+                    {COSTS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => { setCost(c); resetPaging(); }}
+                        aria-label={c === 'All' ? 'Any cost' : `Cost ${c}`}
+                        className={`grid h-8 min-w-8 shrink-0 place-items-center rounded-full px-2 text-xs font-black ring-1 transition active:scale-95 ${
+                          cost === c ? 'bg-blood-500 text-white ring-blood-400' : 'bg-ink-800 text-zinc-400 ring-white/10 hover:bg-ink-700 hover:text-zinc-200'
+                        }`}
+                      >
+                        {c === 'All' ? 'Any cost' : c}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <p className="mb-3 px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+                  {filtered.length.toLocaleString()} cards fit {leader.name}
+                  {restrText.length > 0 && <span className="text-amber-300"> · {restrText.join(' · ')}</span>}
+                </p>
+                <div className="grid grid-cols-3 gap-x-3 gap-y-4 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-4 xl:grid-cols-5">
+                  {shown.map((c) => (
+                    <PoolTile
+                      key={c.id}
+                      card={c}
+                      count={cards[c.id] ?? 0}
+                      baseCount={copiesOfBase(cards, c.baseId, index)}
+                      full={total >= DECK_SIZE}
+                      onAdd={add}
+                      onRemove={remove}
+                      onInfo={setInfo}
+                    />
+                  ))}
+                </div>
+                {filtered.length === 0 && <p className="py-12 text-center text-sm text-zinc-500">No cards match these filters.</p>}
+                {hasMore && <div ref={sentinel} className="h-10" />}
               </div>
-            </div>
-            <DeckList stats={stats} cards={cards} index={index} ownedByBase={ownedByBase} onSet={setQty} onInfo={setInfo} />
+            )}
+
+            {showDeck && (
+              <div className="space-y-5 lg:sticky lg:top-28 lg:max-h-[calc(100dvh-8.5rem)] lg:overflow-y-auto lg:pr-1">
+                <div className={`rounded-2xl p-4 ring-1 ${stats.valid ? 'bg-emerald-500/10 ring-emerald-500/30' : 'bg-ink-850 ring-white/10'}`}>
+                  {stats.valid ? (
+                    <p className="flex items-center gap-2 text-sm font-bold text-emerald-300">
+                      <Check className="h-4 w-4" /> Deck is tournament legal
+                    </p>
+                  ) : (
+                    <ul className="space-y-1 text-sm text-zinc-300">
+                      {stats.issues.map((i) => (
+                        <li key={i} className="flex items-start gap-2">
+                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                          {i}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="mt-4">
+                    <CostCurve curve={stats.curve} />
+                  </div>
+                  <div className="mt-3 grid grid-cols-4 gap-1.5 text-center">
+                    {[
+                      ['Chars', stats.types.Character],
+                      ['Events', stats.types.Event],
+                      ['Stages', stats.types.Stage],
+                      ['Counters', stats.counters]
+                    ].map(([l, v]) => (
+                      <div key={l} className="rounded-xl bg-black/25 py-2">
+                        <p className="text-base font-black tabular-nums">{v}</p>
+                        <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500">{l}</p>
+                      </div>
+                    ))}
+                  </div>
+                  {deckPricing.totalCost > 0 && (
+                    <div className="mt-2 grid grid-cols-2 gap-1.5 text-center">
+                      <div className="rounded-xl bg-black/25 py-2">
+                        <p className="text-sm font-black text-emerald-400 tabular-nums">{formatPrice(deckPricing.totalCost)}</p>
+                        <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500">Est. value</p>
+                      </div>
+                      <div className="rounded-xl bg-black/25 py-2">
+                        <p className={`text-sm font-black tabular-nums ${deckPricing.missingCount === 0 ? 'text-emerald-400' : 'text-amber-300'}`}>
+                          {deckPricing.missingCount === 0 ? 'Owned ✓' : formatPrice(deckPricing.missingCost)}
+                        </p>
+                        <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500">
+                          {deckPricing.missingCount === 0 ? 'All cards owned' : `Missing (${deckPricing.missingCount})`}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <DeckList stats={stats} cards={cards} index={index} ownedByBase={ownedByBase} onSet={setQty} onInfo={setInfo} />
+              </div>
+            )}
           </div>
         )}
       </div>

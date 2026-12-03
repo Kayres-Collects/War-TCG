@@ -182,7 +182,7 @@ function BountyBoard({ uid, index }) {
           <Clock className="h-4 w-4" /> No bounties posted right now.
         </p>
       ) : (
-        <ul className="space-y-3">
+        <ul className="space-y-3 lg:grid lg:grid-cols-2 lg:gap-4 lg:space-y-0">
           {list.map((b) => (
             <BountyCard key={b.id} bounty={b} leader={index.byId.get(b.leader)} uid={uid} onClaim={() => setClaiming(b)} />
           ))}
@@ -198,13 +198,17 @@ export default function BountiesScreen() {
   const { cards } = useCardDb();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
   return (
-    <div className="space-y-6 pt-2 animate-fade-in">
-      <WantedPoster profile={profile} />
-      <p className="mx-auto max-w-xs text-center text-xs text-zinc-500">
-        Win a 💰 Bounty game to claim your opponent’s whole bounty. Lose and you drop {LOSS_PERCENT}% of yours (never below ฿1).
-      </p>
-      <TopTen me={user.uid} />
-      <BountyBoard uid={user.uid} index={index} />
+    <div className="space-y-6 pt-2 animate-fade-in lg:grid lg:grid-cols-12 lg:items-start lg:gap-8 lg:space-y-0">
+      <div className="space-y-6 lg:col-span-5 xl:col-span-4 lg:sticky lg:top-24">
+        <WantedPoster profile={profile} />
+        <p className="mx-auto max-w-xs text-center text-xs text-zinc-500">
+          Win a 💰 Bounty game to claim your opponent’s whole bounty. Lose and you drop {LOSS_PERCENT}% of yours (never below ฿1).
+        </p>
+        <TopTen me={user.uid} />
+      </div>
+      <div className="lg:col-span-7 xl:col-span-8">
+        <BountyBoard uid={user.uid} index={index} />
+      </div>
     </div>
   );
 }

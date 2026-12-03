@@ -2,12 +2,14 @@ import { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import Sheet from '../Sheet';
 import { useInventory } from '../../inventory/context';
+import { formatPrice, inventoryUnitPrice, usePrices } from '../../hooks/usePrices';
 import { CONDITIONS, VARIANTS, money } from '../../lib/inventory';
 import { ErrorNote, PrimaryButton } from '../auth/fields';
 import { ChoicePills, FieldLabel, ItemThumb, QtyStepper, SectionPicker } from './parts';
 
 export default function ItemSheet({ sectionId, item, index, onClose }) {
   const inv = useInventory();
+  const { prices } = usePrices();
   const [cardId, setCardId] = useState(item.card);
   const [qty, setQty] = useState(item.qty);
   const [variant, setVariant] = useState(item.variant);
@@ -20,6 +22,7 @@ export default function ItemSheet({ sectionId, item, index, onClose }) {
 
   const card = cardId ? index.byId.get(cardId) : null;
   const printings = card ? index.byBase.get(card.baseId) ?? [] : [];
+  const { unitPrice: effectiveUnit, isLive, info: liveInfo } = inventoryUnitPrice(prices, { ...item, card: cardId, variant });
 
   const run = async (kind, fn) => {
     setBusy(kind);
@@ -59,8 +62,20 @@ export default function ItemSheet({ sectionId, item, index, onClose }) {
             <p className="text-xs font-bold text-blood-400">{cardId || item.num}</p>
             <h2 className="truncate text-xl font-black tracking-tight">{card?.name ?? item.name}</h2>
             <p className="text-xs text-zinc-500">
-              {item.price > 0 ? `${money(item.price)} each · ${money(item.price * item.qty)} total` : 'No price set'}
+              {effectiveUnit > 0
+                ? `${money(effectiveUnit)} each · ${money(effectiveUnit * qty)} total${isLive ? ' (live low)' : ''}`
+                : 'No price set'}
             </p>
+            {liveInfo && (
+              <p className="mt-0.5 text-[11px] text-zinc-400 tabular-nums">
+                Low <span className="font-bold text-white">{formatPrice(liveInfo.low)}</span>
+                {liveInfo.market ? (
+                  <>
+                    {' · '}Market <span className="font-bold text-emerald-400">{formatPrice(liveInfo.market)}</span>
+                  </>
+                ) : null}
+              </p>
+            )}
             {!card && <p className="mt-1 text-xs text-amber-300">Not found in the card database.</p>}
           </div>
         </div>
@@ -101,7 +116,9 @@ export default function ItemSheet({ sectionId, item, index, onClose }) {
           <ChoicePills options={CONDITIONS.map((c) => ({ value: c.name, label: c.short }))} value={cond} onChange={setCond} />
         </div>
         <div>
-          <FieldLabel>Value per card (USD)</FieldLabel>
+          <div className="mb-1.5 flex items-center justify-between">
+            <FieldLabel>{item.grade ? 'Custom slab value (USD)' : 'Fallback value (used if no live price)'}</FieldLabel>
+          </div>
           <input
             type="number"
             inputMode="decimal"
@@ -109,7 +126,7 @@ export default function ItemSheet({ sectionId, item, index, onClose }) {
             min="0"
             value={price}
             onChange={(e) => setPrice(e.target.value)}
-            placeholder="0.00"
+            placeholder={liveInfo?.liveLow ? `Live low: ${liveInfo.liveLow.toFixed(2)}` : '0.00'}
             className="w-full rounded-2xl bg-ink-800/90 px-4 py-3 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
           />
         </div>

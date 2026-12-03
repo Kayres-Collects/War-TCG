@@ -34,7 +34,7 @@ export default function DecksScreen({ decksApi, onOpen }) {
 
   if (!decks.length) {
     return (
-      <div className="mt-6 animate-rise overflow-hidden rounded-3xl bg-ink-850 ring-1 ring-white/10">
+      <div className="mt-6 lg:mx-auto lg:max-w-lg animate-rise overflow-hidden rounded-3xl bg-ink-850 ring-1 ring-white/10">
         <div className="relative px-6 py-10 text-center">
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_80%_at_50%_0%,rgba(239,43,45,0.25),transparent)]" />
           <div className="relative mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-blood-500 to-blood-700 shadow-xl shadow-blood-600/30">
@@ -47,7 +47,7 @@ export default function DecksScreen({ decksApi, onOpen }) {
           <div className="relative mx-auto mt-6 grid max-w-xs gap-2">
             <button
               onClick={() => setPicking(true)}
-              className="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 py-3.5 text-[15px] font-black text-white shadow-lg shadow-blood-600/40 ring-1 ring-white/15 active:scale-[0.98] transition"
+              className="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 py-3.5 text-[15px] font-black text-white shadow-lg shadow-blood-600/40 ring-1 ring-white/15 hover:brightness-110 active:scale-[0.98] transition"
             >
               <Plus className="h-5 w-5" /> New deck
             </button>
@@ -59,20 +59,46 @@ export default function DecksScreen({ decksApi, onOpen }) {
   }
 
   return (
-    <div className="space-y-3 pt-1 animate-fade-in">
+    <div className="space-y-3 lg:space-y-5 pt-1 animate-fade-in">
+      {/* Desktop header toolbar */}
+      <div className="hidden lg:flex items-center justify-between gap-4">
+        <div>
+          <h2 className="text-2xl font-black tracking-tight">Your decks</h2>
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-500">
+            {decks.length} {decks.length === 1 ? 'deck' : 'decks'}
+          </p>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <button
+            onClick={() => setPicking(true)}
+            className="flex items-center gap-2 rounded-2xl bg-ink-800 px-4 py-2.5 text-sm font-bold text-zinc-200 ring-1 ring-white/10 transition hover:bg-ink-700 active:scale-[0.98]"
+          >
+            <ClipboardPaste className="h-4 w-4" /> Paste a list
+          </button>
+          <button
+            onClick={() => setPicking(true)}
+            className="flex items-center gap-2 rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 px-5 py-2.5 text-sm font-black text-white shadow-lg shadow-blood-600/40 ring-1 ring-white/15 transition hover:brightness-110 active:scale-[0.98]"
+          >
+            <Plus className="h-4 w-4" /> New deck
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile header (unchanged) */}
       <button
         onClick={() => setPicking(true)}
-        className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 py-3.5 text-[15px] font-black text-white shadow-lg shadow-blood-600/40 ring-1 ring-white/15 active:scale-[0.98] transition"
+        className="flex lg:hidden w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 py-3.5 text-[15px] font-black text-white shadow-lg shadow-blood-600/40 ring-1 ring-white/15 active:scale-[0.98] transition"
       >
         <Plus className="h-5 w-5" /> New deck
       </button>
-      <p className="flex items-center justify-between px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+      <p className="flex lg:hidden items-center justify-between px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
         <span>{decks.length} {decks.length === 1 ? 'deck' : 'decks'}</span>
         <button onClick={() => setPicking(true)} className="flex items-center gap-1 font-bold normal-case tracking-normal text-zinc-400">
           <ClipboardPaste className="h-3.5 w-3.5" /> Paste a list
         </button>
       </p>
-      <ul className="space-y-2.5">
+
+      <ul className="space-y-2.5 lg:grid lg:grid-cols-2 xl:grid-cols-3 lg:gap-4 lg:space-y-0">
         {decks.map((d) => {
           const stats = deckStats(d, index);
           const leader = stats.leader && leaderDisplay(index, d.leader, d.leaderArt);
@@ -80,14 +106,14 @@ export default function DecksScreen({ decksApi, onOpen }) {
             <li key={d.id}>
               <button
                 onClick={() => onOpen(d.id)}
-                className="relative flex w-full items-center gap-3.5 overflow-hidden rounded-2xl bg-ink-850 p-3 text-left ring-1 ring-white/10 transition active:scale-[0.99]"
+                className="group relative flex w-full items-center gap-3.5 overflow-hidden rounded-2xl bg-ink-850 p-3 lg:p-4 text-left ring-1 ring-white/10 transition lg:hover:-translate-y-0.5 lg:hover:ring-white/25 lg:hover:shadow-xl lg:hover:shadow-black/50 active:scale-[0.99]"
               >
                 {leader && (
-                  <div className="pointer-events-none absolute inset-y-0 right-0 w-2/3 opacity-20 [mask-image:linear-gradient(to_left,black,transparent)]">
+                  <div className="pointer-events-none absolute inset-y-0 right-0 w-2/3 opacity-20 transition-opacity lg:group-hover:opacity-30 [mask-image:linear-gradient(to_left,black,transparent)]">
                     <CardImage card={leader} className="h-full w-full [&_img]:object-[50%_25%]" />
                   </div>
                 )}
-                <span className="relative aspect-[63/88] w-14 shrink-0 overflow-hidden rounded-lg ring-1 ring-white/15 shadow-lg shadow-black/50">
+                <span className="relative aspect-[63/88] w-14 lg:w-16 shrink-0 overflow-hidden rounded-lg ring-1 ring-white/15 shadow-lg shadow-black/50">
                   {leader && <CardImage card={leader} className="absolute inset-0" />}
                 </span>
                 <span className="relative min-w-0 flex-1">

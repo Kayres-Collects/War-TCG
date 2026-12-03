@@ -8,6 +8,7 @@ A mobile-first, installable (PWA) One Piece TCG companion — card database now,
 | --- | --- |
 | `npm run dev` | Start the dev server |
 | `npm run sync-cards` | Download the latest card data into `public/data/` and build any missing thumbnails |
+| `npm run sync-prices` | Fetch daily TCGplayer market & low prices via TCGCSV into `public/data/prices.json` |
 | `npm run build-thumbs` | Only (re)build missing thumbnails in `public/thumbs/` |
 | `npm run build-icons` | Regenerate the header logo, favicon, and app icons from `brand/logo.png` |
 | `npm run build` / `npm run preview` | Production build / preview it at `/War-TCG/` |
@@ -76,3 +77,6 @@ Pairings, table seating, pool deck assignments, and standings are computed ident
 from the frozen roster, a random seed, and confirmed results, so nothing needs a server. One player reports a result and the
 opponent confirms; the host can enter, change, or clear any result and drop players.
 Data: `games/{code}` (host-written), `games/{code}/players/{uid}`, `games/{code}/results/{matchId}`, and `users/{uid}/games/{code}`.
+
+Players can also log local match results (win/loss with any deck or leader against any opponent leader, with optional turn order and notes) to track leader play share, streaks, and per-leader matchup ratios. Deleting a deck keeps its match history intact, and leaders can be hidden and unhidden anytime.
+Data: `users/{uid}/matchLogs/{id}` and `users/{uid}/hiddenLeaders/{leaderId}`.

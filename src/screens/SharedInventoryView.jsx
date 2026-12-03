@@ -23,7 +23,7 @@ function Shell({ title, subtitle, onClose, children, footer }) {
   return (
     <div className="fixed inset-0 z-[45] overflow-y-auto overscroll-contain bg-ink-900 animate-fade-in" role="dialog" aria-label={title}>
       <header className="glass sticky top-0 z-10 border-b border-white/5 pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex max-w-4xl items-center gap-3 px-4 py-3">
+        <div className="mx-auto flex max-w-4xl lg:max-w-7xl items-center gap-3 px-4 lg:px-6 py-3">
           <div className="min-w-0 flex-1">
             <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">Shared inventory</p>
             <h1 className="truncate text-lg font-black tracking-tight">{title}</h1>
@@ -33,13 +33,13 @@ function Shell({ title, subtitle, onClose, children, footer }) {
             type="button"
             onClick={onClose}
             aria-label="Close shared inventory"
-            className="rounded-full bg-ink-800 p-2 text-zinc-300 ring-1 ring-white/10 active:scale-90 transition"
+            className="rounded-full bg-ink-800 p-2 text-zinc-300 ring-1 ring-white/10 hover:bg-ink-700 active:scale-90 transition"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
       </header>
-      <div className="mx-auto max-w-4xl px-3 pb-36 pt-4">{children}</div>
+      <div className="mx-auto max-w-4xl lg:max-w-7xl px-3 lg:px-6 pb-36 pt-4 lg:pt-6">{children}</div>
       {footer}
     </div>
   );
@@ -297,7 +297,6 @@ export default function SharedInventoryView({ code, onClose }) {
           open={filterOpen}
           onOpenChange={setFilterOpen}
           placeholder={selectedSection ? `Search ${selectedSection.name}` : 'Search their cards'}
-          resultCount={rows.length}
           suggestionIndex={suggestionIndex}
           savedFilters={savedFilters}
           showAlts={false}

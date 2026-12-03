@@ -387,5 +387,42 @@ service cloud.firestore {
     match /users/{uid}/games/{code} {
       allow read, write: if signedIn() && request.auth.uid == uid;
     }
+
+    // users/{uid}/matchLogs/{id} → a player's logged local match results (private).
+    match /users/{uid}/matchLogs/{logId} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['leader', 'leaderArt', 'deckId', 'deckName', 'oppLeader', 'result', 'turnOrder', 'note', 'playedAt', 'createdAt'])
+        && request.resource.data.leader is string
+        && request.resource.data.leader.size() > 0
+        && request.resource.data.leader.size() <= 20
+        && (request.resource.data.leaderArt == null || (request.resource.data.leaderArt is string && request.resource.data.leaderArt.size() <= 40))
+        && (request.resource.data.deckId == null || (request.resource.data.deckId is string && request.resource.data.deckId.size() <= 40))
+        && request.resource.data.deckName is string
+        && request.resource.data.deckName.size() <= 40
+        && request.resource.data.oppLeader is string
+        && request.resource.data.oppLeader.size() > 0
+        && request.resource.data.oppLeader.size() <= 20
+        && request.resource.data.result in ['win', 'loss']
+        && request.resource.data.turnOrder in ['', 'first', 'second']
+        && request.resource.data.note is string
+        && request.resource.data.note.size() <= 120
+        && request.resource.data.playedAt is string
+        && request.resource.data.playedAt.size() <= 10
+        && request.resource.data.createdAt == request.time;
+      allow update: if false;
+    }
+
+    // users/{uid}/hiddenLeaders/{leaderId} → leaders hidden from the Play stats list (match logs stay intact).
+    match /users/{uid}/hiddenLeaders/{leaderId} {
+      allow read, delete: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && leaderId.size() > 0
+        && leaderId.size() <= 20
+        && request.resource.data.keys().hasOnly(['hiddenAt'])
+        && request.resource.data.hiddenAt == request.time;
+    }
   }
 }
