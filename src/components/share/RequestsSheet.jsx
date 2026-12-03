@@ -45,7 +45,7 @@ function NotificationCard({ item, onDismiss }) {
             <span className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider ring-1 ${style.badge}`}>
               {style.label}
             </span>
-            <span className="text-[11px] text-zinc-500">{timeAgo(item.createdMs)}</span>
+            <span className="text-[11px] text-zinc-500">{timeAgo(item.createdMs ? new Date(item.createdMs) : item.createdAt)}</span>
             {!item.read && <span className="ml-auto h-2 w-2 shrink-0 rounded-full bg-amber-300" aria-label="New" />}
           </div>
           <p className="mt-1 text-sm font-black text-white">{item.title}</p>
@@ -78,7 +78,7 @@ const clean = (it) => ({
 
 function RequestCard({ request, index, ownedByCard, onDismiss }) {
   const [copied, setCopied] = useState(false);
-  const items = request.items.map(clean).filter((i) => i.qty > 0);
+  const items = (Array.isArray(request.items) ? request.items : []).map(clean).filter((i) => i.qty > 0);
   const total = items.reduce((n, i) => n + i.qty, 0);
 
   const copy = async () => {

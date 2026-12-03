@@ -100,9 +100,19 @@ export function timeLeft(ms) {
   return `${h}h ${m % 60}m left`;
 }
 
-export function timeAgo(date) {
-  if (!date) return 'just now';
-  const s = Math.max(0, (Date.now() - date.getTime()) / 1000);
+export function timeAgo(value) {
+  if (!value) return 'just now';
+  const date =
+    value instanceof Date
+      ? value
+      : typeof value === 'number'
+        ? new Date(value)
+        : typeof value?.toDate === 'function'
+          ? value.toDate()
+          : new Date(value);
+  const ms = date.getTime();
+  if (!Number.isFinite(ms)) return 'just now';
+  const s = Math.max(0, (Date.now() - ms) / 1000);
   if (s < 60) return 'just now';
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
