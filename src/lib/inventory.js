@@ -206,3 +206,11 @@ export function inventoryToCsv(sections, index, packTitles) {
   }
   return toCsv(rows);
 }
+
+// The card to *show* for a deck's leader: its chosen alt art (a card id like "ST13-001_p1")
+// if that's a printing of the same leader; the deck itself always plays `leaderId`.
+export function leaderDisplay(index, leaderId, art) {
+  const base = index.byId.get(leaderId) ?? null;
+  const alt = art ? index.byId.get(art) : null;
+  return alt && base && alt.baseId === base.baseId ? alt : base;
+}

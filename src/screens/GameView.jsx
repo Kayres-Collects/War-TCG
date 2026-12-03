@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Timestamp } from 'firebase/firestore';
 import { AlertTriangle, Check, ChevronLeft, Copy, Crown, Hourglass, Layers, LogOut, Settings2, Share2, Swords, Trash2, Trophy, UserMinus, Users, X } from 'lucide-react';
 import { useAuth } from '../auth/context';
 import { useCardDb } from '../hooks/useCardDb';
 import { useDecks } from '../hooks/useDecks';
 import { useGame } from '../hooks/useGame';
-import { buildCardIndex } from '../lib/inventory';
+import { buildCardIndex, leaderDisplay } from '../lib/inventory';
 import { dealLives, deriveGame, describeSettings, hostAction, modeInfo, myStage, planEvents } from '../lib/play';
 import { deleteGame, dropPlayer, endGame, gameLink, hostEvents, joinGame, kickPlayer, leaveGame, reopenGame, startGame } from '../lib/games';
 import { installGameSfx } from '../lib/sfx';
@@ -19,7 +19,8 @@ import MatchSheet from '../components/play/MatchSheet';
 import MatchStage from '../components/play/MatchStage';
 import VsReveal from '../components/play/VsReveal';
 import { BracketBoard, CasualBoard, KothBoard, LifeBoard, MatchList, MovieBoard } from '../components/play/Boards';
-import { ChampionScreen, DethronedOverlay, LifeDraft, ResultSplash, TearOverlay } from '../components/play/Overlays';
+import { BountyOverlay, ChampionScreen, DethronedOverlay, LifeDraft, ResultSplash, TearOverlay } from '../components/play/Overlays';
+import { claimPayout } from '../lib/bounty';
 import { MoviePick, MovieSpin, WheelEditor } from '../components/play/Movie';
 import { HostButton, MuteButton } from '../components/play/fx';
 import { ErrorNote, PrimaryButton } from '../components/auth/fields';
@@ -87,7 +88,7 @@ function DeckChips({ decks, index }) {
   return (
     <span className="flex flex-wrap items-center gap-1.5">
       {decks.map((d) => {
-        const leader = index.byId.get(d.leader);
+        const leader = leaderDisplay(index, d.leader, d.art);
         return (
           <span key={d.id} className="flex items-center gap-1 rounded-full bg-black/25 py-0.5 pl-0.5 pr-2 text-[10px] font-bold text-zinc-300">
             <span className="relative aspect-square w-4 overflow-hidden rounded-full">{leader && <CardImage card={leader} className="absolute inset-0" />}</span>
@@ -287,7 +288,7 @@ function StatusCard({ stage, names, me }) {
   );
 }
 
-function Running({ code, game, results, actions, me, isHost, index, onOpenMatch }) {
+function Running({ code, game, results, actions, payouts, me, isHost, index, onOpenMatch }) {
   const [tab, setTab] = useState('game');
   const [busy, setBusy] = useState(false);
   const [, force] = useState(0);
@@ -304,6 +305,17 @@ function Running({ code, game, results, actions, me, isHost, index, onOpenMatch 
   useEffect(() => {
     if (isHost && game.status === 'running' && st.finished) endGame(code).catch(() => {});
   }, [isHost, game.status, st.finished, code]);
+
+  // Bounty games: settle each of my confirmed matches once (either player's phone can do it).
+  const tried = useRef(new Set());
+  useEffect(() => {
+    if (s.stakes !== 'bounty') return;
+    for (const m of st.matches) {
+      if (!m.result || m.result.auto || payouts[m.id] || tried.current.has(m.id) || (m.a !== me && m.b !== me)) continue;
+      tried.current.add(m.id);
+      claimPayout(code, m.id).catch(() => tried.current.delete(m.id));
+    }
+  }, [s.stakes, st.matches, payouts, me, code]);
 
   const host = async () => {
     if (!action || action.kind === 'wait') return;
@@ -330,13 +342,27 @@ function Running({ code, game, results, actions, me, isHost, index, onOpenMatch 
     overlay = {
       key: `vs:${m.id}`,
       el: (done) => (
-        <VsReveal match={m} names={names} me={me} index={index} allDecks={allDecks} label={st.tables > 1 ? `Table ${m.table}` : m.bracket} kingUid={st.koth?.king} onDone={done} />
+        <VsReveal match={m} names={names} me={me} index={index} allDecks={allDecks} label={st.tables > 1 ? `Table ${m.table}` : m.bracket} kingUid={st.koth?.king} spin={(s.decks === 'pool' || s.mode === 'life') && !(s.mode === 'movie' && s.movieChoose)} onDone={done} />
       )
     };
   }
   if (!overlay) {
     const mineDone = st.matches.find((m) => m.result && !m.result.auto && (m.a === me || m.b === me) && recent(m.result.at) && !seen(`splash:${m.id}`));
     if (mineDone) overlay = { key: `splash:${mineDone.id}`, el: (done) => <ResultSplash won={mineDone.winner === me} onDone={done} /> };
+  }
+  if (!overlay && s.stakes === 'bounty') {
+    const id = Object.keys(payouts).find((k) => {
+      const p = payouts[k];
+      return (p.winner === me || p.loser === me) && recent(p.at) && !seen(`bounty:${k}`);
+    });
+    if (id) {
+      const p = payouts[id];
+      const won = p.winner === me;
+      overlay = {
+        key: `bounty:${id}`,
+        el: (done) => <BountyOverlay won={won} amount={won ? p.gain : p.loss} opponent={names.get(won ? p.loser : p.winner)} onDone={done} />
+      };
+    }
   }
   if (!overlay) {
     const fresh = [
@@ -506,7 +532,7 @@ function HostMenu({ code, game, me, onClose, onDeleted }) {
 export default function GameView({ code, onClose }) {
   const { user, profile } = useAuth();
   const me = user.uid;
-  const { loading, game, error, players, results, actions } = useGame(code);
+  const { loading, game, error, players, results, actions, payouts } = useGame(code);
   const { decks } = useDecks();
   const { cards } = useCardDb();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
@@ -593,6 +619,7 @@ export default function GameView({ code, onClose }) {
           game={game}
           results={results}
           actions={actions}
+          payouts={payouts}
           me={me}
           isHost={isHost}
           index={index}

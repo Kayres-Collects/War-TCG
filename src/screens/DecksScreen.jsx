@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ClipboardPaste, Layers, Plus } from 'lucide-react';
 import { useCardDb } from '../hooks/useCardDb';
-import { buildCardIndex } from '../lib/inventory';
+import { buildCardIndex, leaderDisplay } from '../lib/inventory';
 import { COLOR_DOT, DECK_SIZE, deckStats } from '../lib/deck';
 import { timeAgo } from '../lib/share';
 import CardImage from '../components/CardImage';
@@ -75,7 +75,7 @@ export default function DecksScreen({ decksApi, onOpen }) {
       <ul className="space-y-2.5">
         {decks.map((d) => {
           const stats = deckStats(d, index);
-          const leader = stats.leader;
+          const leader = stats.leader && leaderDisplay(index, d.leader, d.leaderArt);
           return (
             <li key={d.id}>
               <button

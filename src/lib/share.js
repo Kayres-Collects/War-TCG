@@ -108,3 +108,14 @@ export function timeAgo(date) {
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
+
+// A scanned QR holds an invite link (…?s=CODE or …?g=CODE); a bare code works too.
+export function codeFromScan(text, param) {
+  try {
+    const v = new URL(text).searchParams.get(param);
+    if (v) return normalizeCode(v);
+  } catch {
+    // not a link
+  }
+  return normalizeCode(text);
+}

@@ -7,6 +7,13 @@ service cloud.firestore {
     function signedIn() {
       return request.auth != null;
     }
+    // Admins are added by hand in the Firebase Console: admins/{uid} (any fields). Nobody can write it from the app.
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    function userDoc(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
     function myUsername() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.username;
     }
@@ -42,6 +49,53 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // The payout named in lastPayout is being created right now (not before) and involves this user.
+    function payoutApplies(uid) {
+      let p = request.resource.data.lastPayout;
+      let path = /databases/$(database)/documents/games/$(p.code)/payouts/$(p.match);
+      return p is map && p.code is string && p.match is string
+        && !exists(path) && existsAfter(path)
+        && uid in [getAfter(path).data.winner, getAfter(path).data.loser];
+    }
+
+    // admins/{uid} → console-only. An admin may check their own entry.
+    match /admins/{adminId} {
+      allow get: if signedIn() && request.auth.uid == adminId;
+      allow write: if false;
+    }
+
+    // bounties/{id} → Bounty Board posts (admin only). claims/{uid} → one honor-system claim per player per bounty.
+    match /bounties/{bountyId} {
+      allow read: if signedIn();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['leader', 'reward', 'note', 'active', 'createdAt'])
+        && request.resource.data.leader is string
+        && request.resource.data.reward is int
+        && request.resource.data.reward >= 1
+        && request.resource.data.reward <= 1000000
+        && request.resource.data.note is string
+        && request.resource.data.note.size() <= 200
+        && request.resource.data.active is bool;
+      allow delete: if isAdmin();
+
+      match /claims/{claimUid} {
+        allow read: if signedIn() && (request.auth.uid == claimUid || isAdmin());
+        allow create: if signedIn()
+          && request.auth.uid == claimUid
+          && get(/databases/$(database)/documents/bounties/$(bountyId)).data.active == true
+          && request.resource.data.keys().hasOnly(['name', 'note', 'status', 'createdAt'])
+          && request.resource.data.name == myUsername()
+          && request.resource.data.note is string
+          && request.resource.data.note.size() <= 300
+          && request.resource.data.status == 'pending'
+          && request.resource.data.createdAt == request.time;
+        allow update: if isAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt'])
+          && request.resource.data.status in ['approved', 'denied'];
+        allow delete: if isAdmin() || (signedIn() && request.auth.uid == claimUid && resource.data.status == 'pending');
+      }
+    }
+
     // users/{uid} → public player profile.
     match /users/{uid} {
       allow read: if request.auth != null;
@@ -50,13 +104,20 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['username', 'usernameLower', 'displayName', 'photoURL', 'berries', 'createdAt'])
         && request.resource.data.username is string
         && request.resource.data.usernameLower == request.resource.data.username.lower()
-        && request.resource.data.berries == 0
+        && request.resource.data.berries == 10
         && request.resource.data.createdAt == request.time
         && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.usernameLower)).data.uid == uid;
-      // Players can tweak cosmetic fields only; username and berries are locked.
-      allow update: if request.auth != null
-        && request.auth.uid == uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'photoURL']);
+      // Players can tweak cosmetic fields only; username and berries are locked. Berries change only through a
+      // bounty-match payout (written in the same batch, checked under games/{code}/payouts) or an admin approval.
+      allow update: if signedIn() && (
+        (request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'photoURL']))
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['berries', 'lastPayout'])
+          && payoutApplies(uid))
+        || (isAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['berries'])
+          && request.resource.data.berries is int
+          && request.resource.data.berries >= 1));
       allow delete: if false;
     }
 
@@ -156,12 +217,14 @@ service cloud.firestore {
     // users/{uid}/decks/{id} → a deck list: leader card id + { cardId: copies } (private).
     match /users/{uid}/decks/{deckId} {
       function validDeck() {
-        return request.resource.data.keys().hasOnly(['name', 'leader', 'cards', 'createdAt', 'updatedAt'])
+        return request.resource.data.keys().hasOnly(['name', 'leader', 'leaderArt', 'cards', 'createdAt', 'updatedAt'])
           && request.resource.data.name is string
           && request.resource.data.name.size() > 0
           && request.resource.data.name.size() <= 40
           && request.resource.data.leader is string
           && request.resource.data.leader.size() <= 20
+          && (!('leaderArt' in request.resource.data) || request.resource.data.leaderArt == null
+              || (request.resource.data.leaderArt is string && request.resource.data.leaderArt.size() <= 40))
           && request.resource.data.cards is map
           && request.resource.data.cards.size() <= 100
           && request.resource.data.updatedAt == request.time;
@@ -189,7 +252,8 @@ service cloud.firestore {
         && request.resource.data.status == 'lobby'
         && request.resource.data.createdAt == request.time
         && request.resource.data.settings.keys().hasOnly(['maxPlayers', 'tables', 'mode', 'decks', 'bestOf', 'swissRounds',
-             'doubleElim', 'leaderElim', 'kothTarget', 'longDraft', 'movieChoose', 'loserSpins', 'matchMinutes', 'overtimeMinutes'])
+             'doubleElim', 'leaderElim', 'kothTarget', 'longDraft', 'movieChoose', 'loserSpins', 'matchMinutes', 'overtimeMinutes', 'stakes'])
+        && request.resource.data.settings.get('stakes', 'fun') in ['fun', 'bounty']
         && request.resource.data.settings.maxPlayers is int
         && request.resource.data.settings.maxPlayers >= 2
         && request.resource.data.settings.maxPlayers <= 64
@@ -203,6 +267,7 @@ service cloud.firestore {
         && request.resource.data.settings.matchMinutes >= 0
         && request.resource.data.settings.matchMinutes <= 180;
       allow update: if signedIn() && resource.data.host == request.auth.uid
+        && request.resource.data.settings.get('stakes', 'fun') == resource.data.settings.get('stakes', 'fun')
         && request.resource.data.host == resource.data.host
         && request.resource.data.hostName == resource.data.hostName
         && request.resource.data.createdAt == resource.data.createdAt
@@ -255,7 +320,10 @@ service cloud.firestore {
         }
         allow read: if signedIn();
         allow create: if signedIn() && validResult() && (isHost() || (inMatch() && isReport()));
-        allow update: if signedIn() && validResult() && (
+        function paidOut() {
+          return exists(/databases/$(database)/documents/games/$(code)/payouts/$(matchId));
+        }
+        allow update: if signedIn() && validResult() && !paidOut() && (
           isHost()
           || (inMatch()
             && resource.data.confirmed == false
@@ -267,6 +335,35 @@ service cloud.firestore {
                 && request.resource.data.confirmed == true
                 && request.resource.data.confirmedBy == request.auth.uid))));
         allow delete: if signedIn() && isHost();
+      }
+
+      // games/{code}/payouts/{matchId} → a bounty match settled once, written in the same batch as both players'
+      // berries. Winner gains the loser's whole bounty; the loser drops 5% (at least 1), never below 1.
+      match /payouts/{matchId} {
+        function validPayout() {
+          let g = gameOf(code);
+          let r = get(/databases/$(database)/documents/games/$(code)/results/$(matchId)).data;
+          let d = request.resource.data;
+          let wb = get(userDoc(d.winner)).data.berries;
+          let lb = get(userDoc(d.loser)).data.berries;
+          let pct = math.floor(lb * 5 / 100);
+          let after = lb - d.loss;
+          return g.settings.get('stakes', 'fun') == 'bounty'
+            && r.confirmed == true
+            && d.keys().hasOnly(['winner', 'loser', 'gain', 'loss', 'at'])
+            && d.winner == r.winner
+            && d.loser in [r.a, r.b]
+            && d.loser != d.winner
+            && (request.auth.uid in [r.a, r.b] || g.host == request.auth.uid)
+            && d.gain == lb
+            && ((pct >= 1 && d.loss == pct) || (pct < 1 && d.loss == 1))
+            && getAfter(userDoc(d.winner)).data.berries == wb + d.gain
+            && ((after >= 1 && getAfter(userDoc(d.loser)).data.berries == after)
+              || (after < 1 && getAfter(userDoc(d.loser)).data.berries == 1))
+            && d.at == request.time;
+        }
+        allow read: if signedIn();
+        allow create: if signedIn() && validPayout();
       }
 
       // games/{code}/actions/{id} → Movie Night picks, wheel spins, and lock-ins. Clients only honor actions from

@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Clock, Hand, Search, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronDown, Clock, Hand, MapPin, X } from 'lucide-react';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from '../auth/context';
@@ -9,9 +9,14 @@ import { buildCardIndex, conditionShort, decodeItem } from '../lib/inventory';
 import { openShare, sendInterest, timeLeft } from '../lib/share';
 import { PrimaryButton } from '../components/auth/fields';
 import { ItemThumb, QtyStepper } from '../components/inventory/parts';
+import LocationSheet from '../components/inventory/LocationSheet';
+import SearchFilterBar from '../components/SearchFilterBar';
+import { useSavedFilters } from '../hooks/useSavedFilters';
+import { EMPTY_FILTER, buildPackLabels, buildSuggestions, isEmptyFilter, matchesItem } from '../lib/cardFilter';
 
 const PAGE = 80;
 const MAX_REQUEST_ENTRIES = 200;
+const sectionCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const byNumber = (a, b) => (a.card || a.num).localeCompare(b.card || b.num, undefined, { numeric: true });
 
 function Shell({ title, subtitle, onClose, children, footer }) {
@@ -53,7 +58,7 @@ function Message({ icon: Icon, title, body, action }) {
 
 export default function SharedInventoryView({ code, onClose }) {
   const { user, profile } = useAuth();
-  const { cards } = useCardDb();
+  const { cards, packs } = useCardDb();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
   const now = useNow(15_000);
 
@@ -63,6 +68,13 @@ export default function SharedInventoryView({ code, onClose }) {
   const [selected, setSelected] = useState('all');
   const [text, setText] = useState('');
   const q = useDeferredValue(text.trim().toLowerCase());
+  const [filter, setFilter] = useState(EMPTY_FILTER);
+  const deferredFilter = useDeferredValue(filter);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [locationOpen, setLocationOpen] = useState(false);
+  const savedFilters = useSavedFilters();
+  const packLabels = useMemo(() => buildPackLabels(packs), [packs]);
+  const suggestionIndex = useMemo(() => buildSuggestions(cards, packs), [cards, packs]);
   const [basket, setBasket] = useState({});
   const [visible, setVisible] = useState(PAGE);
   const [sending, setSending] = useState(false);
@@ -105,7 +117,13 @@ export default function SharedInventoryView({ code, onClose }) {
   }, [share]);
 
   const loadedSections = useMemo(
-    () => (share ? share.sectionIds.map((id) => sections[id]).filter(Boolean) : []),
+    () =>
+      share
+        ? share.sectionIds
+            .map((id) => sections[id])
+            .filter(Boolean)
+            .sort((a, b) => sectionCollator.compare(a.name, b.name))
+        : [],
     [share, sections]
   );
   const stillLoading = share && share.sectionIds.some((id) => !(id in sections));
@@ -113,11 +131,8 @@ export default function SharedInventoryView({ code, onClose }) {
   const rows = useMemo(() => {
     const scope = selected === 'all' ? loadedSections : loadedSections.filter((s) => s.id === selected);
     const list = scope.flatMap((s) => s.items.map((it) => ({ ...it, sectionId: s.id, sectionName: s.name, id: `${s.id}/${it.key}` })));
-    const filtered = q
-      ? list.filter((i) => i.name.toLowerCase().includes(q) || (i.card || i.num).toLowerCase().includes(q))
-      : list;
-    return filtered.sort(byNumber);
-  }, [loadedSections, selected, q]);
+    return list.filter((i) => matchesItem(i, i.card ? index.byId.get(i.card) : null, q, deferredFilter, packLabels)).sort(byNumber);
+  }, [loadedSections, selected, q, deferredFilter, packLabels, index]);
 
   const allItems = useMemo(
     () => new Map(loadedSections.flatMap((s) => s.items.map((it) => [`${s.id}/${it.key}`, { ...it, sectionName: s.name }]))),
@@ -183,6 +198,7 @@ export default function SharedInventoryView({ code, onClose }) {
   }
 
   const msLeft = share.expiresAt.toMillis() - now;
+  const selectedSection = loadedSections.find((s) => s.id === selected) ?? null;
   const isMine = share.owner === user.uid;
   const title = `${share.ownerName}’s cards`;
   const countdown = (
@@ -249,34 +265,42 @@ export default function SharedInventoryView({ code, onClose }) {
         </p>
       )}
 
-      <div className="-mx-3 mb-3 flex gap-2 overflow-x-auto no-scrollbar px-3">
-        {[{ id: 'all', name: 'All' }, ...loadedSections].map((s) => (
-          <button
-            key={s.id}
-            onClick={() => {
-              setSelected(s.id);
-              setVisible(PAGE);
-            }}
-            className={`shrink-0 rounded-full px-3.5 py-2 text-xs font-bold ring-1 transition active:scale-95 ${
-              selected === s.id ? 'bg-white text-ink-900 ring-white' : 'bg-ink-800 text-zinc-300 ring-white/10'
-            }`}
-          >
-            {s.name}
-          </button>
-        ))}
-      </div>
+      {loadedSections.length > 1 && (
+        <button
+          type="button"
+          onClick={() => setLocationOpen(true)}
+          aria-label={`Location: ${selectedSection ? selectedSection.name : 'All'}. Change location`}
+          className="mb-3 flex w-full items-center gap-3 rounded-2xl bg-ink-850 px-4 py-3 text-left ring-1 ring-white/10 transition active:scale-[0.99]"
+        >
+          <MapPin className="h-5 w-5 shrink-0 text-blood-400" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-500">Location</span>
+            <span className="block truncate text-base font-black">{selectedSection ? selectedSection.name : 'All locations'}</span>
+          </span>
+          <ChevronDown className="h-5 w-5 shrink-0 text-zinc-400" />
+        </button>
+      )}
 
-      <div className="relative mb-3">
-        <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
-        <input
-          type="search"
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value);
+      <div className="-mx-3 mb-3">
+        <SearchFilterBar
+          className="px-3"
+          query={text}
+          onQuery={(v) => {
+            setText(v);
             setVisible(PAGE);
           }}
-          placeholder="Search their cards"
-          className="w-full rounded-2xl bg-ink-800/90 py-3 pl-11 pr-4 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
+          filter={filter}
+          onFilter={(f) => {
+            setFilter(f);
+            setVisible(PAGE);
+          }}
+          open={filterOpen}
+          onOpenChange={setFilterOpen}
+          placeholder={selectedSection ? `Search ${selectedSection.name}` : 'Search their cards'}
+          resultCount={rows.length}
+          suggestionIndex={suggestionIndex}
+          savedFilters={savedFilters}
+          showAlts={false}
         />
       </div>
 
@@ -286,7 +310,7 @@ export default function SharedInventoryView({ code, onClose }) {
       </p>
 
       {!stillLoading && rows.length === 0 ? (
-        <p className="py-12 text-center text-sm text-zinc-500">{q ? 'No matches.' : 'Nothing here right now.'}</p>
+        <p className="py-12 text-center text-sm text-zinc-500">{q || !isEmptyFilter({ ...filter, alts: false }) ? 'No matches. Try a different search or filter.' : 'Nothing here right now.'}</p>
       ) : (
         <ul className="space-y-2">
           {shown.map((it) => {
@@ -329,6 +353,17 @@ export default function SharedInventoryView({ code, onClose }) {
         </ul>
       )}
       {hasMore && <div ref={sentinel} className="h-10" />}
+      {locationOpen && (
+        <LocationSheet
+          sections={loadedSections}
+          selected={selected}
+          onSelect={(id) => {
+            setSelected(id);
+            setVisible(PAGE);
+          }}
+          onClose={() => setLocationOpen(false)}
+        />
+      )}
     </Shell>
   );
 }

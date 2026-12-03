@@ -3,7 +3,7 @@ import { AlertTriangle, Check, Layers } from 'lucide-react';
 import Sheet from '../Sheet';
 import CardImage from '../CardImage';
 import { useCardDb } from '../../hooks/useCardDb';
-import { buildCardIndex } from '../../lib/inventory';
+import { buildCardIndex, leaderDisplay } from '../../lib/inventory';
 import { DECK_SIZE, deckStats } from '../../lib/deck';
 import { deckSnapshot } from '../../lib/games';
 import { PrimaryButton } from '../auth/fields';
@@ -65,7 +65,7 @@ export default function DeckChoiceSheet({ decks, multi, initial = [], title, onS
                     }`}
                   >
                     <span className="relative aspect-[63/88] w-11 shrink-0 overflow-hidden rounded-md ring-1 ring-white/10">
-                      {stats.leader && <CardImage card={stats.leader} className="absolute inset-0" />}
+                      {stats.leader && <CardImage card={leaderDisplay(index, deck.leader, deck.leaderArt)} className="absolute inset-0" />}
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-bold">{deck.name}</span>

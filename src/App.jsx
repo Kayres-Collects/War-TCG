@@ -1,18 +1,19 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Layers, Swords, Coins, X, SlidersHorizontal, Archive, Bell } from 'lucide-react';
+import { Search, Layers, Swords, Coins, Archive, Bell } from 'lucide-react';
 import { useCardDb } from './hooks/useCardDb';
 import { useAuth } from './auth/context';
 import Avatar from './components/auth/Avatar';
 import AccountSheet from './components/auth/AccountSheet';
 import CardImage from './components/CardImage';
 import CardSheet from './components/CardSheet';
-import FilterPanel from './components/FilterPanel';
+import SearchFilterBar from './components/SearchFilterBar';
 import AddCardSheet from './components/inventory/AddCardSheet';
 import InventoryScreen from './screens/InventoryScreen';
 import DecksScreen from './screens/DecksScreen';
 import DeckBuilder from './screens/DeckBuilder';
 import { useDecks } from './hooks/useDecks';
 import PlayScreen from './screens/PlayScreen';
+import BountiesScreen from './screens/BountiesScreen';
 import GameView from './screens/GameView';
 import { closeGame, useOpenGame } from './play/pendingGame';
 import SharedInventoryView from './screens/SharedInventoryView';
@@ -84,24 +85,6 @@ function CardGrid({ cards, onSelect }) {
   );
 }
 
-function ComingSoon({ tab }) {
-  const Icon = tab.icon;
-  return (
-    <div className="mt-10 animate-rise overflow-hidden rounded-3xl bg-ink-850 ring-1 ring-white/10">
-      <div className="relative px-6 py-10 text-center">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_80%_at_50%_0%,rgba(239,43,45,0.25),transparent)]" />
-        <div className="relative mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-blood-500 to-blood-700 shadow-xl shadow-blood-600/30">
-          <Icon className="h-7 w-7 text-white" />
-        </div>
-        <h2 className="relative mt-4 text-xl font-black tracking-tight">{tab.label}</h2>
-        <p className="relative mt-1 text-sm text-zinc-400">{tab.blurb}</p>
-        <span className="relative mt-5 inline-block rounded-full bg-blood-500/15 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.16em] text-blood-300 ring-1 ring-blood-500/30">
-          Coming soon
-        </span>
-      </div>
-    </div>
-  );
-}
 
 export default function App() {
   const { cards, packs, loading, error } = useCardDb();
@@ -163,7 +146,6 @@ export default function App() {
     return () => observer.disconnect();
   }, [hasMore, displayedCards.length]);
 
-  const currentTab = TABS.find((t) => t.id === activeTab);
 
   return (
     <div className={`min-h-dvh text-zinc-100 ${isGuest ? 'pb-10' : 'pb-28'}`}>
@@ -212,62 +194,18 @@ export default function App() {
         </div>
 
         {activeTab === 'cards' && (
-          <div className="mx-auto max-w-4xl px-4 pb-3">
-            <div className="flex gap-2">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
-                <input
-                  type="search"
-                  inputMode="search"
-                  enterKeyHint="search"
-                  value={query}
-                  onChange={(e) => {
-                    setQuery(e.target.value);
-                    setVisibleCount(PAGE_SIZE);
-                  }}
-                  placeholder={activeCount ? 'Search within filter' : 'Search name, ID, or effect'}
-                  className="w-full rounded-2xl bg-ink-800/90 py-3 pl-11 pr-10 text-base ring-1 ring-white/10 transition placeholder:text-zinc-500 focus:bg-ink-800 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
-                />
-                {query && (
-                  <button
-                    onClick={() => setQuery('')}
-                    aria-label="Clear search"
-                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-ink-600 p-1 text-zinc-300 active:scale-90 transition"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-              <button
-                onClick={() => setFilterOpen((o) => !o)}
-                aria-expanded={filterOpen}
-                aria-label={`Filters${activeCount ? ` (${activeCount} active)` : ''}`}
-                className={`relative grid w-12 shrink-0 place-items-center rounded-2xl ring-1 transition duration-200 active:scale-95 ${
-                  filterOpen || activeCount
-                    ? 'bg-gradient-to-b from-blood-500 to-blood-600 text-white ring-white/15 shadow-lg shadow-blood-600/40'
-                    : 'bg-ink-800/90 text-zinc-300 ring-white/10'
-                }`}
-              >
-                {filterOpen ? <X className="h-5 w-5" /> : <SlidersHorizontal className="h-5 w-5" />}
-                {activeCount > 0 && !filterOpen && (
-                  <span className="absolute -right-1.5 -top-1.5 grid h-5 min-w-5 place-items-center rounded-full bg-white px-1 text-[11px] font-black text-blood-600 shadow animate-fade-in">
-                    {activeCount}
-                  </span>
-                )}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'cards' && (
-          <FilterPanel
-            open={filterOpen}
-            filter={filter}
-            onChange={setFilter}
-            onClose={() => {
-              setFilterOpen(false);
-              window.scrollTo({ top: 0 });
+          <SearchFilterBar
+            query={query}
+            onQuery={(v) => {
+              setQuery(v);
+              setVisibleCount(PAGE_SIZE);
             }}
+            filter={filter}
+            onFilter={setFilter}
+            open={filterOpen}
+            onOpenChange={setFilterOpen}
+            onPanelClose={() => window.scrollTo({ top: 0 })}
+            placeholder="Search name, ID, or effect"
             resultCount={filteredCards.length}
             suggestionIndex={suggestionIndex}
             savedFilters={savedFilters}
@@ -340,7 +278,7 @@ export default function App() {
         ) : activeTab === 'decks' ? (
           <DecksScreen decksApi={decksApi} onOpen={setOpenDeckId} />
         ) : (
-          <ComingSoon tab={currentTab} />
+          <BountiesScreen />
         )}
       </main>
 

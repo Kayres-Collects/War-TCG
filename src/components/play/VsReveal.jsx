@@ -36,9 +36,10 @@ function Side({ name, deck, rollingDeck, rolling, index, position, you, crown })
   );
 }
 
-export default function VsReveal({ match, names, me, index, allDecks, label, kingUid, onDone }) {
+// `spin` = decks are dealt at random (Deck Pool); set decks skip the slot machine.
+export default function VsReveal({ match, names, me, index, allDecks, label, kingUid, spin: shouldSpin = true, onDone }) {
   const pool = useMemo(() => (allDecks.length ? allDecks : [match.decks?.[match.a], match.decks?.[match.b]].filter(Boolean)), [allDecks, match]);
-  const [rolling, setRolling] = useState(true);
+  const [rolling, setRolling] = useState(shouldSpin);
   const [roll, setRoll] = useState([pool[0], pool[1 % pool.length]]);
   // Show me on the bottom half, my opponent on top.
   const top = match.b === me ? match.a : match.a === me ? match.b : match.a;
@@ -46,6 +47,11 @@ export default function VsReveal({ match, names, me, index, allDecks, label, kin
   const kingStays = kingUid && (top === kingUid || bottom === kingUid);
 
   useEffect(() => {
+    if (!shouldSpin) {
+      playSfx('lockIn');
+      const boom = setTimeout(() => playSfx('impact'), 250);
+      return () => clearTimeout(boom);
+    }
     playSfx('whoosh');
     const spin = setInterval(() => {
       playSfx('tick');
@@ -63,7 +69,7 @@ export default function VsReveal({ match, names, me, index, allDecks, label, kin
       clearTimeout(lock);
       clearTimeout(boom);
     };
-  }, [pool]);
+  }, [pool, shouldSpin]);
 
   return (
     <div className="fixed inset-0 z-[70] select-none overflow-hidden bg-black" role="dialog" aria-label="Match reveal">

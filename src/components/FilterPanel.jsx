@@ -47,7 +47,7 @@ function Pill({ active, onClick, children }) {
   );
 }
 
-export default function FilterPanel({ open, filter, onChange, onClose, resultCount, suggestionIndex, savedFilters }) {
+export default function FilterPanel({ open, filter, onChange, onClose, resultCount, suggestionIndex, savedFilters, showAlts = true }) {
   const [text, setText] = useState('');
   const [naming, setNaming] = useState(false);
   const [saveName, setSaveName] = useState('');
@@ -236,6 +236,7 @@ export default function FilterPanel({ open, filter, onChange, onClose, resultCou
             </div>
           </Section>
 
+          {showAlts && (
           <button
             type="button"
             onClick={() => set({ alts: !filter.alts })}
@@ -256,6 +257,7 @@ export default function FilterPanel({ open, filter, onChange, onClose, resultCou
               />
             </span>
           </button>
+          )}
 
           <div className="sticky bottom-0 -mx-4 bg-gradient-to-t from-ink-900 from-75% to-transparent px-4 pb-4 pt-4">
             {naming ? (

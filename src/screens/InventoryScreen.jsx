@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, ArrowUpDown, ChevronDown, MapPin, Download, FileUp, FolderPlus, KeyRound, Plus, Search, Share2, X } from 'lucide-react';
+import { Archive, ArrowUpDown, ChevronDown, MapPin, Download, FileUp, FolderPlus, KeyRound, Plus, Share2 } from 'lucide-react';
 import { useCardDb } from '../hooks/useCardDb';
 import { useInventory } from '../inventory/context';
 import { buildCardIndex, conditionShort, inventoryToCsv, money } from '../lib/inventory';
@@ -11,6 +11,9 @@ import LocationSheet from '../components/inventory/LocationSheet';
 import ShareSheet from '../components/share/ShareSheet';
 import EnterCodeSheet from '../components/share/EnterCodeSheet';
 import { ItemThumb, QtyStepper } from '../components/inventory/parts';
+import SearchFilterBar from '../components/SearchFilterBar';
+import { useSavedFilters } from '../hooks/useSavedFilters';
+import { EMPTY_FILTER, buildPackLabels, buildSuggestions, isEmptyFilter, matchesItem } from '../lib/cardFilter';
 
 const PAGE = 60;
 const SORTS = [
@@ -55,9 +58,11 @@ function ActionButton({ icon: Icon, children, primary, ...props }) {
   );
 }
 
-function InventoryBody({ inv, index, packs, setSheet, selected }) {
-  const [text, setText] = useState('');
+function InventoryBody({ inv, index, packs, setSheet, selected, search }) {
+  const { text, setText, filter, setFilter, filterOpen, setFilterOpen, packLabels, suggestionIndex, savedFilters } = search;
   const q = useDeferredValue(text.trim().toLowerCase());
+  const deferredFilter = useDeferredValue(filter);
+  const filtering = Boolean(q) || !isEmptyFilter({ ...filter, alts: false });
   const [sort, setSort] = useState('set');
   const [visible, setVisible] = useState(PAGE);
   const sentinel = useRef(null);
@@ -79,13 +84,9 @@ function InventoryBody({ inv, index, packs, setSheet, selected }) {
   );
 
   const rows = useMemo(() => {
-    const list = q
-      ? scoped.filter(
-          (i) => i.name.toLowerCase().includes(q) || (i.card || '').toLowerCase().includes(q) || i.num.toLowerCase().includes(q)
-        )
-      : scoped;
-    return [...list].sort(SORTERS[sort]);
-  }, [scoped, q, sort]);
+    const list = scoped.filter((i) => matchesItem(i, i.card ? index.byId.get(i.card) : null, q, deferredFilter, packLabels));
+    return list.sort(SORTERS[sort]);
+  }, [scoped, q, deferredFilter, packLabels, index, sort]);
 
   const shown = rows.slice(0, visible);
   const hasMore = visible < rows.length;
@@ -202,44 +203,39 @@ function InventoryBody({ inv, index, packs, setSheet, selected }) {
         </ActionButton>
       </div>
 
-      <div className="flex gap-2">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
-          <input
-            type="search"
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              setVisible(PAGE);
-            }}
-            placeholder={section ? `Search ${section.name}` : 'Search your cards'}
-            className="w-full rounded-2xl bg-ink-800/90 py-3 pl-11 pr-10 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
-          />
-          {text && (
-            <button
-              onClick={() => setText('')}
-              aria-label="Clear search"
-              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full bg-ink-600 p-1 text-zinc-300"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-        <label className="relative grid w-12 shrink-0 place-items-center rounded-2xl bg-ink-800/90 text-zinc-300 ring-1 ring-white/10">
-          <ArrowUpDown className="h-5 w-5" />
-          <select
-            value={sort}
-            onChange={(e) => setSort(e.target.value)}
-            aria-label="Sort by"
-            className="absolute inset-0 cursor-pointer opacity-0"
-          >
-            {SORTS.map((s) => (
-              <option key={s.id} value={s.id}>
-                Sort: {s.label}
-              </option>
-            ))}
-          </select>
-        </label>
+      <div className="-mx-3">
+        <SearchFilterBar
+          className="px-3"
+          query={text}
+          onQuery={(v) => {
+            setText(v);
+            setVisible(PAGE);
+          }}
+          filter={filter}
+          onFilter={(f) => {
+            setFilter(f);
+            setVisible(PAGE);
+          }}
+          open={filterOpen}
+          onOpenChange={setFilterOpen}
+          placeholder={section ? `Search ${section.name}` : 'Search your cards'}
+          resultCount={rows.length}
+          suggestionIndex={suggestionIndex}
+          savedFilters={savedFilters}
+          showAlts={false}
+          extra={
+            <label className="relative grid w-12 shrink-0 place-items-center rounded-2xl bg-ink-800/90 text-zinc-300 ring-1 ring-white/10">
+              <ArrowUpDown className="h-5 w-5" />
+              <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort by" className="absolute inset-0 cursor-pointer opacity-0">
+                {SORTS.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    Sort: {s.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          }
+        />
       </div>
 
       <p className="px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
@@ -248,8 +244,8 @@ function InventoryBody({ inv, index, packs, setSheet, selected }) {
 
       {rows.length === 0 ? (
         <div className="py-12 text-center">
-          <p className="font-bold">{q ? 'No matches' : 'This section is empty'}</p>
-          <p className="mt-1 text-sm text-zinc-500">{q ? 'Try a different search.' : 'Add cards or import a CSV.'}</p>
+          <p className="font-bold">{filtering ? 'No matches' : 'This section is empty'}</p>
+          <p className="mt-1 text-sm text-zinc-500">{filtering ? 'Try a different search or filter.' : 'Add cards or import a CSV.'}</p>
         </div>
       ) : (
         <ul className="space-y-2">
@@ -303,6 +299,13 @@ export default function InventoryScreen() {
   const [selected, setSelected] = useState('all');
   const selectedSection = inv.sections.find((s) => s.id === selected) ?? null;
   const onCreated = (id) => setSelected(id);
+  const [text, setText] = useState('');
+  const [filter, setFilter] = useState(EMPTY_FILTER);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const savedFilters = useSavedFilters();
+  const packLabels = useMemo(() => buildPackLabels(packs), [packs]);
+  const suggestionIndex = useMemo(() => buildSuggestions(cards, packs), [cards, packs]);
+  const search = { text, setText, filter, setFilter, filterOpen, setFilterOpen, packLabels, suggestionIndex, savedFilters };
 
   const sheets = (
     <>
@@ -340,6 +343,7 @@ export default function InventoryScreen() {
         sheet={sheet}
         setSheet={setSheet}
         selected={selected}
+        search={search}
       />
       {sheets}
     </>

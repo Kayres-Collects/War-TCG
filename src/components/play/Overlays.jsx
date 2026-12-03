@@ -198,3 +198,24 @@ export function LifeDraft({ draft, names, deckMap, index, onDone }) {
     </div>
   );
 }
+
+// Shown once after a bounty match settles: wanted-poster style gain or hit.
+export function BountyOverlay({ won, amount, opponent, onDone }) {
+  useEffect(() => {
+    playSfx(won ? 'cheer' : 'rumble');
+    if (won) navigator.vibrate?.([30, 60, 30]);
+    const d = setTimeout(onDone, 3200);
+    return () => clearTimeout(d);
+  }, [won, onDone]);
+  return (
+    <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/90 px-6 animate-fade-in" onClick={onDone} role="dialog" aria-label="Bounty">
+      <div className="w-full max-w-xs -rotate-2 rounded-xl border-4 border-[#5b3a1a] bg-[#e9d3a5] p-5 text-center text-[#3b2410] shadow-[0_0_60px_rgba(234,179,8,0.35)] animate-pop-in">
+        <p className="font-serif text-4xl font-black tracking-[0.2em]">{won ? 'CLAIMED' : 'HIT'}</p>
+        <p className="mt-1 text-xs font-bold uppercase tracking-widest">{won ? `${opponent}’s bounty` : `${opponent} collected`}</p>
+        <p className={`mt-4 font-serif text-5xl font-black ${won ? 'text-emerald-800' : 'text-red-800'}`}>
+          {won ? '+' : '−'}฿{amount.toLocaleString()}
+        </p>
+      </div>
+    </div>
+  );
+}

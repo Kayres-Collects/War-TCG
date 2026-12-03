@@ -36,7 +36,7 @@ export default function LocationSheet({ sections, selected, onSelect, onEdit, on
           </span>
           {active && <Check className="h-4 w-4 shrink-0 text-blood-500" />}
         </button>
-        {id !== 'all' && (
+        {id !== 'all' && onEdit && (
           <button
             type="button"
             onClick={() => choose(() => onEdit(sections.find((s) => s.id === id)))}
@@ -58,6 +58,7 @@ export default function LocationSheet({ sections, selected, onSelect, onEdit, on
           {row('all', 'All locations', total, Layers)}
           {sections.map((s) => row(s.id, s.name, qtyOf(s), MapPin))}
         </ul>
+        {onCreate && (
         <button
           type="button"
           onClick={() => choose(onCreate)}
@@ -65,6 +66,7 @@ export default function LocationSheet({ sections, selected, onSelect, onEdit, on
         >
           <Plus className="h-4 w-4" /> New location
         </button>
+        )}
       </div>
     </Sheet>
   );

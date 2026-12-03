@@ -26,6 +26,7 @@ export const deckSnapshot = (deck, total, valid) => ({
   id: deck.id,
   name: deck.name,
   leader: deck.leader,
+  art: deck.leaderArt ?? null,
   total,
   valid
 });
@@ -81,7 +82,7 @@ export async function startGame(code, game, players) {
   };
   if (game.settings.decks === 'pool' || game.settings.mode === 'life') {
     update.pool = roster.flatMap((p) =>
-      p.decks.map((d) => ({ key: `${p.uid}:${d.id}`, owner: p.uid, ownerName: p.name, id: d.id, name: d.name, leader: d.leader }))
+      p.decks.map((d) => ({ key: `${p.uid}:${d.id}`, owner: p.uid, ownerName: p.name, id: d.id, name: d.name, leader: d.leader, art: d.art ?? null }))
     );
   }
   if (game.settings.mode === 'life') update.lives = dealLives(roster, update.pool, seed).lives;

@@ -10,6 +10,7 @@ import {
   Minus,
   MoreHorizontal,
   Repeat,
+  Palette,
   Search,
   Sparkles,
   Trash2,
@@ -17,7 +18,7 @@ import {
 } from 'lucide-react';
 import { useCardDb } from '../hooks/useCardDb';
 import { useInventory } from '../inventory/context';
-import { buildCardIndex } from '../lib/inventory';
+import { buildCardIndex, leaderDisplay } from '../lib/inventory';
 import { matchesSearch } from '../lib/cardFilter';
 import {
   COLOR_DOT,
@@ -202,7 +203,7 @@ function DeckList({ stats, cards, index, ownedByBase, onSet, onInfo }) {
   );
 }
 
-function OptionsSheet({ onClose, onCopy, onChangeLeader, onDuplicate, onDelete }) {
+function OptionsSheet({ onClose, onCopy, onChangeLeader, onChangeArt, onDuplicate, onDelete }) {
   const [confirm, setConfirm] = useState(false);
   const item = 'flex w-full items-center gap-3 rounded-2xl bg-ink-800 px-4 py-3.5 text-left text-[15px] font-bold ring-1 ring-white/10 active:scale-[0.98] transition';
   return (
@@ -211,6 +212,11 @@ function OptionsSheet({ onClose, onCopy, onChangeLeader, onDuplicate, onDelete }
         <button type="button" className={item} onClick={onCopy}>
           <Copy className="h-5 w-5 text-zinc-400" /> Copy decklist
         </button>
+        {onChangeArt && (
+          <button type="button" className={item} onClick={onChangeArt}>
+            <Palette className="h-5 w-5 text-zinc-400" /> Swap leader art
+          </button>
+        )}
         <button type="button" className={item} onClick={onChangeLeader}>
           <Repeat className="h-5 w-5 text-zinc-400" /> Change leader
         </button>
@@ -225,6 +231,46 @@ function OptionsSheet({ onClose, onCopy, onChangeLeader, onDuplicate, onDelete }
   );
 }
 
+// Pick which printing (regular or alt art) of the leader to show. The deck itself doesn't change.
+function LeaderArtSheet({ printings, current, onPick, onInfo, onClose }) {
+  return (
+    <Sheet label="Leader art" onClose={onClose} glow={false}>
+      <div className="space-y-4 pt-2">
+        <div className="text-center">
+          <h2 className="text-2xl font-black tracking-tight">Leader art</h2>
+          <p className="mt-1 text-sm text-zinc-400">Only the picture changes. Your deck stays exactly the same.</p>
+        </div>
+        <div className="grid grid-cols-3 gap-2.5">
+          {printings.map((c, i) => {
+            const active = c.id === current;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => onPick(c)}
+                aria-pressed={active}
+                aria-label={i === 0 ? 'Regular art' : `Alt art ${i}`}
+                className={`relative aspect-[63/88] overflow-hidden rounded-xl transition active:scale-95 ${active ? 'ring-4 ring-blood-500' : 'ring-1 ring-white/10'}`}
+              >
+                <CardImage card={c} className="absolute inset-0" />
+                {active && (
+                  <span className="absolute right-1 top-1 grid h-6 w-6 place-items-center rounded-full bg-blood-500 text-white shadow">
+                    <Check className="h-4 w-4" />
+                  </span>
+                )}
+                <span className="absolute inset-x-0 bottom-0 bg-black/70 py-0.5 text-[10px] font-bold text-white">{i === 0 ? 'Regular' : `Alt ${i}`}</span>
+              </button>
+            );
+          })}
+        </div>
+        <button type="button" onClick={onInfo} className="w-full py-2 text-sm font-bold text-zinc-400">
+          View card details
+        </button>
+      </div>
+    </Sheet>
+  );
+}
+
 export default function DeckBuilder({ deck, decksApi, onClose }) {
   const { cards: allCards } = useCardDb();
   const { ownedByCard } = useInventory();
@@ -232,6 +278,7 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
 
   const [name, setName] = useState(deck.name);
   const [leaderId, setLeaderId] = useState(deck.leader);
+  const [leaderArt, setLeaderArt] = useState(deck.leaderArt ?? null);
   const [cards, setCards] = useState(deck.cards);
   const [tab, setTab] = useState(deckTotal(deck.cards) ? 'deck' : 'add');
   const [text, setText] = useState('');
@@ -247,6 +294,11 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
   const sentinel = useRef(null);
 
   const leader = index.byId.get(leaderId) ?? null;
+  const leaderShown = leaderDisplay(index, leaderId, leaderArt);
+  const printings = useMemo(() => {
+    const list = leader ? (index.byBase.get(leader.baseId) ?? []) : [];
+    return [...list].sort((a, b) => a.isAlt - b.isAlt || a.id.localeCompare(b.id, undefined, { numeric: true }));
+  }, [index, leader]);
   const restr = useMemo(() => leaderRestrictions(leader), [leader]);
   const restrText = describeRestrictions(restr);
   const deckObj = useMemo(() => ({ leader: leaderId, cards }), [leaderId, cards]);
@@ -264,15 +316,15 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
 
   // ---- autosave (debounced) ----
   // Compares against the last version *we* saved (not the Firestore copy), so echoes don't trigger re-saves.
-  const [saved, setSaved] = useState(() => ({ name: deck.name, leader: deck.leader, cards: deck.cards }));
+  const [saved, setSaved] = useState(() => ({ name: deck.name, leader: deck.leader, leaderArt: deck.leaderArt ?? null, cards: deck.cards }));
   const [inFlight, setInFlight] = useState(false);
   const [saveError, setSaveError] = useState(false);
-  const pending = saved.name !== name || saved.leader !== leaderId || saved.cards !== cards;
-  const latest = useRef({ name, leader: leaderId, cards });
+  const pending = saved.name !== name || saved.leader !== leaderId || saved.leaderArt !== leaderArt || saved.cards !== cards;
+  const latest = useRef({ name, leader: leaderId, leaderArt, cards });
   const savedRef = useRef(saved);
   useEffect(() => {
-    latest.current = { name, leader: leaderId, cards };
-  }, [name, leaderId, cards]);
+    latest.current = { name, leader: leaderId, leaderArt, cards };
+  }, [name, leaderId, leaderArt, cards]);
   const saveTimer = useRef();
   const { saveDeck } = decksApi;
 
@@ -280,7 +332,7 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
     clearTimeout(saveTimer.current);
     const snap = latest.current;
     const last = savedRef.current;
-    if (snap.name === last.name && snap.leader === last.leader && snap.cards === last.cards) return;
+    if (snap.name === last.name && snap.leader === last.leader && snap.leaderArt === last.leaderArt && snap.cards === last.cards) return;
     setInFlight(true);
     try {
       await saveDeck(deck.id, snap);
@@ -299,7 +351,7 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(flush, 700);
     return () => clearTimeout(saveTimer.current);
-  }, [pending, name, leaderId, cards, flush]);
+  }, [pending, name, leaderId, leaderArt, cards, flush]);
 
   useEffect(() => () => void flush(), [flush]);
 
@@ -389,11 +441,16 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
           </button>
           <button
             type="button"
-            onClick={() => leader && setInfo(leader)}
-            aria-label="Leader details"
+            onClick={() => leader && (printings.length > 1 ? setSheet('art') : setInfo(leaderShown))}
+            aria-label={printings.length > 1 ? 'Swap leader art' : 'Leader details'}
             className="relative aspect-[63/88] w-10 shrink-0 overflow-hidden rounded-md ring-1 ring-white/15"
           >
-            {leader && <CardImage card={leader} priority className="absolute inset-0" />}
+            {leaderShown && <CardImage card={leaderShown} priority className="absolute inset-0" />}
+            {printings.length > 1 && (
+              <span className="absolute bottom-0.5 right-0.5 grid h-4 w-4 place-items-center rounded-full bg-black/75 text-white">
+                <Palette className="h-2.5 w-2.5" />
+              </span>
+            )}
           </button>
           <div className="min-w-0 flex-1">
             <input
@@ -578,9 +635,10 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
           onClose={() => setSheet(null)}
           onCopy={copyList}
           onChangeLeader={() => setSheet('leader')}
+          onChangeArt={printings.length > 1 ? () => setSheet('art') : null}
           onDuplicate={async () => {
             await flush();
-            await decksApi.createDeck({ name: `${name} (copy)`.slice(0, 40), leader: leaderId, cards });
+            await decksApi.createDeck({ name: `${name} (copy)`.slice(0, 40), leader: leaderId, leaderArt, cards });
             setSheet(null);
             showToast('Deck duplicated');
           }}
@@ -592,12 +650,29 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
           }}
         />
       )}
+      {sheet === 'art' && (
+        <LeaderArtSheet
+          printings={printings}
+          current={leaderShown?.id}
+          onPick={(c) => {
+            setLeaderArt(c.id === leaderId ? null : c.id);
+            setSheet(null);
+            showToast(c.isAlt ? 'Alt art set' : 'Regular art set');
+          }}
+          onInfo={() => {
+            setSheet(null);
+            setInfo(leaderShown);
+          }}
+          onClose={() => setSheet(null)}
+        />
+      )}
       {sheet === 'leader' && (
         <LeaderPicker
           title="Change leader"
           allowPaste={false}
           onClose={() => setSheet(null)}
           onPick={(l) => {
+            setLeaderArt(null);
             setLeaderId(l.id);
             setSheet(null);
             showToast(`Leader: ${l.name}`);

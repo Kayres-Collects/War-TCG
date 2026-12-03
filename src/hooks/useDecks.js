@@ -18,7 +18,7 @@ export function useDecks() {
           loaded: true,
           decks: snap.docs.map((d) => {
             const data = d.data({ serverTimestamps: 'estimate' });
-            return { id: d.id, name: data.name, leader: data.leader, cards: data.cards ?? {}, updatedAt: data.updatedAt?.toDate() ?? null };
+            return { id: d.id, name: data.name, leader: data.leader, leaderArt: data.leaderArt ?? null, cards: data.cards ?? {}, updatedAt: data.updatedAt?.toDate() ?? null };
           })
         }),
       () => setState({ uid, loaded: true, decks: [] })
@@ -28,10 +28,11 @@ export function useDecks() {
   const decks = useMemo(() => (state.uid === uid ? state.decks : []), [state, uid]);
 
   const createDeck = useCallback(
-    async ({ name, leader, cards = {} }) => {
+    async ({ name, leader, leaderArt = null, cards = {} }) => {
       const ref = await addDoc(collection(db, 'users', uid, 'decks'), {
         name: name.trim().slice(0, 40) || 'New deck',
         leader,
+        leaderArt,
         cards,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
@@ -42,10 +43,11 @@ export function useDecks() {
   );
 
   const saveDeck = useCallback(
-    (id, { name, leader, cards }) =>
+    (id, { name, leader, leaderArt = null, cards }) =>
       updateDoc(doc(db, 'users', uid, 'decks', id), {
         name: name.trim().slice(0, 40) || 'Untitled deck',
         leader,
+        leaderArt,
         cards: Object.fromEntries(Object.entries(cards).filter(([, q]) => q > 0)),
         updatedAt: serverTimestamp()
       }),

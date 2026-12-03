@@ -1,8 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
-import AuthProvider from './auth/AuthProvider.jsx'
-import Root from './Root.jsx'
+import Entry from './Entry.jsx'
 import { registerSW } from 'virtual:pwa-register'
 import { captureShareFromUrl } from './share/pendingShare'
 import { captureGameFromUrl } from './play/pendingGame'
@@ -26,8 +25,6 @@ registerSW({
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <AuthProvider>
-      <Root />
-    </AuthProvider>
+    <Entry />
   </StrictMode>,
 )

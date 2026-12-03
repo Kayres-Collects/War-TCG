@@ -3,6 +3,7 @@ import { Check, Crown, RotateCcw, ShieldCheck } from 'lucide-react';
 import Sheet from '../Sheet';
 import CardImage from '../CardImage';
 import { clearResult, confirmResult, hostSetResult, reportResult } from '../../lib/games';
+import { leaderDisplay } from '../../lib/inventory';
 import { ErrorNote, PrimaryButton } from '../auth/fields';
 import { ChoicePills, FieldLabel } from '../inventory/parts';
 
@@ -62,7 +63,7 @@ export default function MatchSheet({ code, match, names, me, isHost, bestOf, ind
         {u === me && <p className="text-[10px] font-bold uppercase tracking-wider text-blood-400">You</p>}
         {deck && (
           <div className="mt-2 flex justify-center">
-            <PoolDeck deck={deck} leader={index.byId.get(deck.leader)} />
+            <PoolDeck deck={deck} leader={leaderDisplay(index, deck.leader, deck.art)} />
           </div>
         )}
       </div>

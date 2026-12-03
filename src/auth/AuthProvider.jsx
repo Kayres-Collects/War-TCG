@@ -11,6 +11,7 @@ import {
   signOut as fbSignOut
 } from 'firebase/auth';
 import { doc, getDoc, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
+import { STARTING_BOUNTY } from '../lib/bounty';
 import { auth, db, firebaseConfigured } from '../lib/firebase';
 import { AuthContext, USERNAME_RE } from './context';
 
@@ -74,7 +75,7 @@ export default function AuthProvider({ children }) {
         usernameLower: lower,
         displayName: u.displayName || username,
         photoURL: u.photoURL || null,
-        berries: 0,
+        berries: STARTING_BOUNTY,
         createdAt: serverTimestamp()
       });
     });

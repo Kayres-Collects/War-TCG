@@ -1,12 +1,28 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
+import { QrCode } from 'lucide-react';
+import QrScanner from '../QrScanner';
 import Sheet from '../Sheet';
-import { isValidCode, normalizeCode, CODE_LENGTH } from '../../lib/share';
+import { codeFromScan, isValidCode, normalizeCode, CODE_LENGTH } from '../../lib/share';
 import { setPendingShare } from '../../share/pendingShare';
 import { PrimaryButton } from '../auth/fields';
 
 export default function EnterCodeSheet({ onClose }) {
   const [code, setCode] = useState('');
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState('');
   const valid = isValidCode(code);
+
+  const onScan = useCallback(
+    (text) => {
+      const scanned = codeFromScan(text, 's');
+      setScanning(false);
+      if (isValidCode(scanned)) {
+        setPendingShare(scanned);
+        onClose();
+      } else setScanError('That QR code isn’t a War TCG share. Try again or type the code.');
+    },
+    [onClose]
+  );
 
   const submit = (e) => {
     e.preventDefault();
@@ -17,13 +33,27 @@ export default function EnterCodeSheet({ onClose }) {
 
   return (
     <Sheet label="Enter a share code" onClose={onClose}>
+      {scanning && <QrScanner onResult={onScan} onClose={() => setScanning(false)} />}
       <form onSubmit={submit} className="space-y-5 pt-2 text-center">
         <div>
           <h2 className="text-2xl font-black tracking-tight">Friend’s inventory</h2>
-          <p className="mt-1 text-sm text-zinc-400">Type the {CODE_LENGTH}-character code they gave you.</p>
+          <p className="mt-1 text-sm text-zinc-400">Scan their QR code, or type the {CODE_LENGTH}-character code they gave you.</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setScanError('');
+            setScanning(true);
+          }}
+          className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 py-4 text-base font-black text-white shadow-lg shadow-blood-600/40 ring-1 ring-white/15 transition active:scale-[0.98]"
+        >
+          <QrCode className="h-5 w-5" /> Scan QR code
+        </button>
+        {scanError && <p className="text-sm text-amber-300">{scanError}</p>}
+        <div className="flex items-center gap-3 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
+          <span className="h-px flex-1 bg-white/10" /> or enter code <span className="h-px flex-1 bg-white/10" />
         </div>
         <input
-          autoFocus
           value={code}
           onChange={(e) => setCode(normalizeCode(e.target.value))}
           placeholder="ABC234"
@@ -38,7 +68,6 @@ export default function EnterCodeSheet({ onClose }) {
         <PrimaryButton type="submit" disabled={!valid}>
           View cards
         </PrimaryButton>
-        <p className="text-xs text-zinc-500">Got a QR code instead? Scan it with your phone’s camera.</p>
       </form>
     </Sheet>
   );

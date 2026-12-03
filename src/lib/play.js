@@ -30,6 +30,7 @@ export function describeSettings(s) {
   bits.push(`Bo${s.bestOf}`);
   if (!singleTable(s.mode)) bits.push(`${s.tables} ${s.tables === 1 ? 'table' : 'tables'}`);
   if (s.matchMinutes) bits.push(`${s.matchMinutes} min`);
+  if (s.stakes === 'bounty') bits.unshift('💰 Bounty');
   return bits.join(' · ');
 }
 
@@ -75,7 +76,7 @@ export function buildDeckMap(game) {
   for (const p of game.roster ?? []) {
     for (const d of p.decks ?? []) {
       const key = ownDeckKey(p.uid, d.id);
-      if (!map.has(key)) map.set(key, { key, owner: p.uid, ownerName: p.name, id: d.id, name: d.name, leader: d.leader });
+      if (!map.has(key)) map.set(key, { key, owner: p.uid, ownerName: p.name, id: d.id, name: d.name, leader: d.leader, art: d.art ?? null });
     }
   }
   return map;

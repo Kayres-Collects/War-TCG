@@ -11,6 +11,7 @@ export function useGame(code) {
   const [players, setPlayers] = useState({ code: null, list: [] });
   const [results, setResults] = useState({ code: null, map: {} });
   const [actions, setActions] = useState({ code: null, list: [] });
+  const [payouts, setPayouts] = useState({ code: null, map: {} });
 
   useEffect(
     () =>
@@ -73,7 +74,27 @@ export function useGame(code) {
     [code]
   );
 
+  useEffect(
+    () =>
+      onSnapshot(
+        collection(db, 'games', code, 'payouts'),
+        (snap) =>
+          setPayouts({
+            code,
+            map: Object.fromEntries(
+              snap.docs.map((d) => {
+                const data = d.data({ serverTimestamps: 'estimate' });
+                return [d.id, { ...data, at: ms(data.at) }];
+              })
+            )
+          }),
+        () => setPayouts({ code, map: {} })
+      ),
+    [code]
+  );
+
   return {
+    payouts: payouts.code === code ? payouts.map : {},
     actions: useMemo(() => (actions.code === code ? actions.list : []), [actions, code]),
     loading: game.code !== code || game.data === undefined,
     game: game.code === code ? game.data : undefined,

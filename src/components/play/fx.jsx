@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { fmtClock, useMatchClock } from '../../play/fxUtils';
 import { Volume2, VolumeX } from 'lucide-react';
 import CardImage from '../CardImage';
+import { leaderDisplay } from '../../lib/inventory';
 import { isSfxMuted, onSfxMuteChange, playSfx, setSfxMuted } from '../../lib/sfx';
 
 // Leader art for a deck (looked up from the card database by leader id).
 export function LeaderArt({ deck, index, className = '', priority }) {
-  const card = deck ? index.byId.get(deck.leader) : null;
+  const card = deck ? leaderDisplay(index, deck.leader, deck.art) : null;
   return (
     <div className={`relative aspect-[63/88] overflow-hidden rounded-xl bg-ink-800 ring-1 ring-white/15 ${className}`}>
       {card && <CardImage card={card} priority={priority} className="absolute inset-0" />}

@@ -104,3 +104,15 @@ export function suggest(index, text, exclude, limit = 6) {
   }
   return scored.sort((a, b) => a[0] - b[0]).slice(0, limit).map(([, s]) => s);
 }
+
+// Inventory/shared-inventory rows: filters apply to the linked card; search also checks the row's own text.
+export function matchesItem(item, card, q, f, packLabels) {
+  if (!isEmptyFilter({ ...f, alts: false }) && (!card || !matchesFilter(card, { ...f, alts: true }, packLabels))) return false;
+  if (!q) return true;
+  return (
+    (card && matchesSearch(card, q)) ||
+    item.name.toLowerCase().includes(q) ||
+    (item.card || '').toLowerCase().includes(q) ||
+    item.num.toLowerCase().includes(q)
+  );
+}

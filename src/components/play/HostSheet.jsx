@@ -54,6 +54,7 @@ export default function HostSheet({ onCreated, onClose }) {
   const [matchMinutes, setMatchMinutes] = useState(30);
   const [overtimeMinutes, setOvertimeMinutes] = useState(5);
   const [bestOf, setBestOf] = useState(1);
+  const [stakes, setStakes] = useState('fun');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -84,7 +85,8 @@ export default function HostSheet({ onCreated, onClose }) {
           movieChoose: isMovie && deckMode === 'pool' && movieChoose,
           loserSpins: isMovie && loserSpins,
           matchMinutes,
-          overtimeMinutes: matchMinutes ? overtimeMinutes : 0
+          overtimeMinutes: matchMinutes ? overtimeMinutes : 0,
+          stakes
         }
       });
       onCreated(code);
@@ -102,6 +104,23 @@ export default function HostSheet({ onCreated, onClose }) {
         <h2 className="-skew-x-6 text-center text-3xl font-black uppercase italic tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-blood-500 via-amber-400 to-blood-500">
           Tournament setup
         </h2>
+
+        <div>
+          <FieldLabel>Stakes</FieldLabel>
+          <ChoicePills
+            options={[
+              { value: 'fun', label: '🎉 Just for fun' },
+              { value: 'bounty', label: '💰 For bounties' }
+            ]}
+            value={stakes}
+            onChange={setStakes}
+          />
+          <p className="mt-1.5 px-1 text-xs text-zinc-500">
+            {stakes === 'bounty'
+              ? 'Every match is for real: the winner claims the loser’s whole bounty, the loser drops 5% of theirs (never below ฿1).'
+              : 'No berries on the line.'}
+          </p>
+        </div>
 
         <div>
           <FieldLabel>Game mode</FieldLabel>
