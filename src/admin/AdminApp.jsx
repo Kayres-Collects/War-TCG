@@ -1,47 +1,164 @@
 import { useEffect, useMemo, useState } from 'react';
-import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
-import { collection, onSnapshot, orderBy, query, where } from 'firebase/firestore';
-import { Check, LogOut, Trash2, X } from 'lucide-react';
+import {
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut
+} from 'firebase/auth';
+import { collection, doc, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
+import {
+  Activity,
+  AlertTriangle,
+  Award,
+  Ban,
+  Check,
+  ChevronRight,
+  Clock,
+  Coins,
+  LayoutDashboard,
+  LogOut,
+  Search,
+  Shield,
+  ShieldCheck,
+  Snowflake,
+  Sparkles,
+  Swords,
+  Trash2,
+  TrendingUp,
+  Users,
+  X
+} from 'lucide-react';
 import { auth, db } from '../lib/firebase';
 import { useCardDb } from '../hooks/useCardDb';
+import { useNow } from '../hooks/useNow';
 import { buildCardIndex } from '../lib/inventory';
-import { berries, bountiesRef, decideClaim, deleteBounty, isAdminUid, postBounty, setBountyActive } from '../lib/bounty';
+import {
+  banUntilMs,
+  berries,
+  bountiesRef,
+  decideClaim,
+  deleteBounty,
+  formatBanRemaining,
+  freezeUntilMs,
+  isAdminUid,
+  isBountyFrozen,
+  isLiveEventActive,
+  isUserBanned,
+  postBounty,
+  setBountyActive,
+  tsToMs
+} from '../lib/bounty';
+import {
+  adminDeleteGame,
+  adminForceEndGame,
+  adminFreezeBounty,
+  adminResetPairCooldown,
+  adminResolveFlag,
+  adminUnbanUser,
+  adminUnfreezeBounty
+} from '../lib/admin';
+import { describeSettings, modeLabel } from '../lib/play';
+import Avatar from '../components/auth/Avatar';
 import CardImage from '../components/CardImage';
-import { ErrorNote, PrimaryButton } from '../components/auth/fields';
+import { ErrorNote, GoogleButton, PrimaryButton } from '../components/auth/fields';
+import PlayerInspector from './PlayerInspector';
+import EventsAndNotifyTab from './EventsAndNotifyTab';
 
-const input = 'w-full rounded-2xl bg-ink-800/90 px-4 py-3 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70';
+const input =
+  'w-full rounded-2xl bg-ink-800/90 px-4 py-3 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70';
+
+const SOURCE_BADGE = {
+  match: ['Match', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
+  bounty_board: ['Bounty Board', 'bg-amber-400/15 text-amber-300 ring-amber-400/30'],
+  admin: ['Admin', 'bg-sky-500/15 text-sky-300 ring-sky-500/30']
+};
+
+const ACTION_BADGE = {
+  bounty_adjust: ['Bounty', 'bg-amber-400/15 text-amber-300 ring-amber-400/30'],
+  bounty_reset: ['Reset', 'bg-amber-400/15 text-amber-300 ring-amber-400/30'],
+  bounty_freeze: ['Frozen', 'bg-sky-500/20 text-sky-300 ring-sky-400/35'],
+  bounty_unfreeze: ['Unfrozen', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
+  flag_resolve: ['Flag', 'bg-amber-400/15 text-amber-300 ring-amber-400/30'],
+  pair_reset: ['Pair Reset', 'bg-sky-500/15 text-sky-300 ring-sky-500/30'],
+  broadcast: ['Push', 'bg-sky-500/20 text-sky-300 ring-sky-400/35'],
+  event_start: ['Event Live', 'bg-amber-400/20 text-amber-300 ring-amber-400/40'],
+  event_end: ['Event End', 'bg-zinc-500/20 text-zinc-300 ring-white/15'],
+  new_era: ['New Era', 'bg-blood-500/20 text-blood-300 ring-blood-500/40'],
+  temp_ban: ['Temp Ban', 'bg-orange-500/15 text-orange-300 ring-orange-500/30'],
+  perma_ban: ['Perma Ban', 'bg-blood-500/20 text-blood-300 ring-blood-500/40'],
+  unban: ['Unban', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
+  claim_approve: ['Claim Paid', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
+  claim_deny: ['Claim Denied', 'bg-zinc-500/20 text-zinc-300 ring-white/15'],
+  end_game: ['Force End', 'bg-sky-500/15 text-sky-300 ring-sky-500/30'],
+  delete_game: ['Delete Game', 'bg-blood-500/15 text-blood-300 ring-blood-500/30']
+};
+
+function fmtTime(ms) {
+  if (!ms) return '—';
+  return new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
 
 function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+
   return (
-    <form
-      className="mx-auto mt-16 max-w-sm space-y-3 px-4 text-zinc-100"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        setBusy(true);
-        setError('');
-        try {
-          await signInWithEmailAndPassword(auth, email, password);
-        } catch {
-          setError('Wrong email or password.');
-          setBusy(false);
-        }
-      }}
-    >
-      <h1 className="text-center text-2xl font-black">War TCG Admin</h1>
-      <input className={input} type="email" placeholder="Admin email" value={email} onChange={(e) => setEmail(e.target.value)} />
-      <input className={input} type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} />
-      <ErrorNote>{error}</ErrorNote>
-      <PrimaryButton type="submit" loading={busy}>
-        Log in
-      </PrimaryButton>
-    </form>
+    <div className="mx-auto mt-14 max-w-sm space-y-4 px-4 text-zinc-100">
+      <div className="text-center">
+        <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-blood-500/15 text-blood-400 ring-1 ring-blood-500/30">
+          <Shield className="h-7 w-7" />
+        </span>
+        <h1 className="mt-3 text-2xl font-black tracking-tight">War TCG Admin</h1>
+        <p className="mt-1 text-xs text-zinc-400">Sign in with an account listed in the admins collection.</p>
+      </div>
+      <form
+        className="space-y-3"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          setError('');
+          try {
+            await signInWithEmailAndPassword(auth, email.trim(), password);
+          } catch {
+            setError('Wrong email or password.');
+            setBusy(false);
+          }
+        }}
+      >
+        <input className={input} type="email" placeholder="Admin email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <input className={input} type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <ErrorNote>{error}</ErrorNote>
+        <PrimaryButton type="submit" loading={busy}>
+          Log in
+        </PrimaryButton>
+      </form>
+      <div className="flex items-center gap-3 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
+        <span className="h-px flex-1 bg-white/10" /> or <span className="h-px flex-1 bg-white/10" />
+      </div>
+      <GoogleButton
+        loading={googleBusy}
+        onClick={async () => {
+          setGoogleBusy(true);
+          setError('');
+          try {
+            const provider = new GoogleAuthProvider();
+            provider.setCustomParameters({ prompt: 'select_account' });
+            await signInWithPopup(auth, provider);
+          } catch {
+            setError('Google sign-in canceled or failed.');
+            setGoogleBusy(false);
+          }
+        }}
+      />
+    </div>
   );
 }
 
+// ---- Bounty Board tab components ----
 function PostBounty({ leaders }) {
   const [search, setSearch] = useState('');
   const [leader, setLeader] = useState(null);
@@ -73,13 +190,15 @@ function PostBounty({ leaders }) {
       ) : (
         <>
           <input className={input} placeholder={leaders.length ? 'Search leader (name or ID)' : 'Loading cards…'} value={search} onChange={(e) => setSearch(e.target.value)} />
-          <div className="grid grid-cols-4 gap-2">
-            {matches.map((c) => (
-              <button key={c.id} type="button" onClick={() => setLeader(c)} aria-label={`${c.name} ${c.id}`} className="relative aspect-[63/88] overflow-hidden rounded-lg ring-1 ring-white/10">
-                <CardImage card={c} className="absolute inset-0" />
-              </button>
-            ))}
-          </div>
+          {matches.length > 0 && (
+            <div className="grid grid-cols-4 sm:grid-cols-6 gap-2">
+              {matches.map((c) => (
+                <button key={c.id} type="button" onClick={() => setLeader(c)} aria-label={`${c.name} ${c.id}`} className="relative aspect-[63/88] overflow-hidden rounded-lg ring-1 ring-white/10">
+                  <CardImage card={c} className="absolute inset-0" />
+                </button>
+              ))}
+            </div>
+          )}
         </>
       )}
       <label className="block text-xs font-bold text-zinc-400">
@@ -114,7 +233,7 @@ function PostBounty({ leaders }) {
   );
 }
 
-function Claims({ bounty }) {
+function Claims({ bounty, leaderName, adminUid, onSelectUid }) {
   const [claims, setClaims] = useState([]);
   useEffect(
     () =>
@@ -130,15 +249,24 @@ function Claims({ bounty }) {
     <ul className="space-y-2">
       {claims.map((c) => (
         <li key={c.uid} className="rounded-2xl bg-ink-800 p-3">
-          <p className="font-black">{c.name}</p>
-          <p className="text-sm text-zinc-300">{c.note}</p>
+          <div className="flex items-center justify-between gap-2">
+            <button type="button" onClick={() => onSelectUid(c.uid)} className="font-black hover:text-amber-300">
+              {c.name}
+            </button>
+            <span className="text-[11px] text-zinc-500">{fmtTime(tsToMs(c.createdAt))}</span>
+          </div>
+          {c.note && <p className="mt-0.5 text-sm text-zinc-300">{c.note}</p>}
           <div className="mt-2 grid grid-cols-2 gap-2">
-            <button type="button" onClick={() => decideClaim(bounty.id, c.uid, false, 0).catch((e) => alert(e.message))} className="flex items-center justify-center gap-1 rounded-xl bg-ink-700 py-2 text-sm font-bold">
+            <button
+              type="button"
+              onClick={() => decideClaim(bounty.id, c.uid, false, 0, { leaderName, playerName: c.name, adminUid }).catch((e) => alert(e.message))}
+              className="flex items-center justify-center gap-1 rounded-xl bg-ink-700 py-2 text-sm font-bold"
+            >
               <X className="h-4 w-4" /> Deny
             </button>
             <button
               type="button"
-              onClick={() => decideClaim(bounty.id, c.uid, true, bounty.reward).catch((e) => alert(e.message))}
+              onClick={() => decideClaim(bounty.id, c.uid, true, bounty.reward, { leaderName, playerName: c.name, adminUid }).catch((e) => alert(e.message))}
               className="flex items-center justify-center gap-1 rounded-xl bg-emerald-600 py-2 text-sm font-black"
             >
               <Check className="h-4 w-4" /> Pay {berries(bounty.reward)}
@@ -150,44 +278,726 @@ function Claims({ bounty }) {
   );
 }
 
-function Bounties({ index }) {
-  const [list, setList] = useState([]);
-  useEffect(
-    () =>
-      onSnapshot(
-        query(bountiesRef(), orderBy('createdAt', 'desc')),
-        (snap) => setList(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
-        () => setList([])
-      ),
-    []
-  );
+function BountyBoardTab({ bounties, leaders, index, adminUid, onSelectUid }) {
   return (
-    <section className="space-y-3">
-      <h2 className="px-1 text-lg font-black">Bounties</h2>
-      {list.map((b) => {
-        const leader = index.byId.get(b.leader);
-        return (
-          <div key={b.id} className={`space-y-3 rounded-3xl bg-ink-850 p-4 ring-1 ring-white/10 ${b.active ? '' : 'opacity-60'}`}>
-            <div className="flex items-center gap-3">
-              <div className="relative aspect-[63/88] w-12 overflow-hidden rounded-lg">{leader && <CardImage card={leader} className="absolute inset-0" />}</div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-black">{leader?.name ?? b.leader}</p>
-                <p className="text-sm font-bold text-amber-300">{berries(b.reward)}</p>
-                {b.note && <p className="text-xs text-zinc-500">{b.note}</p>}
+    <div className="grid gap-5 lg:grid-cols-12 lg:items-start">
+      <div className="lg:col-span-5">
+        <PostBounty leaders={leaders} />
+      </div>
+      <section className="space-y-3 lg:col-span-7">
+        <h2 className="px-1 text-lg font-black">Bounties ({bounties.length})</h2>
+        {bounties.map((b) => {
+          const leader = index.byId.get(b.leader);
+          const leaderName = leader?.name ?? b.leader;
+          return (
+            <div key={b.id} className={`space-y-3 rounded-3xl bg-ink-850 p-4 ring-1 ring-white/10 ${b.active ? '' : 'opacity-60'}`}>
+              <div className="flex items-center gap-3">
+                <div className="relative aspect-[63/88] w-12 shrink-0 overflow-hidden rounded-lg">
+                  {leader && <CardImage card={leader} className="absolute inset-0" />}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-black">{leaderName}</p>
+                  <p className="text-sm font-bold text-amber-300">{berries(b.reward)}</p>
+                  {b.note && <p className="text-xs text-zinc-500">{b.note}</p>}
+                </div>
+                <button type="button" onClick={() => setBountyActive(b.id, !b.active)} className="rounded-xl bg-ink-800 px-3 py-2 text-xs font-bold">
+                  {b.active ? 'Close' : 'Reopen'}
+                </button>
+                <button type="button" aria-label="Delete bounty" onClick={() => confirm('Delete this bounty?') && deleteBounty(b.id)} className="p-2 text-zinc-500 hover:text-blood-300">
+                  <Trash2 className="h-4 w-4" />
+                </button>
               </div>
-              <button type="button" onClick={() => setBountyActive(b.id, !b.active)} className="rounded-xl bg-ink-800 px-3 py-2 text-xs font-bold">
-                {b.active ? 'Close' : 'Reopen'}
-              </button>
-              <button type="button" aria-label="Delete bounty" onClick={() => confirm('Delete this bounty?') && deleteBounty(b.id)} className="p-2 text-zinc-500">
-                <Trash2 className="h-4 w-4" />
-              </button>
+              <Claims bounty={b} leaderName={leaderName} adminUid={adminUid} onSelectUid={onSelectUid} />
             </div>
-            <Claims bounty={b} />
+          );
+        })}
+        {!bounties.length && <p className="px-1 text-sm text-zinc-500">No bounties yet.</p>}
+      </section>
+    </div>
+  );
+}
+
+// ---- Overview tab ----
+function OverviewTab({ players, events, games, bounties, flags, now, adminUid, onSelectUid, onGoTab }) {
+  const DAY = 24 * 3600 * 1000;
+  const bannedPlayers = useMemo(() => players.filter((p) => isUserBanned(p, now)), [players, now]);
+  const frozenPlayers = useMemo(() => players.filter((p) => isBountyFrozen(p, now)), [players, now]);
+  const openFlags = useMemo(() => flags.filter((f) => f.status === 'open'), [flags]);
+  const playerMap = useMemo(() => new Map(players.map((p) => [p.id, p])), [players]);
+  const totalBerries = useMemo(() => players.reduce((s, p) => s + Number(p.berries ?? 0), 0), [players]);
+  const activeGames = useMemo(() => games.filter((g) => g.status === 'running' || g.status === 'lobby'), [games]);
+  const activeBounties = useMemo(() => bounties.filter((b) => b.active), [bounties]);
+
+  const gains24h = useMemo(() => {
+    const recent = events.filter((e) => e.delta > 0 && e.atMs && now - e.atMs <= DAY);
+    const total = recent.reduce((s, e) => s + e.delta, 0);
+    const byPlayer = new Map();
+    for (const e of recent) {
+      const cur = byPlayer.get(e.uid) ?? { uid: e.uid, username: e.username || 'Player', count: 0, amount: 0 };
+      cur.count++;
+      cur.amount += e.delta;
+      byPlayer.set(e.uid, cur);
+    }
+    const top = [...byPlayer.values()].sort((a, b) => b.amount - a.amount || b.count - a.count).slice(0, 8);
+    return { count: recent.length, total, top };
+  }, [events, now, DAY]);
+
+  return (
+    <div className="space-y-5">
+      {/* Live Anti-Farming Flags visible to ALL admins */}
+      {openFlags.length > 0 && (
+        <section className="space-y-3 rounded-3xl bg-gradient-to-br from-blood-600/20 via-amber-500/10 to-ink-850 p-4 ring-2 ring-amber-400/50">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-base font-black text-amber-300">
+              <AlertTriangle className="h-5 w-5 animate-pulse text-amber-300" />
+              Anti-farming flags ({openFlags.length})
+            </h2>
+            <span className="text-xs text-zinc-300">Triggered when two players repeat bounty matches 3+ times in 24h</span>
           </div>
-        );
-      })}
-      {!list.length && <p className="px-1 text-sm text-zinc-500">No bounties yet.</p>}
-    </section>
+          <ul className="space-y-2.5">
+            {openFlags.map((f) => {
+              const high = f.severity === 'high' || f.count >= 4;
+              const u0 = f.uids?.[0];
+              const u1 = f.uids?.[1];
+              const n0 = f.names?.[0] ?? 'Player 1';
+              const n1 = f.names?.[1] ?? 'Player 2';
+              const f0 = isBountyFrozen(playerMap.get(u0), now);
+              const f1 = isBountyFrozen(playerMap.get(u1), now);
+              return (
+                <li key={f.id} className="space-y-2.5 rounded-2xl bg-ink-900/90 p-3.5 ring-1 ring-white/10">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-sm">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider ring-1 ${
+                          high
+                            ? 'bg-blood-500/20 text-blood-300 ring-blood-500/40'
+                            : 'bg-amber-400/15 text-amber-300 ring-amber-400/35'
+                        }`}
+                      >
+                        {high ? 'High · Past cap' : 'Medium · Repeat'}
+                      </span>
+                      <button type="button" onClick={() => u0 && onSelectUid(u0)} className="font-black text-white hover:text-amber-300">
+                        {n0}
+                      </button>
+                      <span className="text-xs text-zinc-500">vs</span>
+                      <button type="button" onClick={() => u1 && onSelectUid(u1)} className="font-black text-white hover:text-amber-300">
+                        {n1}
+                      </button>
+                    </div>
+                    <span className="text-xs font-bold text-amber-300">
+                      {f.count} matches in 24h · {fmtTime(f.updatedMs)}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {u0 && (
+                      <button
+                        type="button"
+                        disabled={f0}
+                        onClick={() =>
+                          confirm(`Freeze ${n0}'s bounty gain?`) &&
+                          adminFreezeBounty({
+                            targetUid: u0,
+                            targetName: n0,
+                            durationHours: null,
+                            reason: `Flagged for repeat bounty farming vs ${n1} (${f.count} in 24h)`,
+                            adminUid
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-xl bg-sky-500/15 px-2.5 py-1.5 text-xs font-bold text-sky-300 ring-1 ring-sky-400/30 hover:bg-sky-500/25 disabled:opacity-45"
+                      >
+                        <Snowflake className="h-3.5 w-3.5" /> {f0 ? `${n0} frozen` : `Freeze ${n0}`}
+                      </button>
+                    )}
+                    {u1 && (
+                      <button
+                        type="button"
+                        disabled={f1}
+                        onClick={() =>
+                          confirm(`Freeze ${n1}'s bounty gain?`) &&
+                          adminFreezeBounty({
+                            targetUid: u1,
+                            targetName: n1,
+                            durationHours: null,
+                            reason: `Flagged for repeat bounty farming vs ${n0} (${f.count} in 24h)`,
+                            adminUid
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-xl bg-sky-500/15 px-2.5 py-1.5 text-xs font-bold text-sky-300 ring-1 ring-sky-400/30 hover:bg-sky-500/25 disabled:opacity-45"
+                      >
+                        <Snowflake className="h-3.5 w-3.5" /> {f1 ? `${n1} frozen` : `Freeze ${n1}`}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        confirm(`Reset the 24h cooldown between ${n0} and ${n1}?`) &&
+                        adminResetPairCooldown({ pairId: f.pairId || f.id, names: f.names, adminUid })
+                      }
+                      className="rounded-xl bg-ink-800 px-2.5 py-1.5 text-xs font-bold text-zinc-300 ring-1 ring-white/10 hover:bg-ink-700"
+                    >
+                      Reset 24h cap
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => adminResolveFlag({ flagId: f.id, names: f.names, status: 'dismissed', adminUid })}
+                      className="ml-auto rounded-xl bg-ink-800 px-2.5 py-1.5 text-xs font-bold text-zinc-400 ring-1 ring-white/10 hover:text-white"
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+        {[
+          ['Players', players.length.toLocaleString(), 'text-white', () => onGoTab('players')],
+          ['Bans / Frozen', `${bannedPlayers.length} / ${frozenPlayers.length}`, bannedPlayers.length || frozenPlayers.length ? 'text-blood-300' : 'text-zinc-300', () => onGoTab('players')],
+          ['Economy', berries(totalBerries), 'text-amber-300', () => onGoTab('players')],
+          ['24h Gained', `+${berries(gains24h.total)}`, 'text-emerald-400', () => onGoTab('feed')],
+          ['Live Games', activeGames.length.toLocaleString(), 'text-sky-300', () => onGoTab('games')],
+          ['Board Bounties', activeBounties.length.toLocaleString(), 'text-amber-200', () => onGoTab('board')]
+        ].map(([label, val, tone, onClick]) => (
+          <button
+            key={label}
+            type="button"
+            onClick={onClick}
+            className="rounded-2xl bg-ink-850 p-3.5 text-left ring-1 ring-white/10 transition hover:bg-ink-800 active:scale-[0.99]"
+          >
+            <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-500">{label}</p>
+            <p className={`mt-1 truncate text-xl font-black tabular-nums ${tone}`}>{val}</p>
+          </button>
+        ))}
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        {/* Top 24h Bounty Gainers (anti-boost radar) */}
+        <section className="space-y-3 rounded-3xl bg-ink-850 p-4 ring-1 ring-white/10">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-base font-black">
+              <TrendingUp className="h-4 w-4 text-emerald-400" /> Top bounty gainers (24h)
+            </h2>
+            <span className="text-xs text-zinc-500">{gains24h.count} gains</span>
+          </div>
+          {!gains24h.top.length ? (
+            <p className="py-6 text-center text-xs text-zinc-500">No bounty gains logged in the last 24 hours.</p>
+          ) : (
+            <ul className="space-y-1.5">
+              {gains24h.top.map((p) => (
+                <li key={p.uid}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectUid(p.uid)}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl bg-ink-900/80 px-3 py-2.5 text-left text-xs ring-1 ring-white/5 hover:bg-ink-800"
+                  >
+                    <span className="truncate font-black text-white">{p.username}</span>
+                    <span className="shrink-0 tabular-nums text-zinc-400">
+                      <span className="font-black text-emerald-400">+{berries(p.amount)}</span> · {p.count} {p.count === 1 ? 'gain' : 'gains'}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        {/* Currently Banned & Frozen Players */}
+        <section className="space-y-3 rounded-3xl bg-ink-850 p-4 ring-1 ring-white/10">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-base font-black">
+              <Ban className="h-4 w-4 text-blood-400" /> Active restrictions ({bannedPlayers.length + frozenPlayers.length})
+            </h2>
+          </div>
+          {!bannedPlayers.length && !frozenPlayers.length ? (
+            <p className="py-6 text-center text-xs text-zinc-500">No players are currently banned or bounty-frozen.</p>
+          ) : (
+            <ul className="space-y-2">
+              {bannedPlayers.map((p) => {
+                const untilMs = banUntilMs(p.ban);
+                return (
+                  <li key={`ban-${p.id}`} className="flex items-center gap-2.5 rounded-xl bg-ink-900/80 p-3 ring-1 ring-blood-500/25">
+                    <Avatar profile={p} />
+                    <button type="button" onClick={() => onSelectUid(p.id)} className="min-w-0 flex-1 text-left">
+                      <span className="block truncate text-sm font-black text-white hover:text-amber-300">{p.username}</span>
+                      <span className="block truncate text-[11px] text-zinc-400">
+                        {p.ban?.type === 'perma' ? 'Permanent ban' : `Temp ban · ${formatBanRemaining(untilMs, now)} left`}
+                        {p.ban?.reason ? ` · ${p.ban.reason}` : ''}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => confirm(`Lift ban for ${p.username}?`) && adminUnbanUser({ targetUid: p.id, targetName: p.username, adminUid })}
+                      className="shrink-0 rounded-xl bg-emerald-600/20 px-2.5 py-1.5 text-xs font-bold text-emerald-300 ring-1 ring-emerald-500/30 hover:bg-emerald-600/30"
+                    >
+                      Unban
+                    </button>
+                  </li>
+                );
+              })}
+              {frozenPlayers.map((p) => {
+                const fEnd = freezeUntilMs(p.bountyFreeze);
+                return (
+                  <li key={`freeze-${p.id}`} className="flex items-center gap-2.5 rounded-xl bg-ink-900/80 p-3 ring-1 ring-sky-400/25">
+                    <Avatar profile={p} />
+                    <button type="button" onClick={() => onSelectUid(p.id)} className="min-w-0 flex-1 text-left">
+                      <span className="block truncate text-sm font-black text-white hover:text-amber-300">{p.username}</span>
+                      <span className="block truncate text-[11px] text-sky-300">
+                        ❄️ {fEnd > 0 ? `Bounty frozen · ${formatBanRemaining(fEnd, now)} left` : 'Bounty frozen indefinitely'}
+                        {p.bountyFreeze?.reason ? ` · ${p.bountyFreeze.reason}` : ''}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => confirm(`Unfreeze ${p.username}'s bounty gain?`) && adminUnfreezeBounty({ targetUid: p.id, targetName: p.username, adminUid })}
+                      className="shrink-0 rounded-xl bg-sky-500/20 px-2.5 py-1.5 text-xs font-bold text-sky-200 ring-1 ring-sky-400/30 hover:bg-sky-500/30"
+                    >
+                      Unfreeze
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      </div>
+
+      {/* Recent Bounty Activity preview */}
+      <section className="space-y-3 rounded-3xl bg-ink-850 p-4 ring-1 ring-white/10">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-base font-black">
+            <Activity className="h-4 w-4 text-amber-300" /> Recent bounty activity
+          </h2>
+          <button type="button" onClick={() => onGoTab('feed')} className="text-xs font-bold text-sky-400 hover:underline">
+            View full feed
+          </button>
+        </div>
+        {!events.length ? (
+          <p className="py-6 text-center text-xs text-zinc-500">No bounty activity recorded yet.</p>
+        ) : (
+          <ul className="space-y-1.5">
+            {events.slice(0, 8).map((e) => {
+              const pos = e.delta >= 0;
+              const [srcLabel, srcCls] = SOURCE_BADGE[e.source] ?? ['Other', 'bg-ink-800 text-zinc-300 ring-white/10'];
+              return (
+                <li key={e.id} className="flex items-center gap-2.5 rounded-xl bg-ink-900/80 px-3 py-2 text-xs ring-1 ring-white/5">
+                  <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-black uppercase ring-1 ${srcCls}`}>{srcLabel}</span>
+                  <span className="min-w-0 flex-1">
+                    <button type="button" onClick={() => onSelectUid(e.uid)} className="font-black text-white hover:text-amber-300">
+                      {e.username}
+                    </button>{' '}
+                    <span className="text-zinc-400">· {e.detail}</span>
+                    <span className="block text-[10px] text-zinc-500">{fmtTime(e.atMs)}</span>
+                  </span>
+                  <span className={`shrink-0 font-black tabular-nums ${e.delta === 0 ? 'text-zinc-400' : pos ? 'text-emerald-400' : 'text-blood-300'}`}>
+                    {e.delta === 0 ? '฿0' : `${pos ? '+' : '−'}${berries(Math.abs(e.delta))}`}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
+// ---- Players Directory tab ----
+function PlayersTab({ players, rankMap, now, onSelectUid }) {
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState('all'); // 'all' | 'banned' | 'frozen' | 'top'
+  const [sort, setSort] = useState('bounty'); // 'bounty' | 'newest' | 'name'
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    let list = players.filter((p) => {
+      if (filter === 'banned' && !isUserBanned(p, now)) return false;
+      if (filter === 'frozen' && !isBountyFrozen(p, now)) return false;
+      if (q && !(p.username?.toLowerCase().includes(q) || p.id.toLowerCase().includes(q))) return false;
+      return true;
+    });
+    if (sort === 'newest') list = [...list].sort((a, b) => tsToMs(b.createdAt) - tsToMs(a.createdAt));
+    else if (sort === 'name') list = [...list].sort((a, b) => (a.username || '').localeCompare(b.username || ''));
+    else list = [...list].sort((a, b) => (b.berries ?? 0) - (a.berries ?? 0));
+    if (filter === 'top') list = list.slice(0, 25);
+    return list;
+  }, [players, search, filter, sort, now]);
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by username or UID…"
+            className="w-full rounded-2xl bg-ink-850 py-2.5 pl-10 pr-4 text-sm ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
+          />
+        </div>
+        <select
+          value={sort}
+          onChange={(e) => setSort(e.target.value)}
+          aria-label="Sort players"
+          className="rounded-2xl bg-ink-850 px-3.5 py-2.5 text-sm font-bold text-zinc-200 ring-1 ring-white/10 focus:outline-none"
+        >
+          <option value="bounty">Highest bounty</option>
+          <option value="newest">Newest joined</option>
+          <option value="name">Username A–Z</option>
+        </select>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        {[
+          ['all', `All (${players.length})`],
+          ['banned', `Banned (${players.filter((p) => isUserBanned(p, now)).length})`],
+          ['frozen', `Frozen (${players.filter((p) => isBountyFrozen(p, now)).length})`],
+          ['top', 'Top 25']
+        ].map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setFilter(id)}
+            className={`rounded-full px-3 py-1 text-xs font-bold ring-1 transition ${
+              filter === id ? 'bg-white text-ink-900 ring-white' : 'bg-ink-850 text-zinc-400 ring-white/10'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <ul className="space-y-2">
+        {filtered.map((p) => {
+          const banned = isUserBanned(p, now);
+          const frozen = isBountyFrozen(p, now);
+          const untilMs = banUntilMs(p.ban);
+          const rank = rankMap.get(p.id);
+          return (
+            <li key={p.id}>
+              <button
+                type="button"
+                onClick={() => onSelectUid(p.id)}
+                className={`flex w-full items-center gap-3 rounded-2xl bg-ink-850 p-3 text-left ring-1 transition hover:bg-ink-800 active:scale-[0.99] ${
+                  banned ? 'ring-blood-500/35' : frozen ? 'ring-sky-400/35' : 'ring-white/10'
+                }`}
+              >
+                <span className="w-7 text-center text-xs font-black text-zinc-500 tabular-nums">#{rank}</span>
+                <Avatar profile={p} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span className="truncate text-sm font-black text-white">{p.username}</span>
+                    {banned && (
+                      <span className="shrink-0 rounded-full bg-blood-500/20 px-2 py-0.5 text-[10px] font-black text-blood-300 ring-1 ring-blood-500/40">
+                        {p.ban?.type === 'perma' ? 'PERMA' : `TEMP · ${formatBanRemaining(untilMs, now)}`}
+                      </span>
+                    )}
+                    {frozen && (
+                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-black text-sky-300 ring-1 ring-sky-400/35">
+                        <Snowflake className="h-2.5 w-2.5" /> FROZEN
+                      </span>
+                    )}
+                  </span>
+                  <span className="block truncate text-[11px] text-zinc-500">
+                    Joined {tsToMs(p.createdAt) ? new Date(tsToMs(p.createdAt)).toLocaleDateString() : '—'}
+                  </span>
+                </span>
+                <span className="shrink-0 text-right">
+                  <span className="block text-sm font-black text-amber-300 tabular-nums">{berries(p.berries)}</span>
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
+              </button>
+            </li>
+          );
+        })}
+        {!filtered.length && <li className="py-10 text-center text-sm text-zinc-500">No players match that filter.</li>}
+      </ul>
+    </div>
+  );
+}
+
+// ---- Global Bounty Feed tab ----
+function BountyFeedTab({ events, now, onSelectUid }) {
+  const [source, setSource] = useState('all'); // 'all' | 'match' | 'bounty_board' | 'admin'
+  const [dir, setDir] = useState('all'); // 'all' | 'gain' | 'loss'
+  const [windowDays, setWindowDays] = useState(30); // 1 | 7 | 30 | 0 (all)
+  const [search, setSearch] = useState('');
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const cutoff = windowDays ? now - windowDays * 24 * 3600 * 1000 : 0;
+    return events.filter((e) => {
+      if (source !== 'all' && e.source !== source) return false;
+      if (dir === 'gain' && e.delta <= 0) return false;
+      if (dir === 'loss' && e.delta >= 0) return false;
+      if (cutoff && e.atMs && e.atMs < cutoff) return false;
+      if (q) {
+        const hay = `${e.username || ''} ${e.detail || ''} ${e.opponentName || ''} ${e.gameCode || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [events, source, dir, windowDays, search, now]);
+
+  const summary = useMemo(() => {
+    let gained = 0;
+    let lost = 0;
+    const bySource = { match: 0, bounty_board: 0, admin: 0 };
+    const byPlayer = new Map();
+    for (const e of filtered) {
+      if (e.delta > 0) {
+        gained += e.delta;
+        if (bySource[e.source] !== undefined) bySource[e.source] += e.delta;
+        const p = byPlayer.get(e.uid) ?? { uid: e.uid, username: e.username || 'Player', count: 0, amount: 0 };
+        p.count++;
+        p.amount += e.delta;
+        byPlayer.set(e.uid, p);
+      } else {
+        lost += Math.abs(e.delta);
+      }
+    }
+    const top = [...byPlayer.values()].sort((a, b) => b.amount - a.amount || b.count - a.count).slice(0, 5);
+    return { gained, lost, bySource, top };
+  }, [filtered]);
+
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2 rounded-3xl bg-ink-850 p-4 ring-1 ring-white/10">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filter by player, opponent, game code, or note…"
+            className="w-full rounded-2xl bg-ink-900 py-2.5 pl-10 pr-4 text-sm ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
+          />
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            ['all', 'All sources'],
+            ['match', 'Matches'],
+            ['bounty_board', 'Bounty Board'],
+            ['admin', 'Admin']
+          ].map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setSource(id)}
+              className={`rounded-full px-3 py-1 text-xs font-bold ring-1 ${source === id ? 'bg-white text-ink-900 ring-white' : 'bg-ink-900 text-zinc-400 ring-white/10'}`}
+            >
+              {label}
+            </button>
+          ))}
+          <span className="mx-1 self-center text-zinc-700">|</span>
+          {[
+            [1, '24h'],
+            [7, '7d'],
+            [30, '30d'],
+            [0, 'All time']
+          ].map(([d, label]) => (
+            <button
+              key={d}
+              type="button"
+              onClick={() => setWindowDays(d)}
+              className={`rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${windowDays === d ? 'bg-amber-400 text-ink-950 ring-amber-300' : 'bg-ink-900 text-zinc-400 ring-white/10'}`}
+            >
+              {label}
+            </button>
+          ))}
+          <span className="mx-1 self-center text-zinc-700">|</span>
+          {[
+            ['all', 'All'],
+            ['gain', 'Gains'],
+            ['loss', 'Losses']
+          ].map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setDir(id)}
+              className={`rounded-full px-2.5 py-1 text-xs font-bold ring-1 ${dir === id ? 'bg-emerald-500 text-ink-950 ring-emerald-400' : 'bg-ink-900 text-zinc-400 ring-white/10'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-3 gap-2 pt-2">
+          <div className="rounded-xl bg-ink-900/90 p-2.5 ring-1 ring-white/5">
+            <p className="text-[10px] font-bold uppercase text-zinc-500">Events</p>
+            <p className="text-base font-black tabular-nums">{filtered.length}</p>
+          </div>
+          <div className="rounded-xl bg-ink-900/90 p-2.5 ring-1 ring-white/5">
+            <p className="text-[10px] font-bold uppercase text-zinc-500">Total Gained</p>
+            <p className="text-base font-black text-emerald-400 tabular-nums">+{berries(summary.gained)}</p>
+          </div>
+          <div className="rounded-xl bg-ink-900/90 p-2.5 ring-1 ring-white/5">
+            <p className="text-[10px] font-bold uppercase text-zinc-500">Total Lost</p>
+            <p className="text-base font-black text-blood-300 tabular-nums">−{berries(summary.lost)}</p>
+          </div>
+        </div>
+
+        {summary.top.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
+            <span className="font-bold uppercase tracking-wider text-zinc-500">Top earners:</span>
+            {summary.top.map((p) => (
+              <button
+                key={p.uid}
+                type="button"
+                onClick={() => onSelectUid(p.uid)}
+                className="rounded-full bg-ink-900 px-2.5 py-0.5 font-bold text-zinc-200 ring-1 ring-white/10 hover:ring-amber-400/50"
+              >
+                {p.username} <span className="text-emerald-400">+{berries(p.amount)}</span> ({p.count}×)
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <ul className="space-y-1.5">
+        {filtered.map((e) => {
+          const pos = e.delta >= 0;
+          const [srcLabel, srcCls] = SOURCE_BADGE[e.source] ?? ['Other', 'bg-ink-800 text-zinc-300 ring-white/10'];
+          return (
+            <li key={e.id} className="flex items-center gap-2.5 rounded-2xl bg-ink-850 px-3.5 py-2.5 text-xs ring-1 ring-white/10">
+              <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-black uppercase ring-1 ${srcCls}`}>{srcLabel}</span>
+              <span className="min-w-0 flex-1">
+                <button type="button" onClick={() => onSelectUid(e.uid)} className="font-black text-white hover:text-amber-300">
+                  {e.username}
+                </button>{' '}
+                <span className="text-zinc-300">· {e.detail}</span>
+                <span className="block text-[10px] text-zinc-500">
+                  {fmtTime(e.atMs)} · {berries(e.before)} → {berries(e.after)}
+                  {e.mode ? ` · ${modeLabel(e.mode)}` : ''}
+                </span>
+              </span>
+              <span className={`shrink-0 text-sm font-black tabular-nums ${pos ? 'text-emerald-400' : 'text-blood-300'}`}>
+                {pos ? '+' : '−'}
+                {berries(Math.abs(e.delta))}
+              </span>
+            </li>
+          );
+        })}
+        {!filtered.length && <li className="py-10 text-center text-sm text-zinc-500">No bounty events match those filters.</li>}
+      </ul>
+    </div>
+  );
+}
+
+// ---- Live Games & Admin Audit Log tab ----
+function GamesAndLogsTab({ games, logs, adminUid, onSelectUid }) {
+  const [busyCode, setBusyCode] = useState(null);
+  return (
+    <div className="grid gap-5 lg:grid-cols-2 lg:items-start">
+      <section className="space-y-3 rounded-3xl bg-ink-850 p-4 ring-1 ring-white/10">
+        <h2 className="flex items-center gap-2 text-base font-black">
+          <Swords className="h-4 w-4 text-blood-400" /> Hosted games ({games.length})
+        </h2>
+        {!games.length ? (
+          <p className="py-6 text-center text-xs text-zinc-500">No hosted games found.</p>
+        ) : (
+          <ul className="max-h-[34rem] space-y-2 overflow-y-auto overscroll-contain pr-1">
+            {games.map((g) => (
+              <li key={g.code} className="rounded-2xl bg-ink-900/80 p-3 ring-1 ring-white/5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-sm font-black tracking-[0.15em]">{g.code}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${
+                        g.status === 'running'
+                          ? 'bg-emerald-500/15 text-emerald-300'
+                          : g.status === 'lobby'
+                            ? 'bg-sky-500/15 text-sky-300'
+                            : 'bg-ink-800 text-zinc-400'
+                      }`}
+                    >
+                      {g.status}
+                    </span>
+                  </div>
+                  <span className="text-[10px] text-zinc-500">{fmtTime(tsToMs(g.createdAt))}</span>
+                </div>
+                <p className="mt-1 truncate text-xs text-zinc-400">
+                  {g.settings ? describeSettings(g.settings) : 'Game'} · Host{' '}
+                  <button type="button" onClick={() => g.host && onSelectUid(g.host)} className="font-bold text-zinc-200 hover:text-amber-300">
+                    {g.hostName}
+                  </button>
+                </p>
+                <div className="mt-2 flex gap-2">
+                  {g.status === 'running' && (
+                    <button
+                      type="button"
+                      disabled={busyCode === g.code}
+                      onClick={async () => {
+                        if (!confirm(`Force-end live game ${g.code}?`)) return;
+                        setBusyCode(g.code);
+                        try {
+                          await adminForceEndGame({ code: g.code, adminUid });
+                        } finally {
+                          setBusyCode(null);
+                        }
+                      }}
+                      className="rounded-xl bg-amber-400/15 px-3 py-1.5 text-xs font-bold text-amber-300 ring-1 ring-amber-400/30 hover:bg-amber-400/25 disabled:opacity-40"
+                    >
+                      Force end
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busyCode === g.code}
+                    onClick={async () => {
+                      if (!confirm(`Delete game ${g.code} and all its results?`)) return;
+                      setBusyCode(g.code);
+                      try {
+                        await adminDeleteGame({ code: g.code, adminUid });
+                      } finally {
+                        setBusyCode(null);
+                      }
+                    }}
+                    className="rounded-xl bg-blood-500/15 px-3 py-1.5 text-xs font-bold text-blood-300 ring-1 ring-blood-500/30 hover:bg-blood-500/25 disabled:opacity-40"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="space-y-3 rounded-3xl bg-ink-850 p-4 ring-1 ring-white/10">
+        <h2 className="flex items-center gap-2 text-base font-black">
+          <Clock className="h-4 w-4 text-sky-400" /> Admin audit log ({logs.length})
+        </h2>
+        {!logs.length ? (
+          <p className="py-6 text-center text-xs text-zinc-500">No admin actions logged yet.</p>
+        ) : (
+          <ul className="max-h-[34rem] space-y-1.5 overflow-y-auto overscroll-contain pr-1">
+            {logs.map((l) => {
+              const [label, cls] = ACTION_BADGE[l.action] ?? [l.action, 'bg-ink-800 text-zinc-300 ring-white/10'];
+              return (
+                <li key={l.id} className="rounded-xl bg-ink-900/80 px-3 py-2 text-xs ring-1 ring-white/5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-black uppercase ring-1 ${cls}`}>{label}</span>
+                    <span className="text-[10px] text-zinc-500">{fmtTime(l.atMs)}</span>
+                  </div>
+                  <p className="mt-1 text-zinc-200">
+                    {l.targetUid ? (
+                      <button type="button" onClick={() => onSelectUid(l.targetUid)} className="font-black text-white hover:text-amber-300">
+                        {l.targetName}
+                      </button>
+                    ) : (
+                      <span className="font-black text-white">{l.targetName}</span>
+                    )}{' '}
+                    <span className="text-zinc-400">· {l.detail}</span>
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
   );
 }
 
@@ -195,6 +1005,19 @@ function Bounties({ index }) {
 export default function AdminApp() {
   const [user, setUser] = useState(undefined);
   const [admin, setAdmin] = useState(null);
+  const [tab, setTab] = useState('overview'); // 'overview' | 'players' | 'events' | 'feed' | 'board' | 'games'
+  const [selectedUid, setSelectedUid] = useState(null);
+
+  const [players, setPlayers] = useState([]);
+  const [events, setEvents] = useState([]);
+  const [bounties, setBounties] = useState([]);
+  const [games, setGames] = useState([]);
+  const [logs, setLogs] = useState([]);
+  const [flags, setFlags] = useState([]);
+  const [activeEvent, setActiveEvent] = useState(null);
+  const [broadcasts, setBroadcasts] = useState([]);
+
+  const now = useNow(30_000);
   const { cards } = useCardDb();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
   const leaders = useMemo(() => cards.filter((c) => c.category === 'Leader' && !c.isAlt), [cards]);
@@ -209,26 +1032,214 @@ export default function AdminApp() {
     []
   );
 
+  // Subscribe to all live admin data once verified as admin.
+  useEffect(() => {
+    if (!admin) return;
+    const unsubs = [
+      onSnapshot(
+        collection(db, 'users'),
+        (snap) => setPlayers(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+        () => setPlayers([])
+      ),
+      onSnapshot(
+        query(collection(db, 'bountyEvents'), orderBy('at', 'desc'), limit(250)),
+        (snap) =>
+          setEvents(
+            snap.docs.map((d) => {
+              const data = d.data({ serverTimestamps: 'estimate' });
+              return { id: d.id, ...data, atMs: tsToMs(data.at) };
+            })
+          ),
+        () => setEvents([])
+      ),
+      onSnapshot(
+        query(bountiesRef(), orderBy('createdAt', 'desc')),
+        (snap) => setBounties(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+        () => setBounties([])
+      ),
+      onSnapshot(
+        query(collection(db, 'games'), orderBy('createdAt', 'desc'), limit(60)),
+        (snap) => setGames(snap.docs.map((d) => ({ code: d.id, ...d.data() }))),
+        () => setGames([])
+      ),
+      onSnapshot(
+        query(collection(db, 'adminLogs'), orderBy('at', 'desc'), limit(100)),
+        (snap) =>
+          setLogs(
+            snap.docs.map((d) => {
+              const data = d.data({ serverTimestamps: 'estimate' });
+              return { id: d.id, ...data, atMs: tsToMs(data.at) };
+            })
+          ),
+        () => setLogs([])
+      ),
+      onSnapshot(
+        query(collection(db, 'adminFlags'), orderBy('updatedAt', 'desc'), limit(60)),
+        (snap) =>
+          setFlags(
+            snap.docs.map((d) => {
+              const data = d.data({ serverTimestamps: 'estimate' });
+              return { id: d.id, ...data, updatedMs: tsToMs(data.updatedAt) };
+            })
+          ),
+        () => setFlags([])
+      ),
+      onSnapshot(
+        doc(db, 'events', 'active'),
+        (snap) => setActiveEvent(snap.exists() ? snap.data() : null),
+        () => setActiveEvent(null)
+      ),
+      onSnapshot(
+        query(collection(db, 'broadcasts'), orderBy('at', 'desc'), limit(40)),
+        (snap) =>
+          setBroadcasts(
+            snap.docs.map((d) => {
+              const data = d.data({ serverTimestamps: 'estimate' });
+              return { id: d.id, ...data, atMs: tsToMs(data.at) };
+            })
+          ),
+        () => setBroadcasts([])
+      )
+    ];
+    return () => unsubs.forEach((u) => u());
+  }, [admin]);
+
+  const rankMap = useMemo(() => {
+    const sorted = [...players].sort((a, b) => (b.berries ?? 0) - (a.berries ?? 0));
+    return new Map(sorted.map((p, i) => [p.id, i + 1]));
+  }, [players]);
+
+  const openFlagCount = useMemo(() => flags.filter((f) => f.status === 'open').length, [flags]);
+  const eventLive = isLiveEventActive(activeEvent, now);
+  const selectedPlayer = useMemo(() => players.find((p) => p.id === selectedUid) ?? null, [players, selectedUid]);
+
+  const inspectPlayer = (uid) => {
+    setSelectedUid(uid);
+    setTab('players');
+  };
+
   if (user === undefined) return null;
   if (!user) return <Login />;
+
+  const TABS = [
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard, badge: openFlagCount },
+    { id: 'players', label: 'Players', icon: Users },
+    { id: 'events', label: 'Events & Push', icon: Sparkles, dot: eventLive },
+    { id: 'feed', label: 'Bounty Feed', icon: Coins },
+    { id: 'board', label: 'Bounty Board', icon: Award },
+    { id: 'games', label: 'Games & Logs', icon: ShieldCheck }
+  ];
+
   return (
-    <div className="mx-auto min-h-dvh max-w-xl space-y-5 px-4 pb-16 pt-[max(1rem,env(safe-area-inset-top))] text-zinc-100">
-      <header className="flex items-center justify-between">
-        <h1 className="text-xl font-black">War TCG Admin</h1>
-        <button type="button" onClick={() => signOut(auth)} className="flex items-center gap-1 text-sm font-bold text-zinc-400">
-          <LogOut className="h-4 w-4" /> Sign out
-        </button>
+    <div className="mx-auto min-h-dvh max-w-5xl space-y-5 px-4 pb-16 pt-[max(1rem,env(safe-area-inset-top))] text-zinc-100">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+        <div className="flex items-center gap-2.5">
+          <span className="grid h-9 w-9 place-items-center rounded-xl bg-blood-500/20 text-blood-400 ring-1 ring-blood-500/35">
+            <Shield className="h-5 w-5" />
+          </span>
+          <div>
+            <h1 className="text-lg font-black tracking-tight">War TCG Admin</h1>
+            <p className="text-[11px] text-zinc-500">{user.email}</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-3">
+          <a href={import.meta.env.BASE_URL} className="rounded-xl bg-ink-800 px-3 py-1.5 text-xs font-bold text-zinc-300 ring-1 ring-white/10 hover:bg-ink-700">
+            Back to app
+          </a>
+          <button type="button" onClick={() => signOut(auth)} className="flex items-center gap-1 text-xs font-bold text-zinc-400 hover:text-white">
+            <LogOut className="h-4 w-4" /> Sign out
+          </button>
+        </div>
       </header>
+
       {admin === null ? (
         <p className="text-zinc-400">Checking access…</p>
       ) : !admin ? (
         <p className="rounded-2xl bg-blood-500/10 p-4 text-sm text-blood-300 ring-1 ring-blood-500/30">
-          This account isn’t an admin. In the Firebase Console, add a document to the <b>admins</b> collection whose ID is: <code className="break-all select-all">{user.uid}</code>
+          This account isn’t an admin. In the Firebase Console, add a document to the <b>admins</b> collection whose ID is:{' '}
+          <code className="break-all select-all">{user.uid}</code>
         </p>
       ) : (
         <>
-          <PostBounty leaders={leaders} />
-          <Bounties index={index} />
+          <nav className="flex gap-1.5 overflow-x-auto no-scrollbar rounded-2xl bg-ink-850 p-1.5 ring-1 ring-white/10">
+            {TABS.map((t) => {
+              const Icon = t.icon;
+              const active = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    setTab(t.id);
+                    if (t.id !== 'players') setSelectedUid(null);
+                  }}
+                  className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-black transition ${
+                    active ? 'bg-white text-ink-900' : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {t.label}
+                  {t.badge > 0 && (
+                    <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-black leading-none text-ink-950">
+                      {t.badge}
+                    </span>
+                  )}
+                  {t.dot && <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" aria-label="Live" />}
+                </button>
+              );
+            })}
+          </nav>
+
+          {tab === 'overview' && (
+            <OverviewTab
+              players={players}
+              events={events}
+              games={games}
+              bounties={bounties}
+              flags={flags}
+              now={now}
+              adminUid={user.uid}
+              onSelectUid={inspectPlayer}
+              onGoTab={setTab}
+            />
+          )}
+
+          {tab === 'players' &&
+            (selectedPlayer ? (
+              <PlayerInspector
+                key={selectedPlayer.id}
+                player={selectedPlayer}
+                rank={rankMap.get(selectedPlayer.id)}
+                flags={flags}
+                adminUid={user.uid}
+                index={index}
+                now={now}
+                onClose={() => setSelectedUid(null)}
+                onSelectUid={inspectPlayer}
+              />
+            ) : (
+              <PlayersTab players={players} rankMap={rankMap} now={now} onSelectUid={inspectPlayer} />
+            ))}
+
+          {tab === 'events' && (
+            <EventsAndNotifyTab
+              activeEvent={activeEvent}
+              broadcasts={broadcasts}
+              players={players}
+              leaders={leaders}
+              index={index}
+              now={now}
+              adminUid={user.uid}
+            />
+          )}
+
+          {tab === 'feed' && <BountyFeedTab events={events} now={now} onSelectUid={inspectPlayer} />}
+
+          {tab === 'board' && (
+            <BountyBoardTab bounties={bounties} leaders={leaders} index={index} adminUid={user.uid} onSelectUid={inspectPlayer} />
+          )}
+
+          {tab === 'games' && <GamesAndLogsTab games={games} logs={logs} adminUid={user.uid} onSelectUid={inspectPlayer} />}
         </>
       )}
     </div>

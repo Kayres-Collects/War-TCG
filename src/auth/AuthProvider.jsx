@@ -1,21 +1,38 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  EmailAuthProvider,
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
+  deleteUser,
   getRedirectResult,
   onAuthStateChanged,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut as fbSignOut
 } from 'firebase/auth';
-import { doc, getDoc, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  onSnapshot,
+  query,
+  runTransaction,
+  serverTimestamp,
+  updateDoc,
+  where,
+  writeBatch
+} from 'firebase/firestore';
 import { STARTING_BOUNTY } from '../lib/bounty';
 import { auth, db, firebaseConfigured } from '../lib/firebase';
 import { AuthContext, USERNAME_RE } from './context';
 
 const GUEST_KEY = 'wartcg:guest';
+const USER_SUBCOLLECTIONS = ['filters', 'sections', 'grants', 'requests', 'decks', 'games', 'matchLogs', 'hiddenLeaders'];
 
 const fail = (code) => Object.assign(new Error(code), { code });
 const requireFirebase = () => {
@@ -29,11 +46,21 @@ async function isUsernameAvailable(rawName) {
   return !(await getDoc(doc(db, 'usernames', name.toLowerCase()))).exists();
 }
 
+async function deleteRefsInBatches(refs) {
+  const CHUNK = 400;
+  for (let i = 0; i < refs.length; i += CHUNK) {
+    const batch = writeBatch(db);
+    for (const ref of refs.slice(i, i + CHUNK)) batch.delete(ref);
+    await batch.commit();
+  }
+}
+
 export default function AuthProvider({ children }) {
   const [user, setUser] = useState(firebaseConfigured ? undefined : null); // undefined = still resolving
   const [profileSnap, setProfileSnap] = useState({ uid: null, data: undefined });
   const [guest, setGuest] = useState(() => localStorage.getItem(GUEST_KEY) === '1');
   const [creating, setCreating] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [redirectError, setRedirectError] = useState(null);
 
   useEffect(() => {
@@ -83,7 +110,7 @@ export default function AuthProvider({ children }) {
 
   const value = useMemo(() => {
     let status;
-    if (user === undefined || creating) status = 'loading';
+    if (user === undefined || creating || deleting) status = 'loading';
     else if (user) status = profile === undefined ? 'loading' : profile ? 'signedIn' : 'needsUsername';
     else status = guest ? 'guest' : 'signedOut';
 
@@ -132,6 +159,64 @@ export default function AuthProvider({ children }) {
         await sendPasswordResetEmail(auth, email.trim());
       },
 
+      async updateAvatar(photoURL) {
+        requireFirebase();
+        const u = auth?.currentUser;
+        if (!u) throw fail('auth/user-not-found');
+        await updateDoc(doc(db, 'users', u.uid), { photoURL: photoURL || null });
+      },
+
+      async deleteAccount({ password } = {}) {
+        requireFirebase();
+        const u = auth?.currentUser;
+        if (!u) throw fail('auth/user-not-found');
+
+        // Re-authenticate FIRST so we never wipe Firestore data if verification fails or is canceled.
+        const providers = (u.providerData ?? []).map((p) => p.providerId);
+        if (providers.includes('password')) {
+          if (!password) throw fail('auth/wrong-password');
+          await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email, password));
+        } else if (providers.includes('google.com')) {
+          const provider = new GoogleAuthProvider();
+          provider.setCustomParameters({ prompt: 'select_account' });
+          await reauthenticateWithPopup(u, provider);
+        }
+
+        setDeleting(true);
+        try {
+          const userUid = u.uid;
+          const refsToDelete = [];
+
+          const [subSnaps, shareSnap, deckShareSnap, wheelSnap] = await Promise.all([
+            Promise.all(USER_SUBCOLLECTIONS.map((name) => getDocs(collection(db, 'users', userUid, name)).catch(() => null))),
+            getDocs(query(collection(db, 'shares'), where('owner', '==', userUid))).catch(() => null),
+            getDocs(query(collection(db, 'deckShares'), where('owner', '==', userUid))).catch(() => null),
+            getDoc(doc(db, 'users', userUid, 'settings', 'movieWheel')).catch(() => null)
+          ]);
+
+          for (const snap of subSnaps) snap?.docs.forEach((d) => refsToDelete.push(d.ref));
+          shareSnap?.docs.forEach((d) => refsToDelete.push(d.ref));
+          deckShareSnap?.docs.forEach((d) => refsToDelete.push(d.ref));
+          if (wheelSnap?.exists()) refsToDelete.push(wheelSnap.ref);
+
+          const lower = profile?.usernameLower ?? profile?.username?.toLowerCase();
+          if (lower) refsToDelete.push(doc(db, 'usernames', lower));
+          refsToDelete.push(doc(db, 'users', userUid));
+
+          await deleteRefsInBatches(refsToDelete);
+          try {
+            localStorage.removeItem(GUEST_KEY);
+            localStorage.removeItem('wartcg:movieWheel');
+          } catch {
+            // ignore storage errors
+          }
+          setGuest(false);
+          await deleteUser(u);
+        } finally {
+          setDeleting(false);
+        }
+      },
+
       continueAsGuest() {
         localStorage.setItem(GUEST_KEY, '1');
         setGuest(true);
@@ -143,7 +228,7 @@ export default function AuthProvider({ children }) {
         if (auth?.currentUser) await fbSignOut(auth);
       }
     };
-  }, [user, profile, guest, creating, redirectError, claimUsername]);
+  }, [user, profile, guest, creating, deleting, redirectError, claimUsername]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

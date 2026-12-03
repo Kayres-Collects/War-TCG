@@ -7,6 +7,7 @@ import { useCardDb } from '../hooks/useCardDb';
 import { useMyGames } from '../hooks/useGame';
 import { useMatchLogs } from '../hooks/useMatchLogs';
 import { forgetGame } from '../lib/games';
+import { syncLgsFromGameDoc } from '../lib/lgsLog';
 import { buildCardIndex } from '../lib/inventory';
 import { computeMatchStats } from '../lib/matchStats';
 import { describeSettings } from '../lib/play';
@@ -18,6 +19,7 @@ import HostSheet from '../components/play/HostSheet';
 import LogResultSheet from '../components/play/LogResultSheet';
 import MatchHistorySheet from '../components/play/MatchHistorySheet';
 import LeaderStatsSection from '../components/play/LeaderStatsSection';
+import LiveEventBanner from '../components/LiveEventBanner';
 import { PrimaryButton } from '../components/auth/fields';
 
 function JoinSheet({ onClose }) {
@@ -106,6 +108,11 @@ function GameRow({ code, role, uid }) {
   useEffect(() => {
     if (game === null) forgetGame(uid, code).catch(() => {});
   }, [game, uid, code]);
+  useEffect(() => {
+    if (game?.settings?.mode === 'lgs' && game.status === 'done') {
+      syncLgsFromGameDoc(code, game, uid).catch(() => {});
+    }
+  }, [game, code, uid]);
   if (!game) return game === undefined ? <li className="skeleton h-20 rounded-2xl" /> : null;
   const [label, cls] = STATUS[game.status] ?? STATUS.done;
   const s = game.settings;
@@ -156,6 +163,7 @@ export default function PlayScreen({ decks = [] }) {
 
   return (
     <div className="space-y-5 lg:space-y-6 pt-1 animate-fade-in">
+      <LiveEventBanner index={index} />
       <div className="space-y-5 lg:grid lg:grid-cols-2 lg:gap-6 lg:space-y-0">
         <div className="relative flex flex-col justify-between overflow-hidden rounded-3xl bg-ink-850 px-5 py-6 lg:px-7 lg:py-7 text-center ring-1 ring-white/10">
           <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_80%_at_50%_0%,rgba(239,43,45,0.3),transparent)]" />
@@ -165,7 +173,7 @@ export default function PlayScreen({ decks = [] }) {
             </div>
             <h2 className="mt-3 text-xl lg:text-2xl font-black tracking-tight">Play</h2>
             <p className="mx-auto mt-1 max-w-xs lg:max-w-sm text-sm text-zinc-400">
-              Brackets, Swiss, King of the Hill, Life Mode, Movie Night and more, live on everyone’s phone.
+              LGS 1v1, Brackets, Swiss, King of the Hill, Life Mode, Movie Night and more, live on everyone’s phone.
             </p>
           </div>
           <div className="relative mt-5 grid gap-2.5 lg:grid-cols-2">

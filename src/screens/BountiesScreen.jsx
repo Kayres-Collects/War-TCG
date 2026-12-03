@@ -1,11 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
 import { onSnapshot, query, where } from 'firebase/firestore';
-import { CheckCircle2, Clock, Crown, Hourglass, Skull, Swords, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, Crown, Hourglass, Skull, Snowflake, Swords, XCircle } from 'lucide-react';
 import { useAuth } from '../auth/context';
 import { useCardDb } from '../hooks/useCardDb';
+import { useNow } from '../hooks/useNow';
 import { buildCardIndex } from '../lib/inventory';
-import { berries, bountiesRef, claimRef, LOSS_PERCENT, submitClaim, topBountiesQuery, withdrawClaim } from '../lib/bounty';
+import {
+  berries,
+  bountiesRef,
+  claimRef,
+  formatBanRemaining,
+  freezeUntilMs,
+  isBountyFrozen,
+  LOSS_PERCENT,
+  submitClaim,
+  topBountiesQuery,
+  withdrawClaim
+} from '../lib/bounty';
 import CardImage from '../components/CardImage';
+import LiveEventBanner from '../components/LiveEventBanner';
 import Sheet from '../components/Sheet';
 import { ErrorNote, PrimaryButton } from '../components/auth/fields';
 
@@ -14,7 +27,7 @@ const POSTER = 'rounded-xl border-4 border-[#5b3a1a] bg-[#e9d3a5] text-[#3b2410]
 function WantedPoster({ profile, rank }) {
   return (
     <div className={`${POSTER} relative mx-auto max-w-xs -rotate-1 px-5 py-4 text-center`}>
-      <p className="font-serif text-5xl font-black tracking-[0.25em]">WANTED</p>
+      <p className="font-serif text-5xl font-black tracking-[0.25em] lg:text-[2.5rem] lg:tracking-[0.18em] lg:pl-[0.18em]">WANTED</p>
       <div className="mx-auto mt-2 grid aspect-square w-28 place-items-center overflow-hidden rounded border-2 border-[#5b3a1a] bg-[#d9bf8c]">
         {profile?.photoURL ? (
           <img src={profile.photoURL} alt="" className="h-full w-full object-cover sepia-[.4]" referrerPolicy="no-referrer" />
@@ -22,7 +35,7 @@ function WantedPoster({ profile, rank }) {
           <span className="font-serif text-6xl font-black">{profile?.username?.[0]?.toUpperCase()}</span>
         )}
       </div>
-      <p className="mt-1 text-[10px] font-black uppercase tracking-[0.4em]">Dead or alive</p>
+      <p className="mt-1 text-[10px] font-black uppercase tracking-[0.4em] lg:pl-[0.4em]">Dead or alive</p>
       <p className="mt-1 truncate font-serif text-2xl font-black uppercase">{profile?.username}</p>
       <p className="mt-1 font-serif text-4xl font-black tabular-nums">{berries(profile?.berries)}</p>
       {rank && <p className="absolute right-2 top-2 rotate-6 rounded bg-blood-600 px-2 py-0.5 text-[10px] font-black text-white">#{rank}</p>}
@@ -30,13 +43,19 @@ function WantedPoster({ profile, rank }) {
   );
 }
 
-function TopTen({ me }) {
+function TopTen({ me, now }) {
   const [list, setList] = useState(null);
   useEffect(
     () =>
       onSnapshot(
         topBountiesQuery(),
-        (snap) => setList(snap.docs.map((d) => ({ uid: d.id, name: d.data().username, berries: d.data().berries ?? 0 }))),
+        (snap) =>
+          setList(
+            snap.docs.map((d) => {
+              const data = d.data();
+              return { uid: d.id, name: data.username, berries: data.berries ?? 0, bountyFreeze: data.bountyFreeze ?? null };
+            })
+          ),
         () => setList([])
       ),
     []
@@ -52,9 +71,14 @@ function TopTen({ me }) {
         {list?.map((p, i) => (
           <li key={p.uid} className={`flex items-center gap-3 px-4 py-3 ${i ? 'border-t border-white/5' : ''} ${p.uid === me ? 'bg-blood-500/10' : ''}`}>
             <span className={`w-6 text-center text-lg font-black italic tabular-nums ${i === 0 ? 'text-amber-300' : i < 3 ? 'text-zinc-300' : 'text-zinc-500'}`}>{i + 1}</span>
-            <span className="min-w-0 flex-1 truncate font-black">
-              {p.name}
-              {p.uid === me && <span className="ml-1.5 text-[10px] font-bold uppercase text-blood-400">You</span>}
+            <span className="flex min-w-0 flex-1 items-center gap-1.5 font-black">
+              <span className="truncate">{p.name}</span>
+              {p.uid === me && <span className="text-[10px] font-bold uppercase text-blood-400">You</span>}
+              {isBountyFrozen(p, now) && (
+                <span title="Bounty gain frozen" className="inline-flex items-center rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
+                  <Snowflake className="h-3 w-3" />
+                </span>
+              )}
             </span>
             <span className="font-black tabular-nums text-amber-300">{berries(p.berries)}</span>
           </li>
@@ -196,18 +220,34 @@ function BountyBoard({ uid, index }) {
 export default function BountiesScreen() {
   const { user, profile } = useAuth();
   const { cards } = useCardDb();
+  const now = useNow(30_000);
   const index = useMemo(() => buildCardIndex(cards), [cards]);
+  const frozen = isBountyFrozen(profile, now);
+  const freezeEnd = freezeUntilMs(profile?.bountyFreeze);
   return (
-    <div className="space-y-6 pt-2 animate-fade-in lg:grid lg:grid-cols-12 lg:items-start lg:gap-8 lg:space-y-0">
-      <div className="space-y-6 lg:col-span-5 xl:col-span-4 lg:sticky lg:top-24">
-        <WantedPoster profile={profile} />
-        <p className="mx-auto max-w-xs text-center text-xs text-zinc-500">
-          Win a 💰 Bounty game to claim your opponent’s whole bounty. Lose and you drop {LOSS_PERCENT}% of yours (never below ฿1).
-        </p>
-        <TopTen me={user.uid} />
-      </div>
-      <div className="lg:col-span-7 xl:col-span-8">
-        <BountyBoard uid={user.uid} index={index} />
+    <div className="space-y-6 pt-2 animate-fade-in">
+      <LiveEventBanner index={index} />
+      <div className="space-y-6 lg:grid lg:grid-cols-12 lg:items-start lg:gap-8 lg:space-y-0">
+        <div className="space-y-6 lg:col-span-5 xl:col-span-4 lg:sticky lg:top-24">
+          <WantedPoster profile={profile} />
+          {frozen && (
+            <div className="mx-auto max-w-xs rounded-2xl bg-sky-500/15 p-3.5 text-center text-xs text-sky-200 ring-1 ring-sky-400/35">
+              <p className="flex items-center justify-center gap-1.5 font-black uppercase tracking-wider text-sky-300">
+                <Snowflake className="h-3.5 w-3.5" /> Bounty gain frozen
+                {freezeEnd > 0 && <span>· {formatBanRemaining(freezeEnd, now)}</span>}
+              </p>
+              {profile?.bountyFreeze?.reason && <p className="mt-1 text-zinc-300">{profile.bountyFreeze.reason}</p>}
+              <p className="mt-1 text-[11px] text-zinc-400">Opponents who lose to you won’t lose any berries.</p>
+            </div>
+          )}
+          <p className="mx-auto max-w-xs text-center text-xs text-zinc-500">
+            Win a 💰 Bounty game to claim your opponent’s bounty; lose and drop {LOSS_PERCENT}% (min ฿1). Repeat matches vs. the same player within 24h pay 50% → 25% → 0%.
+          </p>
+          <TopTen me={user.uid} now={now} />
+        </div>
+        <div className="lg:col-span-7 xl:col-span-8">
+          <BountyBoard uid={user.uid} index={index} />
+        </div>
       </div>
     </div>
   );

@@ -1,11 +1,69 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, Check, Copy, Trash2 } from 'lucide-react';
+import { Bell, Check, Copy, Megaphone, Sparkles, Trash2, Zap } from 'lucide-react';
 import Sheet from '../Sheet';
 import { useCardDb } from '../../hooks/useCardDb';
 import { useInventory } from '../../inventory/context';
 import { buildCardIndex, conditionShort } from '../../lib/inventory';
 import { timeAgo } from '../../lib/share';
 import { ItemThumb } from '../inventory/parts';
+
+const KIND_STYLE = {
+  event: {
+    label: 'Event',
+    icon: Sparkles,
+    badge: 'bg-amber-400/20 text-amber-300 ring-amber-400/35',
+    iconWrap: 'bg-amber-400/20 text-amber-300',
+    unreadCard: 'bg-amber-400/10 ring-amber-400/40'
+  },
+  feature: {
+    label: 'Update',
+    icon: Zap,
+    badge: 'bg-emerald-500/20 text-emerald-300 ring-emerald-500/35',
+    iconWrap: 'bg-emerald-500/20 text-emerald-300',
+    unreadCard: 'bg-emerald-500/10 ring-emerald-500/40'
+  },
+  message: {
+    label: 'Announcement',
+    icon: Megaphone,
+    badge: 'bg-sky-500/20 text-sky-300 ring-sky-400/35',
+    iconWrap: 'bg-sky-500/20 text-sky-300',
+    unreadCard: 'bg-sky-500/10 ring-sky-400/40'
+  }
+};
+
+function NotificationCard({ item, onDismiss }) {
+  const style = KIND_STYLE[item.kind] ?? KIND_STYLE.message;
+  const Icon = style.icon;
+  return (
+    <li className={`overflow-hidden rounded-2xl ring-1 ${item.read ? 'bg-ink-850 ring-white/10' : style.unreadCard}`}>
+      <div className="flex items-start gap-3 px-4 pt-3.5 pb-3">
+        <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${style.iconWrap}`}>
+          <Icon className="h-4 w-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider ring-1 ${style.badge}`}>
+              {style.label}
+            </span>
+            <span className="text-[11px] text-zinc-500">{timeAgo(item.createdMs)}</span>
+            {!item.read && <span className="ml-auto h-2 w-2 shrink-0 rounded-full bg-amber-300" aria-label="New" />}
+          </div>
+          <p className="mt-1 text-sm font-black text-white">{item.title}</p>
+          <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-zinc-300">{item.body}</p>
+        </div>
+      </div>
+      <div className="border-t border-white/5">
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="flex w-full items-center justify-center gap-1.5 py-2.5 text-xs font-bold text-zinc-400 hover:text-blood-300 active:bg-white/5"
+        >
+          <Trash2 className="h-3.5 w-3.5" /> Dismiss
+        </button>
+      </div>
+    </li>
+  );
+}
 
 // Request items are written by other players, so coerce everything before rendering.
 const clean = (it) => ({
@@ -90,42 +148,74 @@ function RequestCard({ request, index, ownedByCard, onDismiss }) {
   );
 }
 
-export default function RequestsSheet({ requests, onClose }) {
+export default function RequestsSheet({ requests, notifications, onClose }) {
   const { cards } = useCardDb();
   const { ownedByCard } = useInventory();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
+  const notifList = notifications?.list ?? [];
   // Snapshot which ones were unread when opened, so the highlight stays while you look.
-  const [unreadAtOpen] = useState(() => new Set(requests.list.filter((r) => !r.read).map((r) => r.id)));
-  const { markAllRead } = requests;
+  const [unreadReqAtOpen] = useState(() => new Set(requests.list.filter((r) => !r.read).map((r) => r.id)));
+  const [unreadNotifAtOpen] = useState(() => new Set(notifList.filter((n) => !n.read).map((n) => n.id)));
+  const { markAllRead: markReqsRead } = requests;
+  const markNotifsRead = notifications?.markAllRead;
 
   useEffect(() => {
-    markAllRead().catch(() => {});
-  }, [markAllRead]);
+    markReqsRead().catch(() => {});
+    markNotifsRead?.().catch(() => {});
+  }, [markReqsRead, markNotifsRead]);
+
+  const empty = notifList.length === 0 && requests.list.length === 0;
 
   return (
-    <Sheet label="Requests" onClose={onClose}>
-      <div className="space-y-4 pt-2">
+    <Sheet label="Notifications" onClose={onClose}>
+      <div className="space-y-5 pt-2">
         <div className="text-center">
-          <h2 className="text-2xl font-black tracking-tight">Requests</h2>
-          <p className="mt-1 text-sm text-zinc-400">Cards friends want from your shared inventory.</p>
+          <h2 className="text-2xl font-black tracking-tight">Notifications</h2>
+          <p className="mt-1 text-sm text-zinc-400">Announcements, live events, and card requests.</p>
         </div>
-        {requests.list.length === 0 ? (
+        {empty ? (
           <div className="py-10 text-center text-zinc-500">
             <Bell className="mx-auto h-8 w-8" />
-            <p className="mt-2 text-sm">No requests yet. Share your inventory from the Inventory tab.</p>
+            <p className="mt-2 text-sm">You’re all caught up! Announcements and card requests show up here.</p>
           </div>
         ) : (
-          <ul className="space-y-3">
-            {requests.list.map((r) => (
-              <RequestCard
-                key={r.id}
-                request={{ ...r, read: !unreadAtOpen.has(r.id) }}
-                index={index}
-                ownedByCard={ownedByCard}
-                onDismiss={() => requests.dismiss(r.id).catch(() => {})}
-              />
-            ))}
-          </ul>
+          <>
+            {notifList.length > 0 && (
+              <section className="space-y-2.5">
+                <h3 className="px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
+                  Announcements & updates ({notifList.length})
+                </h3>
+                <ul className="space-y-2.5">
+                  {notifList.map((n) => (
+                    <NotificationCard
+                      key={n.id}
+                      item={{ ...n, read: !unreadNotifAtOpen.has(n.id) }}
+                      onDismiss={() => notifications?.dismiss?.(n.id).catch(() => {})}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {requests.list.length > 0 && (
+              <section className="space-y-2.5">
+                <h3 className="px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
+                  Card requests ({requests.list.length})
+                </h3>
+                <ul className="space-y-3">
+                  {requests.list.map((r) => (
+                    <RequestCard
+                      key={r.id}
+                      request={{ ...r, read: !unreadReqAtOpen.has(r.id) }}
+                      index={index}
+                      ownedByCard={ownedByCard}
+                      onDismiss={() => requests.dismiss(r.id).catch(() => {})}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )}
+          </>
         )}
       </div>
     </Sheet>

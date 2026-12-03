@@ -1,16 +1,18 @@
 import { useMemo, useState } from 'react';
-import { ClipboardPaste, Layers, Plus } from 'lucide-react';
+import { ClipboardPaste, Layers, Plus, QrCode } from 'lucide-react';
 import { useCardDb } from '../hooks/useCardDb';
 import { buildCardIndex, leaderDisplay } from '../lib/inventory';
 import { COLOR_DOT, DECK_SIZE, deckStats } from '../lib/deck';
 import { timeAgo } from '../lib/share';
 import CardImage from '../components/CardImage';
 import LeaderPicker from '../components/deck/LeaderPicker';
+import EnterDeckCodeSheet from '../components/deck/EnterDeckCodeSheet';
 
 export default function DecksScreen({ decksApi, onOpen }) {
   const { cards } = useCardDb();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
   const [picking, setPicking] = useState(false);
+  const [enteringCode, setEnteringCode] = useState(false);
   const [busy, setBusy] = useState(false);
   const { loaded, decks, createDeck } = decksApi;
 
@@ -26,7 +28,12 @@ export default function DecksScreen({ decksApi, onOpen }) {
     }
   };
 
-  const picker = picking && <LeaderPicker onPick={create} onClose={() => setPicking(false)} />;
+  const sheets = (
+    <>
+      {picking && <LeaderPicker onPick={create} onClose={() => setPicking(false)} />}
+      {enteringCode && <EnterDeckCodeSheet onClose={() => setEnteringCode(false)} />}
+    </>
+  );
 
   if (!loaded) {
     return <div className="space-y-2 pt-2">{[0, 1, 2].map((i) => <div key={i} className="skeleton h-24 rounded-2xl" />)}</div>;
@@ -51,9 +58,15 @@ export default function DecksScreen({ decksApi, onOpen }) {
             >
               <Plus className="h-5 w-5" /> New deck
             </button>
+            <button
+              onClick={() => setEnteringCode(true)}
+              className="flex items-center justify-center gap-2 rounded-2xl bg-ink-800 py-3.5 text-[15px] font-bold text-zinc-200 ring-1 ring-white/10 hover:bg-ink-700 active:scale-[0.98] transition"
+            >
+              <QrCode className="h-4 w-4" /> View a shared deck
+            </button>
           </div>
         </div>
-        {picker}
+        {sheets}
       </div>
     );
   }
@@ -70,6 +83,12 @@ export default function DecksScreen({ decksApi, onOpen }) {
         </div>
         <div className="flex items-center gap-2.5">
           <button
+            onClick={() => setEnteringCode(true)}
+            className="flex items-center gap-2 rounded-2xl bg-ink-800 px-4 py-2.5 text-sm font-bold text-zinc-200 ring-1 ring-white/10 transition hover:bg-ink-700 active:scale-[0.98]"
+          >
+            <QrCode className="h-4 w-4" /> View shared deck
+          </button>
+          <button
             onClick={() => setPicking(true)}
             className="flex items-center gap-2 rounded-2xl bg-ink-800 px-4 py-2.5 text-sm font-bold text-zinc-200 ring-1 ring-white/10 transition hover:bg-ink-700 active:scale-[0.98]"
           >
@@ -84,13 +103,21 @@ export default function DecksScreen({ decksApi, onOpen }) {
         </div>
       </div>
 
-      {/* Mobile header (unchanged) */}
-      <button
-        onClick={() => setPicking(true)}
-        className="flex lg:hidden w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 py-3.5 text-[15px] font-black text-white shadow-lg shadow-blood-600/40 ring-1 ring-white/15 active:scale-[0.98] transition"
-      >
-        <Plus className="h-5 w-5" /> New deck
-      </button>
+      {/* Mobile header */}
+      <div className="grid grid-cols-[1fr_auto] gap-2 lg:hidden">
+        <button
+          onClick={() => setPicking(true)}
+          className="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 py-3.5 text-[15px] font-black text-white shadow-lg shadow-blood-600/40 ring-1 ring-white/15 active:scale-[0.98] transition"
+        >
+          <Plus className="h-5 w-5" /> New deck
+        </button>
+        <button
+          onClick={() => setEnteringCode(true)}
+          className="flex items-center justify-center gap-1.5 rounded-2xl bg-ink-800 px-4 py-3.5 text-sm font-bold text-zinc-200 ring-1 ring-white/10 active:scale-[0.98] transition"
+        >
+          <QrCode className="h-4 w-4" /> View deck
+        </button>
+      </div>
       <p className="flex lg:hidden items-center justify-between px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
         <span>{decks.length} {decks.length === 1 ? 'deck' : 'decks'}</span>
         <button onClick={() => setPicking(true)} className="flex items-center gap-1 font-bold normal-case tracking-normal text-zinc-400">
@@ -139,7 +166,7 @@ export default function DecksScreen({ decksApi, onOpen }) {
           );
         })}
       </ul>
-      {picker}
+      {sheets}
     </div>
   );
 }

@@ -12,6 +12,7 @@ import {
   Repeat,
   Palette,
   Search,
+  Share2,
   Sparkles,
   Trash2,
   X
@@ -38,6 +39,7 @@ import CardImage from '../components/CardImage';
 import CardSheet from '../components/CardSheet';
 import Sheet from '../components/Sheet';
 import LeaderPicker from '../components/deck/LeaderPicker';
+import ShareDeckSheet from '../components/deck/ShareDeckSheet';
 import { QtyStepper } from '../components/inventory/parts';
 
 const PAGE = 60;
@@ -205,12 +207,15 @@ function DeckList({ stats, cards, index, ownedByBase, onSet, onInfo }) {
   );
 }
 
-function OptionsSheet({ onClose, onCopy, onChangeLeader, onChangeArt, onDuplicate, onDelete }) {
+function OptionsSheet({ onClose, onShare, onCopy, onChangeLeader, onChangeArt, onDuplicate, onDelete }) {
   const [confirm, setConfirm] = useState(false);
-  const item = 'flex w-full items-center gap-3 rounded-2xl bg-ink-800 px-4 py-3.5 text-left text-[15px] font-bold ring-1 ring-white/10 active:scale-[0.98] transition';
+  const item = 'flex w-full items-center gap-3 rounded-2xl bg-ink-800 px-4 py-3.5 text-left text-[15px] font-bold ring-1 ring-white/10 hover:bg-ink-700 active:scale-[0.98] transition';
   return (
     <Sheet label="Deck options" onClose={onClose} glow={false}>
       <div className="space-y-2 pt-2">
+        <button type="button" className={item} onClick={onShare}>
+          <Share2 className="h-5 w-5 text-blood-400" /> Share deck
+        </button>
         <button type="button" className={item} onClick={onCopy}>
           <Copy className="h-5 w-5 text-zinc-400" /> Copy decklist
         </button>
@@ -696,6 +701,10 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
       {sheet === 'options' && (
         <OptionsSheet
           onClose={() => setSheet(null)}
+          onShare={async () => {
+            await flush();
+            setSheet('share');
+          }}
           onCopy={copyList}
           onChangeLeader={() => setSheet('leader')}
           onChangeArt={printings.length > 1 ? () => setSheet('art') : null}
@@ -711,6 +720,15 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
             await decksApi.deleteDeck(deck.id);
             onClose();
           }}
+        />
+      )}
+      {sheet === 'share' && (
+        <ShareDeckSheet
+          name={name}
+          leader={leaderId}
+          leaderArt={leaderArt}
+          cards={cards}
+          onClose={() => setSheet(null)}
         />
       )}
       {sheet === 'art' && (

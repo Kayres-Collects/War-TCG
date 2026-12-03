@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, FileUp, Trash2, X } from 'lucide-react';
+import { Check, Download, FileUp, Trash2, X } from 'lucide-react';
+import Sheet from '../Sheet';
 import { sendAction } from '../../lib/games';
 import { normalizeMovie } from '../../lib/play';
 import { playSfx } from '../../lib/sfx';
@@ -70,8 +71,9 @@ export function MovieWheel({ movies, rotation }) {
   );
 }
 
-// The spinner taps SPIN; the spin (target + speed) is saved as an action so every phone plays the same spin.
-export function MovieSpin({ code, game, row, me, names }) {
+// The spinner taps SPIN; the spin (target + speed) is saved as an action so every phone plays the exact same spin
+// and sees the movie lock in together (even if lock-in arrives while another device is still finishing its spin).
+export function MovieSpin({ code, game, row, me, names, onLockDone }) {
   const movies = row.remaining;
   const canControl = me === row.spinner || me === game.host;
   const spin = row.spin;
@@ -81,6 +83,7 @@ export function MovieSpin({ code, game, row, me, names }) {
   const [busy, setBusy] = useState(false);
   const raf = useRef();
   const rotRef = useRef(0);
+  const lockPlayedRef = useRef(null);
 
   useEffect(() => {
     if (!spin || !movies.length) return;
@@ -93,31 +96,40 @@ export function MovieSpin({ code, game, row, me, names }) {
       rotRef.current = finalAngle;
       const t = setTimeout(() => {
         setRotation(finalAngle);
+        setSpinning(false);
         setLanded(movies[idx]);
       }, 0);
       return () => clearTimeout(t);
     }
-    markSeen(code, key);
+
     const start = rotRef.current % 360;
     const total = 360 * (spin.data.turns ?? 7) + ((finalAngle - start + 360) % 360);
     const duration = spin.data.ms ?? 6000;
     const t0 = performance.now();
     let lastSeg = -1;
+    let started = false;
     playSfx('whoosh');
+
     const frame = (now) => {
+      if (!started) {
+        started = true;
+        setSpinning(true);
+        setLanded(null);
+      }
       const p = Math.min(1, (now - t0) / duration);
       const cur = start + total * (1 - Math.pow(1 - p, 4));
       rotRef.current = cur;
       setRotation(cur);
-      setSpinning(p < 1);
-      setLanded(null);
-      const segNow = Math.floor((((360 - (cur % 360)) % 360) + 360) % 360 / seg);
+      const segNow = Math.floor(((((360 - (cur % 360)) % 360) + 360) % 360) / seg);
       if (segNow !== lastSeg) {
         lastSeg = segNow;
         playSfx('wheelTick');
       }
-      if (p < 1) raf.current = requestAnimationFrame(frame);
-      else {
+      if (p < 1) {
+        raf.current = requestAnimationFrame(frame);
+      } else {
+        markSeen(code, key);
+        setSpinning(false);
         setLanded(movies[idx]);
         playSfx('wheelStop');
         setTimeout(() => playSfx('cheer'), 250);
@@ -128,6 +140,24 @@ export function MovieSpin({ code, game, row, me, names }) {
     // Re-run only for a new spin; `movies` is stable for a given round.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spin?.id]);
+
+  // Once the spin finishes AND the movie is locked in, celebrate on every device then hand off to MovieBoard.
+  const waitingForSpin = Boolean(spin && movies.length && (spinning || !landed));
+  const lockedShown = Boolean(row.locked && !waitingForSpin);
+
+  useEffect(() => {
+    if (!lockedShown) return;
+    if (!row.movie) {
+      onLockDone?.();
+      return;
+    }
+    if (lockPlayedRef.current !== row.round) {
+      lockPlayedRef.current = row.round;
+      playSfx('winner');
+    }
+    const t = setTimeout(() => onLockDone?.(), 2600);
+    return () => clearTimeout(t);
+  }, [lockedShown, row.movie, row.round, onLockDone]);
 
   const act = async (type, data) => {
     setBusy(true);
@@ -145,6 +175,8 @@ export function MovieSpin({ code, game, row, me, names }) {
       ms: 5500 + Math.floor(Math.random() * 1000)
     });
 
+  const shownMovie = lockedShown ? row.movie : landed;
+
   return (
     <div className="relative -mx-3 space-y-4 overflow-hidden px-3 pb-6 text-center">
       <div className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_center,#4a044e_0%,#0a0a0b_70%)]" />
@@ -152,14 +184,16 @@ export function MovieSpin({ code, game, row, me, names }) {
         <p className="text-[11px] font-black uppercase tracking-[0.4em] text-zinc-400">
           Round {row.round} {game.settings.loserSpins ? 'loser' : 'winner'}
         </p>
-        <h2 className="text-4xl font-black uppercase italic tracking-wider text-pink-400 drop-shadow-[0_0_30px_rgba(236,72,153,0.6)]">{names.get(row.spinner)} spins</h2>
+        <h2 className="text-4xl font-black uppercase italic tracking-wider text-pink-400 drop-shadow-[0_0_30px_rgba(236,72,153,0.6)]">
+          {names.get(row.spinner)}’s wheel
+        </h2>
       </div>
 
       {!movies.length ? (
         <div className="space-y-4 rounded-3xl bg-ink-850 p-6 ring-1 ring-white/10">
           <p className="text-3xl font-black">🎡 Wheel is empty</p>
           <p className="text-sm text-zinc-400">{names.get(row.spinner)} has no movies left.</p>
-          {canControl && (
+          {canControl && !row.locked && (
             <button type="button" disabled={busy} onClick={() => act('lock', { movie: null })} className="w-full rounded-2xl bg-amber-400 py-3 text-lg font-black uppercase text-ink-950">
               Continue ▶
             </button>
@@ -167,10 +201,38 @@ export function MovieSpin({ code, game, row, me, names }) {
         </div>
       ) : (
         <>
-          <div className={`mx-auto w-full max-w-sm transition-transform duration-500 ${landed ? 'scale-95' : ''}`}>
+          <div className={`mx-auto w-full max-w-sm transition-transform duration-500 ${shownMovie && !spinning ? 'scale-95' : ''}`}>
             <MovieWheel movies={movies} rotation={rotation} />
           </div>
-          {landed && !spinning && (
+
+          {spinning && (
+            <p className="animate-pulse text-sm font-black uppercase tracking-[0.28em] text-pink-300">Spinning…</p>
+          )}
+
+          {lockedShown && row.movie && (
+            <div className="animate-pop-in space-y-3">
+              <div className="rounded-3xl border-4 border-emerald-400 bg-black/85 px-5 py-5 shadow-[0_0_50px_rgba(52,211,153,0.35)]">
+                <p className="flex items-center justify-center gap-1.5 text-xs font-black uppercase tracking-[0.35em] text-emerald-300">
+                  <Check className="h-4 w-4" /> Locked in 🎬
+                </p>
+                <div className="mt-2 h-14 text-white">
+                  <FitText text={row.movie} />
+                </div>
+                <p className="mt-1 text-xs text-zinc-400">From {names.get(row.spinner)}’s wheel</p>
+              </div>
+              {onLockDone && (
+                <button
+                  type="button"
+                  onClick={onLockDone}
+                  className="rounded-2xl bg-ink-800 px-6 py-2.5 text-xs font-black uppercase tracking-widest text-zinc-200 ring-1 ring-white/10 active:scale-95"
+                >
+                  Continue ▶
+                </button>
+              )}
+            </div>
+          )}
+
+          {!lockedShown && landed && !spinning && (
             <div className="animate-pop-in space-y-3">
               <div className="rounded-3xl border-4 border-amber-400 bg-black/80 px-5 py-4 animate-marquee">
                 <p className="text-[11px] font-black uppercase tracking-[0.4em] text-amber-300">The wheel has spoken</p>
@@ -178,7 +240,7 @@ export function MovieSpin({ code, game, row, me, names }) {
                   <FitText text={landed} />
                 </div>
               </div>
-              {canControl && (
+              {canControl ? (
                 <div className="grid grid-cols-[auto_1fr] gap-2">
                   <button type="button" disabled={busy} onClick={doSpin} className="rounded-2xl bg-ink-800 px-5 py-3 text-sm font-bold ring-1 ring-white/10">
                     Re-spin
@@ -186,19 +248,19 @@ export function MovieSpin({ code, game, row, me, names }) {
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => {
-                      playSfx('winner');
-                      act('lock', { movie: landed });
-                    }}
+                    onClick={() => act('lock', { movie: landed })}
                     className="rounded-2xl border-4 border-amber-200 bg-amber-400 py-3 text-xl font-black uppercase italic text-ink-950 shadow-[0_0_40px_rgba(234,179,8,0.7)]"
                   >
                     Lock in 🎬
                   </button>
                 </div>
+              ) : (
+                <p className="text-sm text-zinc-400">Waiting for {names.get(row.spinner)} to lock in…</p>
               )}
             </div>
           )}
-          {!spin && !spinning &&
+
+          {!spin && !spinning && !row.locked &&
             (canControl ? (
               <button
                 type="button"
@@ -263,8 +325,8 @@ export function MoviePick({ code, game, row, me, names, index }) {
   );
 }
 
-// Lobby editor for your own movie wheel. Imports Grand Line Tournament wheel files, plain JSON lists, or text lines.
-export function WheelEditor({ movies, onChange, name }) {
+// Editor for your own movie wheel. Imports Grand Line Tournament wheel files, plain JSON lists, or text lines.
+export function WheelEditor({ movies, onChange, name, embedded = false }) {
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const fileRef = useRef(null);
@@ -311,10 +373,18 @@ export function WheelEditor({ movies, onChange, name }) {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   return (
-    <div className="space-y-3 rounded-3xl border-2 border-pink-500/40 bg-ink-850 p-4 shadow-[0_0_30px_rgba(236,72,153,0.15)]">
+    <div
+      className={
+        embedded
+          ? 'space-y-3'
+          : 'space-y-3 rounded-3xl border-2 border-pink-500/40 bg-ink-850 p-4 shadow-[0_0_30px_rgba(236,72,153,0.15)]'
+      }
+    >
       <div className="flex items-center justify-between">
         <h3 className="text-lg font-black uppercase italic text-pink-400">🎡 Your movie wheel</h3>
-        <span className={`text-xs font-bold ${movies.length ? 'text-amber-300' : 'text-blood-300'}`}>{movies.length} movies</span>
+        <span className={`text-xs font-bold ${movies.length ? 'text-amber-300' : 'text-blood-300'}`}>
+          {movies.length} {movies.length === 1 ? 'movie' : 'movies'}
+        </span>
       </div>
       <form onSubmit={add} className="flex gap-2">
         <input
@@ -323,7 +393,7 @@ export function WheelEditor({ movies, onChange, name }) {
           placeholder="Add a movie…"
           className="min-w-0 flex-1 rounded-xl bg-ink-800 px-3 py-2.5 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-pink-500"
         />
-        <button type="submit" className="rounded-xl bg-pink-500 px-4 font-black text-ink-950">
+        <button type="submit" className="rounded-xl bg-pink-500 px-4 font-black text-ink-950 active:scale-95 transition">
           Add
         </button>
       </form>
@@ -344,7 +414,7 @@ export function WheelEditor({ movies, onChange, name }) {
         {movies.map((m, i) => (
           <li key={m} className="flex items-center gap-2 rounded-lg border-l-8 bg-ink-800 px-3 py-2 text-sm" style={{ borderColor: WHEEL_COLORS[i % WHEEL_COLORS.length] }}>
             <span className="flex-1 truncate">{m}</span>
-            <button type="button" onClick={() => update(movies.filter((x) => x !== m))} aria-label={`Remove ${m}`} className="text-zinc-500">
+            <button type="button" onClick={() => update(movies.filter((x) => x !== m))} aria-label={`Remove ${m}`} className="text-zinc-500 hover:text-zinc-200">
               <X className="h-4 w-4" />
             </button>
           </li>
@@ -352,5 +422,35 @@ export function WheelEditor({ movies, onChange, name }) {
         {!movies.length && <li className="py-2 text-center text-xs italic text-zinc-500">Empty. Add at least one movie.</li>}
       </ul>
     </div>
+  );
+}
+
+// Account-saved Movie Wheel modal opened from Host → Movie Night or the Movie Night lobby.
+export function MovieWheelSheet({ movies, onChange, name, onClose }) {
+  return (
+    <Sheet label="Movie wheel" onClose={onClose}>
+      <div className="space-y-4 pt-2">
+        <div className="text-center">
+          <h2 className="-skew-x-6 text-2xl font-black uppercase italic tracking-wide text-pink-400">Movie wheel</h2>
+          <p className="mt-1 text-xs text-zinc-400">Saved to your account and brought with you whenever you host or join Movie Night.</p>
+        </div>
+
+        {movies.length > 0 && (
+          <div className="mx-auto w-44">
+            <MovieWheel movies={movies} rotation={0} />
+          </div>
+        )}
+
+        <WheelEditor movies={movies} onChange={onChange} name={name} embedded />
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-full rounded-2xl bg-pink-500 py-3.5 text-base font-black uppercase italic text-ink-950 shadow-lg shadow-pink-500/30 active:scale-[0.98] transition"
+        >
+          Done
+        </button>
+      </div>
+    </Sheet>
   );
 }

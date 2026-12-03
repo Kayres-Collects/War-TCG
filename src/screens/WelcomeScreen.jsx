@@ -5,6 +5,7 @@ import { useAuth } from '../auth/context';
 import CardWallRow from '../components/CardWallRow';
 import AuthSheet from '../components/auth/AuthSheet';
 import { clearPendingShare } from '../share/pendingShare';
+import { clearPendingDeckShare } from '../share/pendingDeckShare';
 import { closeGame } from '../play/pendingGame';
 
 const SHOWCASE_RARITIES = new Set(['Leader', 'SuperRare', 'SecretRare', 'Special', 'TreasureRare']);
@@ -108,11 +109,18 @@ export default function WelcomeScreen({ invite = null }) {
             <div className="mx-auto mt-4 max-w-sm lg:mx-0 lg:mt-6 lg:max-w-md rounded-2xl bg-blood-500/10 px-4 py-3 text-sm text-zinc-200 ring-1 ring-blood-500/30 animate-fade-in">
               <p>
                 <span className="font-bold text-white">
-                  {invite === 'game' ? 'You’ve been invited to a game.' : 'A friend shared their inventory with you.'}
+                  {invite === 'game'
+                    ? 'You’ve been invited to a game.'
+                    : invite === 'deck'
+                      ? 'A friend shared a deck with you.'
+                      : 'A friend shared their inventory with you.'}
                 </span>{' '}
                 Log in or create an account to {invite === 'game' ? 'join' : 'see it'}.
               </p>
-              <button onClick={() => (invite === 'game' ? closeGame() : clearPendingShare())} className="mt-1 text-xs font-bold text-zinc-400 hover:text-white">
+              <button
+                onClick={() => (invite === 'game' ? closeGame() : invite === 'deck' ? clearPendingDeckShare() : clearPendingShare())}
+                className="mt-1 text-xs font-bold text-zinc-400 hover:text-white"
+              >
                 Not now
               </button>
             </div>

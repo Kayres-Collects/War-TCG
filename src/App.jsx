@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Layers, Swords, Coins, Archive, Bell } from 'lucide-react';
+import { Search, Layers, Swords, Coins, Archive, Bell, Megaphone, Sparkles, X, Zap } from 'lucide-react';
 import { useCardDb } from './hooks/useCardDb';
 import { formatCompactPrice, getCardPrice, usePrices } from './hooks/usePrices';
 import { useAuth } from './auth/context';
@@ -18,10 +18,14 @@ import BountiesScreen from './screens/BountiesScreen';
 import GameView from './screens/GameView';
 import { closeGame, useOpenGame } from './play/pendingGame';
 import SharedInventoryView from './screens/SharedInventoryView';
+import SharedDeckView from './screens/SharedDeckView';
 import RequestsSheet from './components/share/RequestsSheet';
 import { useShareRequests } from './hooks/useShareRequests';
+import { useNotifications } from './hooks/useNotifications';
 import { clearPendingShare, usePendingShare } from './share/pendingShare';
+import { clearPendingDeckShare, usePendingDeckShare } from './share/pendingDeckShare';
 import { cleanupExpiredShares } from './lib/share';
+import { cleanupExpiredDeckShares } from './lib/deckShare';
 import { useSavedFilters } from './hooks/useSavedFilters';
 import {
   EMPTY_FILTER,
@@ -105,7 +109,11 @@ export default function App() {
   const [showAccount, setShowAccount] = useState(false);
   const [showRequests, setShowRequests] = useState(false);
   const shareRequests = useShareRequests();
+  const notifications = useNotifications();
+  const totalUnread = shareRequests.unread + notifications.unread;
+  const latestUnreadNotif = useMemo(() => notifications.list.find((n) => !n.read) ?? null, [notifications.list]);
   const pendingShare = usePendingShare();
+  const pendingDeckShare = usePendingDeckShare();
   const decksApi = useDecks();
   const openGameCode = useOpenGame();
   const [openDeckId, setOpenDeckId] = useState(null);
@@ -113,7 +121,10 @@ export default function App() {
 
   const uid = user?.uid;
   useEffect(() => {
-    if (status === 'signedIn' && uid) cleanupExpiredShares(uid).catch(() => {});
+    if (status === 'signedIn' && uid) {
+      cleanupExpiredShares(uid).catch(() => {});
+      cleanupExpiredDeckShares(uid).catch(() => {});
+    }
   }, [status, uid]);
 
   const [query, setQuery] = useState('');
@@ -215,13 +226,13 @@ export default function App() {
                 </div>
                 <button
                   onClick={() => setShowRequests(true)}
-                  aria-label={shareRequests.unread ? `Requests (${shareRequests.unread} new)` : 'Requests'}
+                  aria-label={totalUnread ? `Notifications (${totalUnread} new)` : 'Notifications'}
                   className="relative grid h-9 w-9 place-items-center rounded-full bg-ink-800 text-zinc-300 ring-1 ring-white/10 transition hover:bg-ink-700 hover:text-white active:scale-90"
                 >
                   <Bell className="h-[18px] w-[18px]" />
-                  {shareRequests.unread > 0 && (
+                  {totalUnread > 0 && (
                     <span className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full bg-blood-500 px-1 text-[11px] font-black text-white ring-2 ring-ink-900 animate-fade-in">
-                      {shareRequests.unread > 9 ? '9+' : shareRequests.unread}
+                      {totalUnread > 9 ? '9+' : totalUnread}
                     </span>
                   )}
                 </button>
@@ -270,6 +281,52 @@ export default function App() {
       )}
 
       <main className="mx-auto max-w-4xl lg:max-w-7xl px-3 lg:px-6 pt-4 lg:pt-6">
+        {!isGuest && latestUnreadNotif && !showRequests && (
+          <div className="mb-4 flex items-start gap-3 rounded-2xl bg-gradient-to-r from-ink-850 via-ink-850 to-ink-800 p-3.5 ring-1 ring-amber-400/40 shadow-lg shadow-black/40 animate-fade-in">
+            <button
+              type="button"
+              onClick={() => setShowRequests(true)}
+              className="flex min-w-0 flex-1 items-start gap-3 text-left"
+            >
+              <span
+                className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${
+                  latestUnreadNotif.kind === 'event'
+                    ? 'bg-amber-400/20 text-amber-300'
+                    : latestUnreadNotif.kind === 'feature'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'bg-sky-500/20 text-sky-300'
+                }`}
+              >
+                {latestUnreadNotif.kind === 'event' ? (
+                  <Sparkles className="h-4 w-4" />
+                ) : latestUnreadNotif.kind === 'feature' ? (
+                  <Zap className="h-4 w-4" />
+                ) : (
+                  <Megaphone className="h-4 w-4" />
+                )}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-2">
+                  <span className="truncate text-sm font-black text-white">{latestUnreadNotif.title}</span>
+                  {notifications.unread > 1 && (
+                    <span className="shrink-0 rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-black text-amber-300">
+                      +{notifications.unread - 1} more
+                    </span>
+                  )}
+                </span>
+                <span className="mt-0.5 line-clamp-2 block text-xs text-zinc-300">{latestUnreadNotif.body}</span>
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-label="Mark notification read"
+              onClick={() => notifications.markRead(latestUnreadNotif.id).catch(() => {})}
+              className="shrink-0 rounded-full p-1 text-zinc-400 hover:bg-white/5 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
         {activeTab === 'cards' ? (
           <>
             {error && (
@@ -343,6 +400,7 @@ export default function App() {
       {showRequests && (
         <RequestsSheet
           requests={{ list: shareRequests.requests, markAllRead: shareRequests.markAllRead, dismiss: shareRequests.dismiss }}
+          notifications={notifications}
           onClose={() => setShowRequests(false)}
         />
       )}
@@ -354,6 +412,20 @@ export default function App() {
       {openGameCode && !isGuest && <GameView key={openGameCode} code={openGameCode} onClose={closeGame} />}
 
       {pendingShare && !isGuest && <SharedInventoryView key={pendingShare} code={pendingShare} onClose={clearPendingShare} />}
+
+      {pendingDeckShare && !isGuest && (
+        <SharedDeckView
+          key={pendingDeckShare}
+          code={pendingDeckShare}
+          decksApi={decksApi}
+          onCopied={(newId) => {
+            clearPendingDeckShare();
+            setActiveTab('decks');
+            setOpenDeckId(newId);
+          }}
+          onClose={clearPendingDeckShare}
+        />
+      )}
 
       {!isGuest && (
         <nav className="fixed inset-x-0 bottom-0 z-40 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] lg:hidden">

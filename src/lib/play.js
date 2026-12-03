@@ -6,6 +6,7 @@
 // Recording deals as events keeps every reveal identical on every phone and stable if results arrive late.
 
 export const MODES = [
+  { id: 'lgs', label: 'LGS Match', emoji: '🏪', blurb: '1v1 single round at your LGS. 2 players, 1 table — results auto-save to Local Results.' },
   { id: 'bracket', label: 'Bracket', emoji: '🏆', blurb: 'Elimination bracket. Lose and you’re out (or drop to the losers bracket).' },
   { id: 'swiss', label: 'Swiss', emoji: '🧭', blurb: 'Everyone plays every round. Best record wins.' },
   { id: 'koth', label: 'King of the Hill', emoji: '👑', blurb: 'Winner stays on. First to the target score is crowned.' },
@@ -19,13 +20,16 @@ export const modeLabel = (id) => modeInfo(id).label;
 export const defaultSwissRounds = (n) => Math.max(1, Math.ceil(Math.log2(Math.max(2, n))));
 
 export const poolOnly = (mode) => mode === 'life';
-export const singleTable = (mode) => mode === 'koth' || mode === 'movie';
+export const ownOnly = (mode) => mode === 'lgs';
+export const twoPlayerOnly = (mode) => mode === 'movie' || mode === 'lgs';
+export const singleTable = (mode) => mode === 'koth' || mode === 'movie' || mode === 'lgs';
 
 export function describeSettings(s) {
   const bits = [modeLabel(s.mode)];
+  if (s.mode === 'lgs') bits.push('1v1 · 1 round');
   if (s.mode === 'bracket') bits.push(s.doubleElim ? 'Double elim' : 'Single elim');
   if (s.mode === 'koth') bits.push(`First to ${s.kothTarget}`);
-  bits.push(s.decks === 'pool' ? 'Deck Pool' : 'Own decks');
+  if (!ownOnly(s.mode)) bits.push(s.decks === 'pool' ? 'Deck Pool' : 'Own decks');
   if (s.leaderElim) bits.push('Leader elim');
   bits.push(`Bo${s.bestOf}`);
   if (!singleTable(s.mode)) bits.push(`${s.tables} ${s.tables === 1 ? 'table' : 'tables'}`);
@@ -250,7 +254,18 @@ export function deriveGame(game, results = {}, actions = []) {
       }
       const picks = {};
       for (const a of acts.filter((x) => x.type === 'pick' && (x.uid === m.a || x.uid === m.b))) picks[a.uid] = a.data?.deck ?? null;
-      rows.push({ round: r.n, match: m, spinner, spin: spins.at(-1) ?? null, spinCount: spins.length, locked: Boolean(lock && m.result), movie: film, remaining, picks });
+      rows.push({
+        round: r.n,
+        match: m,
+        spinner,
+        spin: spins.at(-1) ?? null,
+        spinCount: spins.length,
+        locked: Boolean(lock && m.result),
+        lockedAt: lock?.at ?? 0,
+        movie: film,
+        remaining,
+        picks
+      });
     }
     const remainingFor = (u) => (wheels[u] ?? []).filter((t) => !locked.has(normalizeMovie(t)));
     movie = { wheels, rows, current: rows.at(-1) ?? null, remainingFor };
@@ -283,6 +298,11 @@ export function deriveGame(game, results = {}, actions = []) {
     if (!live.length && left.length <= 1 && rounds.length > 0) {
       finished = true;
       champion = left[0] ?? null;
+    }
+  } else if (mode === 'lgs') {
+    if (current && currentDone && rounds.length >= 1) {
+      finished = true;
+      champion = current.matches[0]?.winner ?? null;
     }
   }
 
@@ -378,6 +398,9 @@ export function hostAction(game, st) {
       if (free > 0 && idle.length >= 2) return { kind: 'round', label: many(Math.min(free, Math.floor(idle.length / 2))) };
       return { kind: 'wait', label: free > 0 ? 'Waiting for players' : 'All tables busy' };
     }
+    case 'lgs':
+      if (st.live.length) return { kind: 'wait', label: 'Waiting for the result' };
+      return st.rounds.length === 0 ? { kind: 'round', label: 'Start match' } : null;
     default:
       return null;
   }
@@ -586,6 +609,11 @@ function planRound(game, st, rand) {
     }
     return { t: 'round', label: null, byes: [], matches };
   }
+  if (st.mode === 'lgs') {
+    const [a, b] = (game.roster ?? []).map((p) => p.uid);
+    if (!a || !b || st.rounds.length >= 1) return null;
+    return { t: 'round', label: null, byes: [], matches: [{ id: 'G1', a, b, bracket: s.stakes === 'bounty' ? 'LGS Bounty' : 'LGS Match' }] };
+  }
   return null;
 }
 
@@ -601,7 +629,8 @@ export function planEvents(game, st, kind, at = Date.now()) {
     const round = planRound(game, st, rand);
     if (!round) return [];
     // Modes where a new round sits down right away (one tap per round, like the original app).
-    const instant = st.mode === 'life' || st.mode === 'koth' || st.mode === 'casual' || (st.mode === 'movie' && !game.settings.movieChoose);
+    const instant =
+      st.mode === 'lgs' || st.mode === 'life' || st.mode === 'koth' || st.mode === 'casual' || (st.mode === 'movie' && !game.settings.movieChoose);
     if (!instant) return [round];
     const next = deriveGame({ ...game, events: [...(game.events ?? []), round] });
     return [round, seat(game, { ...st, current: next.current }, next.current.matches, rand, at)];
@@ -609,9 +638,9 @@ export function planEvents(game, st, kind, at = Date.now()) {
   return [];
 }
 
-// Pairings for round 1 (bracket and Swiss), created when the host starts the game.
+// Pairings for round 1 (bracket, Swiss, LGS, and Movie Night), created when the host starts the game.
 export function initialEvents(game) {
-  if (game.settings.mode !== 'bracket' && game.settings.mode !== 'swiss') return [];
+  if (!['bracket', 'swiss', 'lgs', 'movie'].includes(game.settings.mode)) return [];
   const g = { ...game, events: [] };
   return planEvents(g, deriveGame(g), 'round');
 }

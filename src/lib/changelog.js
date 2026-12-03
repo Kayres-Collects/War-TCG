@@ -1,0 +1,125 @@
+// Release changelog displayed under Account → Changelog.
+// Add new releases to the top of CHANGELOG and bump APP_VERSION.
+
+export const APP_VERSION = '1.5';
+
+export const CHANGELOG = [
+  {
+    version: '1.5',
+    date: 'Dec 3, 2026',
+    title: 'Live Events, Announcements & Bounty Seasons',
+    items: [
+      {
+        tag: 'New',
+        text: 'Live Events: admins can launch Double Bounty First-Match events, Leader Spotlight bonuses (for using or beating featured leaders), and New Era seasonal resets with live countdown banners on Play and Bounties.'
+      },
+      {
+        tag: 'New',
+        text: 'In-app Notifications: receive admin announcements, upcoming event alerts, and feature updates in the Notifications bell alongside card requests.'
+      }
+    ]
+  },
+  {
+    version: '1.4',
+    date: 'Dec 3, 2026',
+    title: 'Account Settings, LGS Match & Movie Night Sync',
+    items: [
+      {
+        tag: 'New',
+        text: 'LGS Match mode: 1v1, 1 table, 1 round, Best of 1 (Fun or Bounty) with confirmed results automatically saved to Local Results.'
+      },
+      {
+        tag: 'New',
+        text: 'Bounty anti-farming protection: repeat bounty matches against the same opponent within 24 hours scale down (100% → 50% → 25% → 0% cap).'
+      },
+      {
+        tag: 'New',
+        text: 'Account-saved Movie Wheel: edit your wheel under Host → Movie Night or in the lobby; synced to your account and brought along when joining.'
+      },
+      {
+        tag: 'Improved',
+        text: 'Movie Night wheel now spins and locks in live across every connected phone and device.'
+      },
+      {
+        tag: 'New',
+        text: '24-hour Deck Sharing: share any deck via QR code, 6-character code, or link to inspect and copy to your decks.'
+      },
+      {
+        tag: 'New',
+        text: 'Account Settings: upload or remove your profile photo (updates your avatar and Wanted poster), view this Changelog, Friends (WIP), and delete account.'
+      },
+      {
+        tag: 'Fixed',
+        text: 'Centered the desktop WANTED poster header so the trailing letter no longer clips.'
+      }
+    ]
+  },
+  {
+    version: '1.3',
+    date: 'Dec 3, 2026',
+    title: 'Dynamic Card Pricing, Local Results & Desktop Layout',
+    items: [
+      {
+        tag: 'New',
+        text: 'Daily TCGplayer pricing via TCGCSV: Market & Current Low prices across Cards, Card Inspector, Deck Builder, and live Inventory value based on Current Low.'
+      },
+      {
+        tag: 'New',
+        text: 'Local Results & Leader Stats: log matches against any leader to track win rates, streaks, turn-order splits, and matchup ratios.'
+      },
+      {
+        tag: 'Improved',
+        text: 'Full desktop responsive layout across every tab with top navigation and side-by-side Deck Builder.'
+      },
+      {
+        tag: 'Improved',
+        text: 'Cleaner filter drawer and card browser header.'
+      }
+    ]
+  },
+  {
+    version: '1.2',
+    date: 'Dec 3, 2026',
+    title: 'Bounties, QR Scanner & Leader Alt Arts',
+    items: [
+      {
+        tag: 'New',
+        text: 'Bounties tab with Wanted poster, Top 10 leaderboard, bounty-stakes games, and admin Bounty Board challenges.'
+      },
+      {
+        tag: 'New',
+        text: 'Alternate-art leader selector for decks and built-in QR code scanner for joining games and viewing shared inventories.'
+      },
+      {
+        tag: 'Improved',
+        text: 'Unified search and filter controls across Cards, Inventory, and Deck Builder.'
+      }
+    ]
+  },
+  {
+    version: '1.1',
+    date: 'Dec 3, 2026',
+    title: 'Live Play Modes & Inventory Locations',
+    items: [
+      {
+        tag: 'New',
+        text: 'Live Play tab supporting Single/Double Elimination Brackets, Swiss, King of the Hill, Life Mode, Movie Night, and Open 1v1.'
+      },
+      {
+        tag: 'Improved',
+        text: 'Faster inventory location picker and storage section organization.'
+      }
+    ]
+  },
+  {
+    version: '1.0',
+    date: 'Dec 2, 2026',
+    title: 'War TCG Launch',
+    items: [
+      {
+        tag: 'New',
+        text: 'Installable PWA with the full One Piece TCG card database, player accounts, Inventory tracker with Collectr CSV import/export, temporary Inventory Sharing, and legality-checked Deck Builder.'
+      }
+    ]
+  }
+];

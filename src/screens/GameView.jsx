@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Timestamp } from 'firebase/firestore';
-import { AlertTriangle, Check, ChevronLeft, Copy, Crown, Hourglass, Layers, LogOut, Settings2, Share2, Swords, Trash2, Trophy, UserMinus, Users, X } from 'lucide-react';
+import { Timestamp, doc, getDoc } from 'firebase/firestore';
+import { AlertTriangle, Check, ChevronLeft, ClipboardList, Copy, Crown, Hourglass, Layers, LogOut, Settings2, Share2, Snowflake, Swords, Trash2, Trophy, UserMinus, Users, X } from 'lucide-react';
+import { db } from '../lib/firebase';
 import { useAuth } from '../auth/context';
 import { useCardDb } from '../hooks/useCardDb';
 import { useDecks } from '../hooks/useDecks';
 import { useGame } from '../hooks/useGame';
+import { useMovieWheel } from '../hooks/useMovieWheel';
 import { buildCardIndex, leaderDisplay } from '../lib/inventory';
 import { dealLives, deriveGame, describeSettings, hostAction, modeInfo, myStage, planEvents } from '../lib/play';
 import { deleteGame, dropPlayer, endGame, gameLink, hostEvents, joinGame, kickPlayer, leaveGame, reopenGame, startGame } from '../lib/games';
+import { syncLgsMatchLog } from '../lib/lgsLog';
 import { installGameSfx } from '../lib/sfx';
 import { hasSeen, markSeen } from '../play/seen';
-import { loadSavedWheel } from '../play/fxUtils';
 import CardImage from '../components/CardImage';
 import QrCode from '../components/QrCode';
 import Sheet from '../components/Sheet';
@@ -20,8 +22,8 @@ import MatchStage from '../components/play/MatchStage';
 import VsReveal from '../components/play/VsReveal';
 import { BracketBoard, CasualBoard, KothBoard, LifeBoard, MatchList, MovieBoard } from '../components/play/Boards';
 import { BountyOverlay, ChampionScreen, DethronedOverlay, LifeDraft, ResultSplash, TearOverlay } from '../components/play/Overlays';
-import { claimPayout } from '../lib/bounty';
-import { MoviePick, MovieSpin, WheelEditor } from '../components/play/Movie';
+import { PAIR_WINDOW_MS, claimPayout, formatBanRemaining, isBountyFrozen, pairKey, pairMultiplier, tsToMs } from '../lib/bounty';
+import { MoviePick, MovieSpin, MovieWheelSheet } from '../components/play/Movie';
 import { HostButton, MuteButton } from '../components/play/fx';
 import { ErrorNote, PrimaryButton } from '../components/auth/fields';
 
@@ -123,19 +125,83 @@ function lobbyProblems(game, players) {
   return { problems, warnings };
 }
 
-function Lobby({ code, game, players, me, isHost, index, onPickDecks }) {
+function Lobby({ code, game, players, me, isHost, index, accountMovies, wheelLoaded, onPickDecks, onOpenWheel }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [frozenMap, setFrozenMap] = useState({});
+  const [pairNotice, setPairNotice] = useState(null);
+  const autoSyncedWheel = useRef(false);
   const mine = players.find((p) => p.uid === me);
   const s = game.settings;
   const pool = s.decks === 'pool' || s.mode === 'life';
   const info = modeInfo(s.mode);
   const { problems, warnings } = lobbyProblems(game, players);
 
-  const saveWheel = async (movies) => {
-    if (!mine) return;
-    await joinGame({ code, uid: me, username: mine.name, decks: mine.decks, movies, joinedAt: Timestamp.fromMillis(mine.joinedAt) }).catch(() => {});
-  };
+  const playerUidKey = players.map((p) => p.uid).join(',');
+
+  // For bounty lobbies, check if any player has an active bounty freeze and whether you & your opponent
+  // already have repeat-match diminishing returns in the current 24h window.
+  useEffect(() => {
+    if (s.stakes !== 'bounty') return;
+    let active = true;
+    const uids = playerUidKey ? playerUidKey.split(',') : [];
+    Promise.all(
+      uids.map(async (u) => {
+        const snap = await getDoc(doc(db, 'users', u)).catch(() => null);
+        return [u, snap?.exists() ? isBountyFrozen(snap.data()) : false];
+      })
+    ).then((entries) => {
+      if (active) setFrozenMap(Object.fromEntries(entries));
+    });
+
+    const other = players.length === 2 ? players.find((p) => p.uid !== me) : null;
+    if (other) {
+      getDoc(doc(db, 'bountyPairs', pairKey(me, other.uid)))
+        .then((snap) => {
+          if (!active) return;
+          if (!snap.exists()) return setPairNotice(null);
+          const d = snap.data();
+          const endMs = tsToMs(d.windowStart) + PAIR_WINDOW_MS;
+          const nowMs = Date.now();
+          if (endMs <= nowMs) return setPairNotice(null);
+          const prior = Number(d.count || 0);
+          if (prior < 1) return setPairNotice(null);
+          setPairNotice({
+            oppName: other.name,
+            prior,
+            mult: pairMultiplier(prior),
+            resetsIn: formatBanRemaining(endMs, nowMs)
+          });
+        })
+        .catch(() => active && setPairNotice(null));
+    } else {
+      Promise.resolve().then(() => active && setPairNotice(null));
+    }
+    return () => {
+      active = false;
+    };
+  }, [s.stakes, playerUidKey, me, players]);
+
+  // If the player joined right before their account wheel finished loading from Firestore, bring it in once.
+  useEffect(() => {
+    if (s.mode !== 'movie' || !mine || !wheelLoaded || autoSyncedWheel.current) return;
+    if ((mine.movies?.length ?? 0) === 0 && accountMovies.length > 0) {
+      autoSyncedWheel.current = true;
+      joinGame({
+        code,
+        uid: me,
+        username: mine.name,
+        decks: mine.decks,
+        movies: accountMovies,
+        joinedAt: Timestamp.fromMillis(mine.joinedAt)
+      }).catch(() => {
+        autoSyncedWheel.current = false;
+      });
+    }
+  }, [s.mode, mine, wheelLoaded, accountMovies, code, me]);
+
+  const myWheelCount = mine ? (mine.movies?.length ?? 0) : accountMovies.length;
+  const anyFrozen = s.stakes === 'bounty' && Object.values(frozenMap).some(Boolean);
 
   return (
     <>
@@ -148,6 +214,32 @@ function Lobby({ code, game, players, me, isHost, index, onPickDecks }) {
 
       <Invite code={code} />
 
+      {anyFrozen && (
+        <div className="flex items-start gap-2.5 rounded-2xl bg-sky-500/15 p-3.5 text-xs text-sky-200 ring-1 ring-sky-400/35">
+          <Snowflake className="mt-0.5 h-4 w-4 shrink-0 text-sky-300" />
+          <span>
+            <b className="text-sky-300">Bounty freeze active:</b> A player in this lobby has frozen bounty gain. If you lose to them, you won’t lose any berries.
+          </span>
+        </div>
+      )}
+
+      {s.stakes === 'bounty' && pairNotice && (
+        <div className="flex items-start gap-2.5 rounded-2xl bg-amber-400/10 p-3.5 text-xs text-amber-200 ring-1 ring-amber-400/35">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+          <span>
+            {pairNotice.mult === 0 ? (
+              <>
+                <b className="text-amber-300">Daily bounty cap reached</b> with {pairNotice.oppName} ({pairNotice.prior} matches in 24h). No bounty can be gained or lost between you for {pairNotice.resetsIn}.
+              </>
+            ) : (
+              <>
+                <b className="text-amber-300">Repeat-match penalty:</b> Next bounty match vs {pairNotice.oppName} pays <b>{pairNotice.mult}%</b> (#{pairNotice.prior + 1} in 24h · resets in {pairNotice.resetsIn}).
+              </>
+            )}
+          </span>
+        </div>
+      )}
+
       <section>
         <h3 className="mb-2 px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
           Challengers · {players.length}/{s.maxPlayers}
@@ -157,10 +249,15 @@ function Lobby({ code, game, players, me, isHost, index, onPickDecks }) {
             <li key={p.uid} className="flex items-center gap-3 rounded-2xl bg-ink-850 p-3 ring-1 ring-white/5 animate-pop-in">
               <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-blood-500 to-blood-700 text-sm font-black text-white">{p.name[0]?.toUpperCase()}</span>
               <span className="min-w-0 flex-1 space-y-1">
-                <span className="flex items-center gap-1.5 text-sm font-black uppercase italic">
+                <span className="flex flex-wrap items-center gap-1.5 text-sm font-black uppercase italic">
                   <span className="truncate">{p.name}</span>
                   {p.uid === game.host && <Crown className="h-3.5 w-3.5 shrink-0 text-amber-300" />}
                   {p.uid === me && <span className="text-[10px] font-bold uppercase not-italic text-blood-400">You</span>}
+                  {frozenMap[p.uid] && (
+                    <span className="inline-flex items-center gap-0.5 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold uppercase not-italic text-sky-300 ring-1 ring-sky-400/30">
+                      <Snowflake className="h-3 w-3" /> Frozen
+                    </span>
+                  )}
                 </span>
                 <DeckChips decks={p.decks} index={index} />
                 {s.mode === 'movie' && <span className="block text-[11px] font-bold text-pink-300">🎡 {p.movies?.length ?? 0} movies</span>}
@@ -182,7 +279,26 @@ function Lobby({ code, game, players, me, isHost, index, onPickDecks }) {
           {pool ? (mine.decks.length ? 'Change pool decks' : 'Add decks to the pool') : mine.decks.length ? 'Change deck' : 'Choose your deck'}
         </button>
       )}
-      {mine && s.mode === 'movie' && <WheelEditor movies={mine.movies ?? []} onChange={saveWheel} name={mine.name} />}
+      {s.mode === 'movie' && (
+        <button
+          type="button"
+          onClick={onOpenWheel}
+          className="flex w-full items-center gap-3 rounded-2xl border-2 border-pink-500/40 bg-pink-500/10 p-3.5 text-left transition hover:bg-pink-500/15 active:scale-[0.98]"
+        >
+          <span className="text-2xl leading-none">🎡</span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-black uppercase italic tracking-wide text-pink-300">Movie wheel</span>
+            <span className="block text-xs text-zinc-300">
+              {myWheelCount
+                ? `${myWheelCount} ${myWheelCount === 1 ? 'movie' : 'movies'} · saved to your account`
+                : 'Your wheel is empty — tap to add movies'}
+            </span>
+          </span>
+          <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-black ${myWheelCount ? 'bg-pink-500/20 text-pink-200' : 'bg-blood-500/20 text-blood-300'}`}>
+            {myWheelCount ? 'Edit' : 'Set up'}
+          </span>
+        </button>
+      )}
 
       {isHost && (problems.length > 0 || warnings.length > 0) && (
         <ul className="space-y-1 rounded-2xl bg-ink-850 p-4 text-sm ring-1 ring-white/10">
@@ -213,7 +329,7 @@ function Lobby({ code, game, players, me, isHost, index, onPickDecks }) {
           }}
           className="w-full -skew-x-6 rounded-3xl border-4 border-blood-400/30 bg-gradient-to-br from-blood-600 to-orange-600 py-5 text-3xl font-black uppercase italic tracking-wide shadow-[0_0_30px_rgba(220,38,38,0.5)] transition active:scale-[0.98] disabled:opacity-40 disabled:grayscale"
         >
-          <span className="inline-block skew-x-6">{busy ? 'Starting…' : s.mode === 'movie' ? 'Start movie night 🎬' : 'Start tournament'}</span>
+          <span className="inline-block skew-x-6">{busy ? 'Starting…' : s.mode === 'movie' ? 'Start movie night 🎬' : s.mode === 'lgs' ? 'Start match' : 'Start tournament'}</span>
         </button>
       ) : (
         mine && (
@@ -317,6 +433,23 @@ function Running({ code, game, results, actions, payouts, me, isHost, index, onO
     }
   }, [s.stakes, st.matches, payouts, me, code]);
 
+  // LGS mode: automatically save the confirmed match into the signed-in player's Local Results once.
+  const [localSaved, setLocalSaved] = useState(false);
+  useEffect(() => {
+    if (s.mode !== 'lgs') return;
+    const m = st.matches.find((x) => x.result && !x.result.auto && (x.a === me || x.b === me));
+    if (!m) return;
+    let active = true;
+    syncLgsMatchLog({ code, game, match: m, uid: me, names, index })
+      .then((saved) => {
+        if (active && saved) setLocalSaved(true);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [s.mode, st.matches, me, code, game, names, index]);
+
   const host = async () => {
     if (!action || action.kind === 'wait') return;
     setBusy(true);
@@ -360,7 +493,19 @@ function Running({ code, game, results, actions, payouts, me, isHost, index, onO
       const won = p.winner === me;
       overlay = {
         key: `bounty:${id}`,
-        el: (done) => <BountyOverlay won={won} amount={won ? p.gain : p.loss} opponent={names.get(won ? p.loser : p.winner)} onDone={done} />
+        el: (done) => (
+          <BountyOverlay
+            won={won}
+            amount={won ? p.gain : p.loss}
+            opponent={names.get(won ? p.loser : p.winner)}
+            reason={p.reason}
+            multiplier={p.multiplier}
+            pairCount={p.pairCount}
+            eventBonus={p.eventBonus}
+            eventTitle={p.eventTitle}
+            onDone={done}
+          />
+        )
       };
     }
   }
@@ -392,14 +537,47 @@ function Running({ code, game, results, actions, payouts, me, isHost, index, onO
   const board =
     s.mode === 'life' ? <LifeBoard {...boardProps} /> : s.mode === 'koth' ? <KothBoard {...boardProps} /> : s.mode === 'movie' ? <MovieBoard {...boardProps} /> : s.mode === 'casual' ? <CasualBoard {...boardProps} /> : <BracketBoard {...boardProps} />;
 
+  // Movie Night: keep the winner's wheel visible on EVERY device through spinning AND lock-in reveal.
+  const movieRow = s.mode === 'movie' ? st.movie?.current : null;
+  const movieLockKey = movieRow ? `movieLock:${movieRow.round}` : null;
+  const showMovieSpin =
+    !st.finished &&
+    Boolean(movieRow && movieRow.match.result) &&
+    (!movieRow.locked || (Boolean(movieLockKey) && !seen(movieLockKey) && recent(movieRow.lockedAt)));
+
+  const lastSpinRound = useRef(null);
+  useEffect(() => {
+    if (showMovieSpin && movieRow && lastSpinRound.current !== movieRow.round) {
+      lastSpinRound.current = movieRow.round;
+      setTab('game');
+    }
+  }, [showMovieSpin, movieRow]);
+
+  const onMovieLockDone = useCallback(() => {
+    if (!movieLockKey) return;
+    markSeen(code, movieLockKey);
+    rerender();
+  }, [code, movieLockKey, rerender]);
+
   let gameTab;
   if (st.finished) {
     const isMovie = s.mode === 'movie';
+    const isLgs = s.mode === 'lgs';
     gameTab = (
       <ChampionScreen
         name={st.champion ? names.get(st.champion) : isMovie ? 'It’s a tie' : 'No contest'}
-        title={isMovie ? 'That’s a wrap' : s.mode === 'koth' ? 'King of the Hill' : 'Champion'}
-        sub={isMovie ? `Movie Night · ${st.movie.rows.length} rounds · Night MVP` : s.mode === 'koth' ? `First to ${s.kothTarget}` : modeInfo(s.mode).label}
+        title={isMovie ? 'That’s a wrap' : isLgs ? 'Winner' : s.mode === 'koth' ? 'King of the Hill' : 'Champion'}
+        sub={
+          isMovie
+            ? `Movie Night · ${st.movie.rows.length} rounds · Night MVP`
+            : isLgs
+              ? s.stakes === 'bounty'
+                ? '💰 Bounty · LGS Match'
+                : 'LGS Match'
+              : s.mode === 'koth'
+                ? `First to ${s.kothTarget}`
+                : modeInfo(s.mode).label
+        }
       >
         {isMovie ? (
           <ul className="space-y-2">
@@ -416,26 +594,32 @@ function Running({ code, game, results, actions, payouts, me, isHost, index, onO
               </li>
             ))}
           </ul>
+        ) : isLgs ? (
+          <div className="space-y-4">
+            {localSaved && (
+              <div className="flex items-center justify-center gap-2 rounded-2xl bg-sky-500/15 px-4 py-3 text-sm font-bold text-sky-300 ring-1 ring-sky-400/40">
+                <ClipboardList className="h-4 w-4 shrink-0" />
+                Saved to your Local Results
+              </div>
+            )}
+            <MatchList matches={st.matches} {...boardProps} />
+          </div>
         ) : (
           <Standings st={st} game={game} names={names} me={me} isHost={false} code={code} />
         )}
       </ChampionScreen>
     );
+  } else if (showMovieSpin) {
+    gameTab = <MovieSpin key={movieRow.round} code={code} game={game} row={movieRow} me={me} names={names} onLockDone={onMovieLockDone} />;
   } else if (stage.kind === 'match') {
     gameTab = <MatchStage code={code} game={game} match={stage.match} names={names} me={me} index={index} kingUid={st.koth?.king} />;
-  } else if (stage.kind === 'spin') {
-    gameTab = <MovieSpin code={code} game={game} row={stage.row} me={me} names={names} />;
   } else if (stage.kind === 'pick') {
     gameTab = <MoviePick code={code} game={game} row={stage.row} me={me} names={names} index={index} />;
   } else {
     gameTab = (
       <>
         <StatusCard stage={stage} names={names} me={me} />
-        {s.mode === 'movie' && st.movie.current && st.movie.current.match.result && !st.movie.current.locked ? (
-          <MovieSpin code={code} game={game} row={st.movie.current} me={me} names={names} />
-        ) : (
-          board
-        )}
+        {board}
       </>
     );
   }
@@ -450,7 +634,7 @@ function Running({ code, game, results, actions, payouts, me, isHost, index, onO
       )}
       <div className="sticky top-[calc(env(safe-area-inset-top)+3.6rem)] z-10 grid grid-cols-3 gap-1 rounded-2xl bg-ink-800/95 p-1 ring-1 ring-white/10 backdrop-blur">
         {[
-          ['game', st.finished ? 'Results' : stage.kind === 'match' ? 'My match' : 'Game'],
+          ['game', st.finished ? 'Results' : showMovieSpin ? 'Wheel 🎡' : stage.kind === 'match' ? 'My match' : 'Game'],
           ['tables', 'All tables'],
           ['standings', 'Standings']
         ].map(([id, label]) => (
@@ -471,7 +655,7 @@ function Running({ code, game, results, actions, payouts, me, isHost, index, onO
       )}
       {tab === 'standings' && <Standings st={st} game={game} names={names} me={me} isHost={isHost} code={code} />}
 
-      {isHost && tab === 'game' && !st.finished && <HostButton action={action} busy={busy} onClick={host} />}
+      {isHost && tab === 'game' && !st.finished && !showMovieSpin && <HostButton action={action} busy={busy} onClick={host} />}
       {overlay && <OverlayHost key={overlayKeys.join('|')} keys={overlayKeys} render={overlay.el} onDone={closeOverlay} />}
     </>
   );
@@ -535,6 +719,7 @@ export default function GameView({ code, onClose }) {
   const { loading, game, error, players, results, actions, payouts } = useGame(code);
   const { decks } = useDecks();
   const { cards } = useCardDb();
+  const { movies: accountMovies, loaded: wheelLoaded, saveMovies: saveAccountMovies } = useMovieWheel();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
   const [sheet, setSheet] = useState(null);
 
@@ -569,15 +754,30 @@ export default function GameView({ code, onClose }) {
   const full = players.length >= s.maxPlayers;
 
   const saveDecks = async (snapshots) => {
+    const moviesForGame = s.mode === 'movie' ? (mine?.movies?.length ? mine.movies : accountMovies) : [];
     await joinGame({
       code,
       uid: me,
       username: profile.username,
       decks: snapshots,
-      movies: mine?.movies ?? (s.mode === 'movie' ? loadSavedWheel() : []),
+      movies: moviesForGame,
       joinedAt: mine ? Timestamp.fromMillis(mine.joinedAt) : undefined
     });
     setSheet(null);
+  };
+
+  const saveLobbyWheel = async (movies) => {
+    const clean = await saveAccountMovies(movies).catch(() => movies);
+    if (mine && lobby) {
+      await joinGame({
+        code,
+        uid: me,
+        username: mine.name,
+        decks: mine.decks,
+        movies: clean,
+        joinedAt: Timestamp.fromMillis(mine.joinedAt)
+      }).catch(() => {});
+    }
   };
 
   const right = (
@@ -597,7 +797,18 @@ export default function GameView({ code, onClose }) {
     <Shell title={title} subtitle={`${describeSettings(s)} · Host ${game.hostName}`} onClose={onClose} right={right}>
       {lobby ? (
         <>
-          <Lobby code={code} game={game} players={players} me={me} isHost={isHost} index={index} onPickDecks={() => setSheet({ type: 'decks' })} />
+          <Lobby
+            code={code}
+            game={game}
+            players={players}
+            me={me}
+            isHost={isHost}
+            index={index}
+            accountMovies={accountMovies}
+            wheelLoaded={wheelLoaded}
+            onPickDecks={() => setSheet({ type: 'decks' })}
+            onOpenWheel={() => setSheet({ type: 'wheel' })}
+          />
           {!mine && (
             <div className="fixed inset-x-0 bottom-0 z-20 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
               <div className="glass mx-auto max-w-md rounded-3xl p-3 ring-1 ring-white/10 shadow-2xl shadow-black/60">
@@ -634,6 +845,14 @@ export default function GameView({ code, onClose }) {
           initial={mine?.decks.map((d) => d.id) ?? []}
           title={pool ? 'Decks for the pool' : 'Choose your deck'}
           onSave={saveDecks}
+          onClose={() => setSheet(null)}
+        />
+      )}
+      {sheet?.type === 'wheel' && (
+        <MovieWheelSheet
+          movies={mine ? (mine.movies ?? []) : accountMovies}
+          onChange={saveLobbyWheel}
+          name={profile?.username}
           onClose={() => setSheet(null)}
         />
       )}

@@ -199,14 +199,50 @@ export function LifeDraft({ draft, names, deckMap, index, onDone }) {
   );
 }
 
-// Shown once after a bounty match settles: wanted-poster style gain or hit.
-export function BountyOverlay({ won, amount, opponent, onDone }) {
+// Shown once after a bounty match settles: wanted-poster style gain, hit, diminished payout, cap, or freeze.
+export function BountyOverlay({ won, amount, opponent, reason = 'normal', multiplier = 100, pairCount = 1, eventBonus = 0, eventTitle = '', onDone }) {
+  const isFrozen = reason === 'winner_frozen';
+  const isCap = reason === 'pair_cap';
+  const isDiminished = reason === 'diminished' && multiplier > 0 && multiplier < 100;
+
   useEffect(() => {
-    playSfx(won ? 'cheer' : 'rumble');
-    if (won) navigator.vibrate?.([30, 60, 30]);
-    const d = setTimeout(onDone, 3200);
+    if (isFrozen || isCap) {
+      playSfx('whoosh');
+    } else {
+      playSfx(won ? 'cheer' : 'rumble');
+      if (won) navigator.vibrate?.([30, 60, 30]);
+    }
+    const d = setTimeout(onDone, isFrozen || isCap ? 3600 : 3200);
     return () => clearTimeout(d);
-  }, [won, onDone]);
+  }, [won, isFrozen, isCap, onDone]);
+
+  if (isFrozen) {
+    return (
+      <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/90 px-6 animate-fade-in" onClick={onDone} role="dialog" aria-label="Bounty frozen">
+        <div className="w-full max-w-xs -rotate-1 rounded-xl border-4 border-sky-400/70 bg-ink-900 p-5 text-center text-sky-100 shadow-[0_0_60px_rgba(56,189,248,0.35)] animate-pop-in">
+          <p className="font-serif text-3xl font-black tracking-[0.16em] text-sky-300">❄️ FROZEN</p>
+          <p className="mt-1.5 text-xs font-bold text-zinc-300">
+            {won ? 'Your bounty gain is frozen by an admin' : `${opponent}’s bounty gain is frozen — you lost nothing`}
+          </p>
+          <p className="mt-4 font-serif text-5xl font-black text-sky-300">฿0</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (isCap) {
+    return (
+      <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/90 px-6 animate-fade-in" onClick={onDone} role="dialog" aria-label="Bounty capped">
+        <div className="w-full max-w-xs -rotate-1 rounded-xl border-4 border-[#5b3a1a] bg-[#e9d3a5] p-5 text-center text-[#3b2410] shadow-[0_0_60px_rgba(234,179,8,0.25)] animate-pop-in">
+          <p className="font-serif text-4xl font-black tracking-[0.16em]">CAPPED</p>
+          <p className="mt-1 text-xs font-bold uppercase tracking-wider">Daily limit vs {opponent}</p>
+          <p className="mt-3 font-serif text-5xl font-black text-[#5b3a1a]">฿0</p>
+          <p className="mt-2 text-[11px] font-bold opacity-80">No bounty gained or lost until 24h resets.</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/90 px-6 animate-fade-in" onClick={onDone} role="dialog" aria-label="Bounty">
       <div className="w-full max-w-xs -rotate-2 rounded-xl border-4 border-[#5b3a1a] bg-[#e9d3a5] p-5 text-center text-[#3b2410] shadow-[0_0_60px_rgba(234,179,8,0.35)] animate-pop-in">
@@ -215,6 +251,16 @@ export function BountyOverlay({ won, amount, opponent, onDone }) {
         <p className={`mt-4 font-serif text-5xl font-black ${won ? 'text-emerald-800' : 'text-red-800'}`}>
           {won ? '+' : '−'}฿{amount.toLocaleString()}
         </p>
+        {won && eventBonus > 0 && (
+          <p className="mt-2 inline-block rounded-full bg-amber-600/20 px-3 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-950 ring-1 ring-amber-800/30">
+            ✨ {eventTitle || 'Event bonus'} (+฿{eventBonus.toLocaleString()})
+          </p>
+        )}
+        {isDiminished && (
+          <p className="mt-2 inline-block rounded-full bg-[#3b2410]/15 px-3 py-0.5 text-[10px] font-black uppercase tracking-wider text-[#3b2410]">
+            {multiplier}% repeat-match payout (#{pairCount} today)
+          </p>
+        )}
       </div>
     </div>
   );

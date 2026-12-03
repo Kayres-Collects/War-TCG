@@ -66,6 +66,7 @@ cards sharing a color with the Leader, plus Leader-specific rules parsed from th
 Tap a card to add it; the builder enforces 50 cards and 4 copies per card number (alt arts count together) and autosaves to
 `users/{uid}/decks/{id}`. The Deck view shows legality, cost curve, type counts, and how many of each card you own in your inventory.
 The official ban/restricted list isn't in the card data, so it isn't checked.
+Decks can also be shared via a 6-character code, QR code, and `?d=CODE` link (`deckShares/{code}`), expiring after 24 hours or as soon as the viewer finishes viewing or copies it to their decks.
 
 ## Play (hosted games)
 
