@@ -101,11 +101,16 @@ export default function CardScanner({
   const fileRef = useRef(null);
   const trackRef = useRef(null);
   const scanIndexRef = useRef(null);
+  const focusTimerRef = useRef(null);
+  const focusRingTimerRef = useRef(null);
 
   const [indexReady, setIndexReady] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
+  const [zoomLevels, setZoomLevels] = useState([]);
+  const [zoom, setZoom] = useState(1);
+  const [focusRing, setFocusRing] = useState(null); // { x, y, key }
   const [muted, setMuted] = useState(false);
   const [paused, setPaused] = useState(false);
   const [flash, setFlash] = useState(false);
@@ -214,8 +219,8 @@ export default function CardScanner({
         stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: 'environment' },
-            width: { ideal: 1280 },
-            height: { ideal: 720 }
+            width: { ideal: 1920 },
+            height: { ideal: 1080 }
           },
           audio: false
         });
@@ -233,7 +238,27 @@ export default function CardScanner({
 
       const track = stream.getVideoTracks()[0] ?? null;
       trackRef.current = track;
-      if (track?.getCapabilities?.()?.torch) setTorchSupported(true);
+      const caps = track?.getCapabilities?.() ?? {};
+      if (caps.torch) setTorchSupported(true);
+      if (caps.zoom && caps.zoom.max > caps.zoom.min) {
+        const min = caps.zoom.min;
+        const max = caps.zoom.max;
+        const presets = [1, 1.5, 2]
+          .filter((z) => z >= min && z <= max)
+          .map((z) => Number(z.toFixed(1)));
+        if (!presets.length) presets.push(Number(min.toFixed(1)));
+        if (presets.length === 1 && max > presets[0] + 0.25) {
+          presets.push(Number(Math.min(max, presets[0] * 1.5).toFixed(1)));
+        }
+        if (presets.length > 1) {
+          setZoomLevels(presets);
+          const curZoom = track.getSettings?.()?.zoom;
+          if (typeof curZoom === 'number') setZoom(Number(curZoom.toFixed(1)));
+        }
+      }
+      if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+        track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+      }
 
       const video = videoRef.current;
       if (video) {
@@ -313,6 +338,8 @@ export default function CardScanner({
     return () => {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(focusTimerRef.current);
+      clearTimeout(focusRingTimerRef.current);
       trackRef.current = null;
       stream?.getTracks().forEach((t) => t.stop());
     };
@@ -327,6 +354,74 @@ export default function CardScanner({
       setTorchOn(next);
     } catch {
       // torch not controllable on this device
+    }
+  };
+
+  const cycleZoom = async () => {
+    const track = trackRef.current;
+    if (!track || zoomLevels.length < 2) return;
+    const curIdx = zoomLevels.findIndex((z) => Math.abs(z - zoom) < 0.15);
+    const next = zoomLevels[(curIdx + 1) % zoomLevels.length];
+    try {
+      await track.applyConstraints({ advanced: [{ zoom: next }] });
+      setZoom(next);
+    } catch {
+      // zoom not controllable on this device
+    }
+  };
+
+  // Tap anywhere on the viewfinder to refocus the camera at that point (when hardware supports it).
+  const onTapFocus = async (e) => {
+    if (cameraError) return;
+    const container = e.currentTarget.getBoundingClientRect();
+    const rx = e.clientX - container.left;
+    const ry = e.clientY - container.top;
+    setFocusRing({ x: rx, y: ry, key: Date.now() });
+    clearTimeout(focusRingTimerRef.current);
+    focusRingTimerRef.current = setTimeout(() => setFocusRing(null), 750);
+
+    const track = trackRef.current;
+    const video = videoRef.current;
+    if (!track || !video || !video.videoWidth || !video.videoHeight) return;
+
+    // Map viewport tap into normalized 0..1 video sensor coordinates accounting for object-cover crop.
+    const vr = video.getBoundingClientRect();
+    const scale = Math.max(vr.width / video.videoWidth, vr.height / video.videoHeight);
+    const drawnW = video.videoWidth * scale;
+    const drawnH = video.videoHeight * scale;
+    const offsetX = (drawnW - vr.width) / 2;
+    const offsetY = (drawnH - vr.height) / 2;
+    const nx = Math.max(0, Math.min(1, (e.clientX - vr.left + offsetX) / drawnW));
+    const ny = Math.max(0, Math.min(1, (e.clientY - vr.top + offsetY) / drawnH));
+
+    const caps = track.getCapabilities?.() ?? {};
+    const modes = Array.isArray(caps.focusMode) ? caps.focusMode : [];
+    const poi = [{ x: nx, y: ny }];
+    clearTimeout(focusTimerRef.current);
+
+    try {
+      if (modes.includes('single-shot')) {
+        await track.applyConstraints({ advanced: [{ focusMode: 'single-shot', pointsOfInterest: poi }] });
+        if (modes.includes('continuous')) {
+          focusTimerRef.current = setTimeout(() => {
+            trackRef.current?.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+          }, 700);
+        }
+      } else if (modes.includes('continuous')) {
+        await track.applyConstraints({ advanced: [{ focusMode: 'continuous', pointsOfInterest: poi }] });
+      } else {
+        await track.applyConstraints({ advanced: [{ pointsOfInterest: poi }] });
+      }
+    } catch {
+      // Fallback: try refocusing without pointsOfInterest for cameras that only accept focusMode.
+      if (modes.includes('single-shot')) {
+        track.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] }).catch(() => {});
+        if (modes.includes('continuous')) {
+          focusTimerRef.current = setTimeout(() => {
+            trackRef.current?.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+          }, 700);
+        }
+      }
     }
   };
 
@@ -490,6 +585,20 @@ export default function CardScanner({
           </div>
 
           <div className="flex items-center gap-1.5">
+            {zoomLevels.length > 1 && (
+              <button
+                type="button"
+                onClick={cycleZoom}
+                aria-label={`Camera zoom ${zoom}x — tap to change`}
+                className={`rounded-full px-2.5 py-1.5 text-[11px] font-black tabular-nums ring-1 backdrop-blur transition ${
+                  zoom > zoomLevels[0] + 0.05
+                    ? 'bg-amber-400 text-ink-950 ring-amber-300'
+                    : 'bg-black/60 text-white ring-white/15'
+                }`}
+              >
+                {zoom}×
+              </button>
+            )}
             {torchSupported && (
               <button
                 type="button"
@@ -591,10 +700,16 @@ export default function CardScanner({
         )}
       </header>
 
-      {/* Center 63:88 One Piece Card Guide Frame */}
-      <div className="relative flex flex-1 items-center justify-center px-6 py-2">
+      {/* Center 63:88 One Piece Card Guide Frame — tap anywhere here to refocus */}
+      <div
+        onPointerDown={onTapFocus}
+        className="relative flex flex-1 items-center justify-center px-6 py-2 touch-manipulation"
+      >
         {cameraError ? (
-          <div className="relative z-10 w-full max-w-xs space-y-3 rounded-3xl bg-ink-900/95 p-5 text-center ring-1 ring-white/15 backdrop-blur">
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="relative z-10 w-full max-w-xs space-y-3 rounded-3xl bg-ink-900/95 p-5 text-center ring-1 ring-white/15 backdrop-blur"
+          >
             <CameraOff className="mx-auto h-10 w-10 text-blood-400" />
             <p className="text-sm text-zinc-300">{cameraError}</p>
             <div className="grid grid-cols-2 gap-2 pt-1">
@@ -611,24 +726,34 @@ export default function CardScanner({
             </div>
           </div>
         ) : (
-          <div
-            ref={guideRef}
-            className={`pointer-events-none relative aspect-[63/88] w-[62vw] max-w-[260px] max-h-[50vh] rounded-2xl border-[3px] transition-all duration-150 ${frameBorder}`}
-            style={{ boxShadow: '0 0 0 100vmax rgba(0, 0, 0, 0.52)' }}
-          >
-            {!indexReady && (
-              <div className="absolute inset-0 grid place-items-center rounded-2xl bg-black/40">
-                <Loader2 className="h-7 w-7 animate-spin text-blood-400" />
-              </div>
+          <>
+            <div
+              ref={guideRef}
+              className={`pointer-events-none relative aspect-[63/88] w-[62vw] max-w-[260px] max-h-[50vh] rounded-2xl border-[3px] transition-all duration-150 ${frameBorder}`}
+              style={{ boxShadow: '0 0 0 100vmax rgba(0, 0, 0, 0.52)' }}
+            >
+              {!indexReady && (
+                <div className="absolute inset-0 grid place-items-center rounded-2xl bg-black/40">
+                  <Loader2 className="h-7 w-7 animate-spin text-blood-400" />
+                </div>
+              )}
+              {flash && (
+                <div className="absolute inset-0 grid place-items-center rounded-2xl bg-emerald-400/20">
+                  <span className="grid h-14 w-14 place-items-center rounded-full bg-emerald-500 text-white shadow-xl animate-pop-in">
+                    <Check className="h-8 w-8" strokeWidth={3} />
+                  </span>
+                </div>
+              )}
+            </div>
+            {focusRing && (
+              <span
+                key={focusRing.key}
+                style={{ left: focusRing.x, top: focusRing.y }}
+                className="pointer-events-none absolute z-20 -ml-8 -mt-8 h-16 w-16 rounded-2xl border-2 border-amber-300 shadow-[0_0_16px_rgba(252,211,77,0.7)] animate-pop-in"
+                aria-hidden="true"
+              />
             )}
-            {flash && (
-              <div className="absolute inset-0 grid place-items-center rounded-2xl bg-emerald-400/20">
-                <span className="grid h-14 w-14 place-items-center rounded-full bg-emerald-500 text-white shadow-xl animate-pop-in">
-                  <Check className="h-8 w-8" strokeWidth={3} />
-                </span>
-              </div>
-            )}
-          </div>
+          </>
         )}
       </div>
 
