@@ -5,10 +5,12 @@ import Entry from './Entry.jsx'
 import { registerSW } from 'virtual:pwa-register'
 import { captureShareFromUrl } from './share/pendingShare'
 import { captureDeckShareFromUrl } from './share/pendingDeckShare'
+import { captureFriendFromUrl } from './share/pendingFriend'
 import { captureGameFromUrl } from './play/pendingGame'
 
 captureShareFromUrl()
 captureDeckShareFromUrl()
+captureFriendFromUrl()
 captureGameFromUrl()
 
 // Reload into the newest deploy as soon as it's available, and re-check

@@ -17,8 +17,10 @@ import {
 import Sheet from '../Sheet';
 import Avatar from './Avatar';
 import AvatarCropEditor from './AvatarCropEditor';
+import FriendsView from '../friends/FriendsView';
 import { ErrorNote, Field, PasswordInput, PrimaryButton, TextInput } from './fields';
 import { useAuth } from '../../auth/context';
+import { useFriends } from '../../hooks/useFriends';
 import { db } from '../../lib/firebase';
 import { compressAvatarFile, loadAvatarPreview } from '../../lib/avatar';
 import { friendlyAuthError } from '../../lib/authErrors';
@@ -198,9 +200,10 @@ function ReportBugView({ uid, username, onBack }) {
 
 export default function AccountSheet({ onClose }) {
   const { user, profile, signOut, updateAvatar, deleteAccount } = useAuth();
+  const { friends, incoming } = useFriends();
   const fileRef = useRef(null);
 
-  const [view, setView] = useState('main'); // 'main' | 'crop' | 'changelog' | 'bug' | 'delete'
+  const [view, setView] = useState('main'); // 'main' | 'friends' | 'crop' | 'changelog' | 'bug' | 'delete'
   const [busy, setBusy] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState('');
@@ -287,6 +290,15 @@ export default function AccountSheet({ onClose }) {
   };
 
   const fileInput = <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onFilePick} />;
+
+  if (view === 'friends') {
+    return (
+      <Sheet label="Friends" onClose={onClose} size="lg">
+        {fileInput}
+        <FriendsView onBack={() => setView('main')} />
+      </Sheet>
+    );
+  }
 
   if (view === 'crop' && cropPreview) {
     return (
@@ -526,20 +538,34 @@ export default function AccountSheet({ onClose }) {
           </div>
         </div>
 
-        <div className="rounded-2xl bg-ink-850/90 p-4 text-left ring-1 ring-white/10">
-          <div className="flex items-center justify-between gap-2">
-            <span className="flex items-center gap-2 text-sm font-black tracking-tight text-white">
-              <Users className="h-4 w-4 text-amber-300" />
+        <button
+          type="button"
+          onClick={() => setView('friends')}
+          className="flex w-full items-center gap-3 rounded-2xl bg-ink-850/90 px-4 py-3.5 text-left ring-1 ring-white/10 transition hover:bg-ink-800 active:scale-[0.98]"
+        >
+          <Users className="h-4 w-4 shrink-0 text-amber-300" />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-2 text-sm font-bold text-white">
               Friends
+              {incoming.length > 0 && (
+                <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-black leading-none text-ink-950">
+                  {incoming.length} new
+                </span>
+              )}
             </span>
-            <span className="rounded-full bg-amber-400/15 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-300 ring-1 ring-amber-400/30">
-              WIP
+            <span className="block text-xs text-zinc-400">
+              {friends.length
+                ? `${friends.length} ${friends.length === 1 ? 'friend' : 'friends'} · QR code, invites & bounties`
+                : 'Your QR code, friend code, invites & bounties'}
             </span>
-          </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-            Add friends by username, track their bounties, and invite them into games or trades. Coming soon.
-          </p>
-        </div>
+          </span>
+          {profile?.friendCode && (
+            <span className="rounded-full bg-ink-800 px-2.5 py-0.5 font-mono text-[11px] font-black tracking-wider text-zinc-300 ring-1 ring-white/10">
+              {profile.friendCode}
+            </span>
+          )}
+          <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
+        </button>
 
         <div className="space-y-2">
           <button

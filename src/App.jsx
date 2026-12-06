@@ -19,14 +19,19 @@ import { useDecks } from './hooks/useDecks';
 import PlayScreen from './screens/PlayScreen';
 import BountiesScreen from './screens/BountiesScreen';
 import GameView from './screens/GameView';
-import { closeGame, useOpenGame } from './play/pendingGame';
+import { closeGame, openGame, useOpenGame } from './play/pendingGame';
 import SharedInventoryView from './screens/SharedInventoryView';
 import SharedDeckView from './screens/SharedDeckView';
 import RequestsSheet from './components/share/RequestsSheet';
+import ShareSheet from './components/share/ShareSheet';
+import AddFriendModal from './components/friends/AddFriendModal';
 import { useShareRequests } from './hooks/useShareRequests';
 import { useNotifications } from './hooks/useNotifications';
-import { clearPendingShare, usePendingShare } from './share/pendingShare';
-import { clearPendingDeckShare, usePendingDeckShare } from './share/pendingDeckShare';
+import { useFriends } from './hooks/useFriends';
+import { useFriendInvites } from './hooks/useFriendInvites';
+import { clearPendingShare, setPendingShare, usePendingShare } from './share/pendingShare';
+import { clearPendingDeckShare, setPendingDeckShare, usePendingDeckShare } from './share/pendingDeckShare';
+import { clearPendingFriend, usePendingFriend } from './share/pendingFriend';
 import { cleanupExpiredShares } from './lib/share';
 import { cleanupExpiredDeckShares } from './lib/deckShare';
 import { useSavedFilters } from './hooks/useSavedFilters';
@@ -113,12 +118,17 @@ export default function App() {
   const activeTab = isGuest ? 'cards' : selectedTab;
   const [showAccount, setShowAccount] = useState(false);
   const [showRequests, setShowRequests] = useState(false);
+  const [showQuickShare, setShowQuickShare] = useState(false);
   const shareRequests = useShareRequests();
   const notifications = useNotifications();
-  const totalUnread = shareRequests.unread + notifications.unread;
+  const friends = useFriends();
+  const friendInvites = useFriendInvites();
+  const totalUnread = shareRequests.unread + notifications.unread + friends.incoming.length + friendInvites.unread;
+  const latestUnreadInvite = useMemo(() => friendInvites.list.find((i) => !i.read) ?? null, [friendInvites.list]);
   const latestUnreadNotif = useMemo(() => notifications.list.find((n) => !n.read) ?? null, [notifications.list]);
   const pendingShare = usePendingShare();
   const pendingDeckShare = usePendingDeckShare();
+  const pendingFriend = usePendingFriend();
   const decksApi = useDecks();
   const openGameCode = useOpenGame();
   const [openDeckId, setOpenDeckId] = useState(null);
@@ -128,6 +138,16 @@ export default function App() {
     setSwipeDir(dir);
     setActiveTab(id);
     window.scrollTo({ top: 0 });
+  };
+
+  const openFriendInvite = (inv) => {
+    if (!inv) return;
+    friendInvites.markRead(inv.id).catch(() => {});
+    setShowRequests(false);
+    if (inv.kind === 'game' && inv.code) openGame(inv.code);
+    else if (inv.kind === 'inventory' && inv.code) setPendingShare(inv.code);
+    else if (inv.kind === 'deck' && inv.code) setPendingDeckShare(inv.code);
+    else if (inv.kind === 'inventory_request') setShowQuickShare(true);
   };
 
   const uid = user?.uid;
@@ -156,10 +176,12 @@ export default function App() {
     !addCard &&
     !showAccount &&
     !showRequests &&
+    !showQuickShare &&
     !openDeck &&
     !openGameCode &&
     !pendingShare &&
-    !pendingDeckShare;
+    !pendingDeckShare &&
+    !pendingFriend;
 
   const { dragX, dragging } = useTabSwipe({
     enabled: swipeEnabled,
@@ -304,7 +326,46 @@ export default function App() {
         style={dragX !== 0 ? { transform: `translate3d(${dragX}px, 0, 0)` } : undefined}
         className={`mx-auto max-w-4xl lg:max-w-7xl px-3 lg:px-6 pt-4 lg:pt-6 ${dragging ? '' : 'transition-transform duration-200 ease-smooth'}`}
       >
-        {!isGuest && latestUnreadNotif && !showRequests && (
+        {!isGuest && !showRequests && latestUnreadInvite ? (
+          <div className="mb-4 flex items-start gap-3 rounded-2xl bg-gradient-to-r from-ink-850 via-ink-850 to-ink-800 p-3.5 ring-1 ring-blood-500/45 shadow-lg shadow-black/40 animate-fade-in">
+            <button
+              type="button"
+              onClick={() => openFriendInvite(latestUnreadInvite)}
+              className="flex min-w-0 flex-1 items-start gap-3 text-left"
+            >
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-blood-500/20 text-blood-300">
+                {latestUnreadInvite.kind === 'game' ? (
+                  <Swords className="h-4 w-4" />
+                ) : latestUnreadInvite.kind === 'deck' ? (
+                  <Layers className="h-4 w-4" />
+                ) : (
+                  <Archive className="h-4 w-4" />
+                )}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-2">
+                  <span className="truncate text-sm font-black text-white">{latestUnreadInvite.title}</span>
+                  {friendInvites.unread > 1 && (
+                    <span className="shrink-0 rounded-full bg-blood-500/20 px-1.5 py-0.5 text-[10px] font-black text-blood-300">
+                      +{friendInvites.unread - 1} more
+                    </span>
+                  )}
+                </span>
+                <span className="mt-0.5 line-clamp-1 block text-xs text-zinc-300">
+                  {latestUnreadInvite.subtitle || 'Tap to open'}
+                </span>
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-label="Mark invite read"
+              onClick={() => friendInvites.markRead(latestUnreadInvite.id).catch(() => {})}
+              className="shrink-0 rounded-full p-1 text-zinc-400 hover:bg-white/5 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        ) : !isGuest && latestUnreadNotif && !showRequests ? (
           <div className="mb-4 flex items-start gap-3 rounded-2xl bg-gradient-to-r from-ink-850 via-ink-850 to-ink-800 p-3.5 ring-1 ring-amber-400/40 shadow-lg shadow-black/40 animate-fade-in">
             <button
               type="button"
@@ -349,7 +410,7 @@ export default function App() {
               <X className="h-4 w-4" />
             </button>
           </div>
-        )}
+        ) : null}
         <div
           key={activeTab}
           className={
@@ -442,9 +503,16 @@ export default function App() {
         <RequestsSheet
           requests={{ list: shareRequests.requests, markAllRead: shareRequests.markAllRead, dismiss: shareRequests.dismiss }}
           notifications={notifications}
+          invites={friendInvites}
+          friendRequests={friends.incoming}
+          onOpenInvite={openFriendInvite}
           onClose={() => setShowRequests(false)}
         />
       )}
+
+      {showQuickShare && !isGuest && <ShareSheet onClose={() => setShowQuickShare(false)} />}
+
+      {pendingFriend && !isGuest && <AddFriendModal key={pendingFriend} code={pendingFriend} onClose={clearPendingFriend} />}
 
       {openDeck && !isGuest && (
         <DeckBuilder key={openDeck.id} deck={openDeck} decksApi={decksApi} onClose={() => setOpenDeckId(null)} />

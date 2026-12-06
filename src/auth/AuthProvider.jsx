@@ -28,11 +28,23 @@ import {
   writeBatch
 } from 'firebase/firestore';
 import { STARTING_BOUNTY } from '../lib/bounty';
+import { ensureFriendCode } from '../lib/friends';
 import { auth, db, firebaseConfigured } from '../lib/firebase';
 import { AuthContext, USERNAME_RE } from './context';
 
 const GUEST_KEY = 'wartcg:guest';
-const USER_SUBCOLLECTIONS = ['filters', 'sections', 'grants', 'requests', 'decks', 'games', 'matchLogs', 'hiddenLeaders'];
+const USER_SUBCOLLECTIONS = [
+  'filters',
+  'sections',
+  'grants',
+  'requests',
+  'decks',
+  'games',
+  'matchLogs',
+  'hiddenLeaders',
+  'notifications',
+  'invites'
+];
 
 const fail = (code) => Object.assign(new Error(code), { code });
 const requireFirebase = () => {
@@ -87,6 +99,14 @@ export default function AuthProvider({ children }) {
 
   // undefined = still loading, null = signed in but no profile yet (needs a username)
   const profile = !user ? null : profileSnap.uid === user.uid ? profileSnap.data : undefined;
+
+  // Automatically assign a permanent 6-char friend code once a user has a profile.
+  const hasFriendCode = Boolean(profile?.friendCode);
+  const hasProfile = Boolean(profile);
+  useEffect(() => {
+    if (!uid || !hasProfile || hasFriendCode) return;
+    ensureFriendCode(uid, null).catch(() => {});
+  }, [uid, hasProfile, hasFriendCode]);
 
   const claimUsername = useCallback(async (rawName, u = auth?.currentUser) => {
     requireFirebase();
@@ -187,17 +207,20 @@ export default function AuthProvider({ children }) {
           const userUid = u.uid;
           const refsToDelete = [];
 
-          const [subSnaps, shareSnap, deckShareSnap, wheelSnap] = await Promise.all([
+          const [subSnaps, shareSnap, deckShareSnap, friendSnap, wheelSnap] = await Promise.all([
             Promise.all(USER_SUBCOLLECTIONS.map((name) => getDocs(collection(db, 'users', userUid, name)).catch(() => null))),
             getDocs(query(collection(db, 'shares'), where('owner', '==', userUid))).catch(() => null),
             getDocs(query(collection(db, 'deckShares'), where('owner', '==', userUid))).catch(() => null),
+            getDocs(query(collection(db, 'friendships'), where('uids', 'array-contains', userUid))).catch(() => null),
             getDoc(doc(db, 'users', userUid, 'settings', 'movieWheel')).catch(() => null)
           ]);
 
           for (const snap of subSnaps) snap?.docs.forEach((d) => refsToDelete.push(d.ref));
           shareSnap?.docs.forEach((d) => refsToDelete.push(d.ref));
           deckShareSnap?.docs.forEach((d) => refsToDelete.push(d.ref));
+          friendSnap?.docs.forEach((d) => refsToDelete.push(d.ref));
           if (wheelSnap?.exists()) refsToDelete.push(wheelSnap.ref);
+          if (profile?.friendCode) refsToDelete.push(doc(db, 'friendCodes', profile.friendCode));
 
           const lower = profile?.usernameLower ?? profile?.username?.toLowerCase();
           if (lower) refsToDelete.push(doc(db, 'usernames', lower));

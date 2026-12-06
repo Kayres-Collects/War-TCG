@@ -23,6 +23,8 @@ import VsReveal from '../components/play/VsReveal';
 import { BracketBoard, CasualBoard, KothBoard, LifeBoard, MatchList, MovieBoard } from '../components/play/Boards';
 import { BountyOverlay, ChampionScreen, DethronedOverlay, LifeDraft, ResultSplash, TearOverlay } from '../components/play/Overlays';
 import { PAIR_WINDOW_MS, claimPayout, formatBanRemaining, isBountyFrozen, pairKey, pairMultiplier, tsToMs } from '../lib/bounty';
+import { sendFriendInvites } from '../lib/friends';
+import FriendPicker from '../components/friends/FriendPicker';
 import { MoviePick, MovieSpin, MovieWheelSheet } from '../components/play/Movie';
 import { HostButton, MuteButton } from '../components/play/fx';
 import { ErrorNote, PrimaryButton } from '../components/auth/fields';
@@ -49,7 +51,7 @@ function Shell({ title, subtitle, onClose, right, children }) {
   );
 }
 
-function Invite({ code }) {
+function Invite({ code, game, players, me, myName }) {
   const [copied, setCopied] = useState(false);
   const link = gameLink(code);
   return (
@@ -81,6 +83,23 @@ function Invite({ code }) {
           <Share2 className="h-4 w-4" /> Send
         </button>
       </div>
+      <FriendPicker
+        heading="Invite friends"
+        actionLabel="Invite"
+        sentLabel="Invited"
+        excludeUids={players.map((p) => p.uid)}
+        onSend={(toUids) =>
+          sendFriendInvites({
+            toUids,
+            fromUid: me,
+            fromName: myName,
+            kind: 'game',
+            code,
+            title: `${myName} invited you to play`,
+            subtitle: describeSettings(game.settings)
+          })
+        }
+      />
     </div>
   );
 }
@@ -125,7 +144,7 @@ function lobbyProblems(game, players) {
   return { problems, warnings };
 }
 
-function Lobby({ code, game, players, me, isHost, index, accountMovies, wheelLoaded, onPickDecks, onOpenWheel }) {
+function Lobby({ code, game, players, me, myName, isHost, index, accountMovies, wheelLoaded, onPickDecks, onOpenWheel }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [frozenMap, setFrozenMap] = useState({});
@@ -212,7 +231,7 @@ function Lobby({ code, game, players, me, isHost, index, accountMovies, wheelLoa
         <p className="mt-2 text-[11px] font-bold uppercase tracking-widest text-amber-300">{describeSettings(s)}</p>
       </div>
 
-      <Invite code={code} />
+      <Invite code={code} game={game} players={players} me={me} myName={myName} />
 
       {anyFrozen && (
         <div className="flex items-start gap-2.5 rounded-2xl bg-sky-500/15 p-3.5 text-xs text-sky-200 ring-1 ring-sky-400/35">
@@ -802,6 +821,7 @@ export default function GameView({ code, onClose }) {
             game={game}
             players={players}
             me={me}
+            myName={profile.username}
             isHost={isHost}
             index={index}
             accountMovies={accountMovies}

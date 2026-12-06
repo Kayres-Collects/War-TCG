@@ -8,6 +8,8 @@ import { useAuth } from '../../auth/context';
 import { useInventory } from '../../inventory/context';
 import { useNow } from '../../hooks/useNow';
 import { SHARE_HOURS, createShare, shareLink, stopShare, timeLeft } from '../../lib/share';
+import { sendFriendInvites } from '../../lib/friends';
+import FriendPicker from '../friends/FriendPicker';
 import { ErrorNote, PrimaryButton } from '../auth/fields';
 import { ChoicePills, FieldLabel } from '../inventory/parts';
 
@@ -25,7 +27,7 @@ function useMyShares(uid) {
   return shares;
 }
 
-function ShareResult({ code, expiresAt, sectionCount }) {
+function ShareResult({ code, expiresAt, sectionCount, uid, username }) {
   const now = useNow(15_000);
   const [copied, setCopied] = useState(false);
   const link = shareLink(code);
@@ -44,12 +46,28 @@ function ShareResult({ code, expiresAt, sectionCount }) {
 
   return (
     <div className="space-y-4 text-center animate-fade-in">
-      <div className="mx-auto w-52 rounded-3xl bg-white p-3 shadow-2xl shadow-blood-600/30">
+      <FriendPicker
+        heading="Send directly to friends"
+        actionLabel="Send"
+        sentLabel="Sent"
+        onSend={(toUids) =>
+          sendFriendInvites({
+            toUids,
+            fromUid: uid,
+            fromName: username,
+            kind: 'inventory',
+            code,
+            title: `${username} shared their inventory`,
+            subtitle: `${sectionCount} ${sectionCount === 1 ? 'section' : 'sections'} ready to browse`
+          })
+        }
+      />
+      <div className="mx-auto w-48 rounded-3xl bg-white p-3 shadow-2xl shadow-blood-600/30">
         <img src={qr} alt={`QR code for share ${code}`} className="h-full w-full" />
       </div>
       <div>
-        <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-500">Share code</p>
-        <p className="mt-1 font-mono text-4xl font-black tracking-[0.25em] text-white">{code}</p>
+        <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-500">Or share code</p>
+        <p className="mt-1 font-mono text-3xl font-black tracking-[0.25em] text-white">{code}</p>
         <p className="mt-1 text-xs text-zinc-400">
           {sectionCount} {sectionCount === 1 ? 'section' : 'sections'} · {timeLeft(expiresAt - now)}
         </p>
@@ -83,7 +101,7 @@ function ShareResult({ code, expiresAt, sectionCount }) {
         )}
       </div>
       <p className="text-xs text-zinc-500">
-        Your friend scans the QR code, opens the link, or types the code in their Inventory tab. They need a War TCG account.
+        Friends get a direct link in their notifications — or anyone else can scan the QR or type the code.
       </p>
     </div>
   );
@@ -131,7 +149,7 @@ export default function ShareSheet({ onClose }) {
 
         {created ? (
           <>
-            <ShareResult {...created} />
+            <ShareResult {...created} uid={user.uid} username={profile.username} />
             <button type="button" onClick={() => setCreated(null)} className="w-full py-1 text-sm font-bold text-blood-400">
               Create another share
             </button>
@@ -170,7 +188,7 @@ export default function ShareSheet({ onClose }) {
             </div>
             <ErrorNote>{error}</ErrorNote>
             <PrimaryButton type="button" loading={busy} disabled={!picked.length} onClick={create}>
-              Create share code
+              Create share & send to friends
             </PrimaryButton>
           </>
         )}
@@ -180,13 +198,36 @@ export default function ShareSheet({ onClose }) {
             <FieldLabel>Active shares</FieldLabel>
             <ul className="divide-y divide-white/5 overflow-hidden rounded-2xl bg-ink-850 ring-1 ring-white/10">
               {active.map((s) => (
-                <li key={s.code} className="flex items-center gap-3 px-4 py-3">
-                  <div className="min-w-0 flex-1">
+                <li key={s.code} className="flex items-center gap-2 px-4 py-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCreated({
+                        code: s.code,
+                        expiresAt: s.expiresAt.toMillis(),
+                        sectionCount: s.sectionIds?.length ?? 0
+                      })
+                    }
+                    className="min-w-0 flex-1 text-left"
+                  >
                     <p className="font-mono text-base font-black tracking-[0.2em]">{s.code}</p>
                     <p className="truncate text-xs text-zinc-500">
                       {timeLeft(s.expiresAt.toMillis() - now)} · {sectionNames(s.sectionIds)}
                     </p>
-                  </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCreated({
+                        code: s.code,
+                        expiresAt: s.expiresAt.toMillis(),
+                        sectionCount: s.sectionIds?.length ?? 0
+                      })
+                    }
+                    className="rounded-full bg-ink-800 px-3 py-1.5 text-xs font-bold text-zinc-200 ring-1 ring-white/10 hover:bg-ink-700 active:scale-95"
+                  >
+                    Send
+                  </button>
                   <button
                     type="button"
                     onClick={() => {

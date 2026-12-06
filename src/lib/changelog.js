@@ -1,9 +1,28 @@
 // Release changelog displayed under Account → Changelog.
 // Add new releases to the top of CHANGELOG and bump APP_VERSION.
 
-export const APP_VERSION = '1.6';
+export const APP_VERSION = '1.7';
 
 export const CHANGELOG = [
+  {
+    version: '1.7',
+    date: 'Dec 6, 2026',
+    title: 'Friends List, Personal QR Codes & Direct Invites',
+    items: [
+      {
+        tag: 'New',
+        text: 'Personal Friend QR Code & 6-character Friend Code attached to every account under Account → Friends.'
+      },
+      {
+        tag: 'New',
+        text: 'Scan a friend’s QR code or enter their code to add them, view their live bounty & Wanted poster, and compare bounties on the new Friends leaderboard.'
+      },
+      {
+        tag: 'New',
+        text: 'Send game invites, shared inventories, shared decks, and binder requests straight to friends’ Notifications without needing to scan or type codes.'
+      }
+    ]
+  },
   {
     version: '1.6',
     date: 'Dec 6, 2026',

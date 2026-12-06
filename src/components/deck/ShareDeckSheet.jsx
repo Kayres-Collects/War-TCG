@@ -5,7 +5,9 @@ import Sheet from '../Sheet';
 import { useAuth } from '../../auth/context';
 import { useNow } from '../../hooks/useNow';
 import { createDeckShare, deckShareLink, stopDeckShare } from '../../lib/deckShare';
+import { sendFriendInvites } from '../../lib/friends';
 import { timeLeft } from '../../lib/share';
+import FriendPicker from '../friends/FriendPicker';
 import { ErrorNote } from '../auth/fields';
 
 export default function ShareDeckSheet({ name, leader, leaderArt, cards, onClose }) {
@@ -77,15 +79,32 @@ export default function ShareDeckSheet({ name, leader, leaderArt, cards, onClose
 
         {share && (
           <div className="space-y-4 animate-fade-in">
-            <div className="mx-auto w-52 rounded-3xl bg-white p-3 shadow-2xl shadow-blood-600/30">
+            <FriendPicker
+              heading="Send deck to friends"
+              actionLabel="Send"
+              sentLabel="Sent"
+              onSend={(toUids) =>
+                sendFriendInvites({
+                  toUids,
+                  fromUid: user.uid,
+                  fromName: profile.username,
+                  kind: 'deck',
+                  code: share.code,
+                  title: `${profile.username} shared a deck`,
+                  subtitle: name
+                })
+              }
+            />
+
+            <div className="mx-auto w-48 rounded-3xl bg-white p-3 shadow-2xl shadow-blood-600/30">
               <img src={qr} alt={`QR code for deck ${share.code}`} className="h-full w-full" />
             </div>
 
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-500">Deck code</p>
-              <p className="mt-1 font-mono text-4xl font-black tracking-[0.25em] text-white">{share.code}</p>
+              <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-500">Or share deck code</p>
+              <p className="mt-1 font-mono text-3xl font-black tracking-[0.25em] text-white">{share.code}</p>
               <p className="mt-1 text-xs text-zinc-400">
-                {timeLeft(share.expiresAt - now)} · expires once viewed
+                {timeLeft(share.expiresAt - now)} · valid 24h
               </p>
             </div>
 
@@ -128,7 +147,7 @@ export default function ShareDeckSheet({ name, leader, leaderArt, cards, onClose
             </button>
 
             <p className="text-xs text-zinc-500">
-              Anyone can scan this QR code, open the link, or type the code under their Decks tab to inspect and copy this deck.
+              Friends receive a tap-to-open invite in their notifications — or anyone else can scan the QR or type the code.
             </p>
           </div>
         )}

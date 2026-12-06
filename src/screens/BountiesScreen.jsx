@@ -3,6 +3,7 @@ import { onSnapshot, query, where } from 'firebase/firestore';
 import { CheckCircle2, Clock, Crown, Hourglass, Skull, Snowflake, Swords, XCircle } from 'lucide-react';
 import { useAuth } from '../auth/context';
 import { useCardDb } from '../hooks/useCardDb';
+import { useFriends } from '../hooks/useFriends';
 import { useNow } from '../hooks/useNow';
 import { buildCardIndex } from '../lib/inventory';
 import {
@@ -17,6 +18,7 @@ import {
   topBountiesQuery,
   withdrawClaim
 } from '../lib/bounty';
+import Avatar from '../components/auth/Avatar';
 import CardImage from '../components/CardImage';
 import LiveEventBanner from '../components/LiveEventBanner';
 import Sheet from '../components/Sheet';
@@ -43,7 +45,9 @@ function WantedPoster({ profile, rank }) {
   );
 }
 
-function TopTen({ me, now }) {
+function TopTen({ me, profile, now }) {
+  const { friends } = useFriends();
+  const [scope, setScope] = useState('global'); // 'global' | 'friends'
   const [list, setList] = useState(null);
   useEffect(
     () =>
@@ -53,36 +57,94 @@ function TopTen({ me, now }) {
           setList(
             snap.docs.map((d) => {
               const data = d.data();
-              return { uid: d.id, name: data.username, berries: data.berries ?? 0, bountyFreeze: data.bountyFreeze ?? null };
+              return {
+                uid: d.id,
+                name: data.username,
+                username: data.username,
+                photoURL: data.photoURL ?? null,
+                berries: data.berries ?? 0,
+                bountyFreeze: data.bountyFreeze ?? null
+              };
             })
           ),
         () => setList([])
       ),
     []
   );
+
+  const friendBoard = useMemo(() => {
+    const entries = friends.map((f) => ({
+      uid: f.uid,
+      name: f.username,
+      username: f.username,
+      photoURL: f.photoURL ?? null,
+      berries: f.berries ?? 0,
+      bountyFreeze: f.bountyFreeze ?? null
+    }));
+    if (profile) {
+      entries.push({
+        uid: me,
+        name: profile.username,
+        username: profile.username,
+        photoURL: profile.photoURL ?? null,
+        berries: profile.berries ?? 0,
+        bountyFreeze: profile.bountyFreeze ?? null
+      });
+    }
+    return entries.sort((a, b) => b.berries - a.berries || (a.name || '').localeCompare(b.name || ''));
+  }, [friends, me, profile]);
+
+  const shown = scope === 'friends' ? friendBoard : list;
+
   return (
     <section>
-      <h3 className="mb-2 flex items-center gap-1.5 px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
-        <Crown className="h-3.5 w-3.5 text-amber-300" /> Most wanted
-      </h3>
+      <div className="mb-2 flex items-center justify-between gap-2 px-1">
+        <h3 className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
+          <Crown className="h-3.5 w-3.5 text-amber-300" /> {scope === 'friends' ? 'Friends wanted' : 'Most wanted'}
+        </h3>
+        <div className="flex rounded-full bg-ink-850 p-0.5 ring-1 ring-white/10">
+          {[
+            ['global', 'Global'],
+            ['friends', `Friends${friends.length ? ` (${friends.length})` : ''}`]
+          ].map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setScope(id)}
+              className={`rounded-full px-2.5 py-0.5 text-[10px] font-black transition ${
+                scope === id ? 'bg-white text-ink-900' : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
       <ol className="overflow-hidden rounded-2xl bg-ink-850 ring-1 ring-white/10">
-        {list === null &&
+        {shown === null &&
           [0, 1, 2].map((i) => <li key={i} className="skeleton m-2 h-10 rounded-xl" />)}
-        {list?.map((p, i) => (
-          <li key={p.uid} className={`flex items-center gap-3 px-4 py-3 ${i ? 'border-t border-white/5' : ''} ${p.uid === me ? 'bg-blood-500/10' : ''}`}>
-            <span className={`w-6 text-center text-lg font-black italic tabular-nums ${i === 0 ? 'text-amber-300' : i < 3 ? 'text-zinc-300' : 'text-zinc-500'}`}>{i + 1}</span>
-            <span className="flex min-w-0 flex-1 items-center gap-1.5 font-black">
-              <span className="truncate">{p.name}</span>
-              {p.uid === me && <span className="text-[10px] font-bold uppercase text-blood-400">You</span>}
-              {isBountyFrozen(p, now) && (
-                <span title="Bounty gain frozen" className="inline-flex items-center rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
-                  <Snowflake className="h-3 w-3" />
-                </span>
-              )}
-            </span>
-            <span className="font-black tabular-nums text-amber-300">{berries(p.berries)}</span>
+        {scope === 'friends' && friends.length === 0 ? (
+          <li className="px-4 py-6 text-center text-xs text-zinc-500">
+            No friends yet — add friends from your Account menu to compare bounties here!
           </li>
-        ))}
+        ) : (
+          shown?.map((p, i) => (
+            <li key={p.uid} className={`flex items-center gap-2.5 px-4 py-2.5 ${i ? 'border-t border-white/5' : ''} ${p.uid === me ? 'bg-blood-500/10' : ''}`}>
+              <span className={`w-6 text-center text-lg font-black italic tabular-nums ${i === 0 ? 'text-amber-300' : i < 3 ? 'text-zinc-300' : 'text-zinc-500'}`}>{i + 1}</span>
+              <Avatar profile={p} size="sm" />
+              <span className="flex min-w-0 flex-1 items-center gap-1.5 font-black">
+                <span className="truncate">{p.name}</span>
+                {p.uid === me && <span className="text-[10px] font-bold uppercase text-blood-400">You</span>}
+                {isBountyFrozen(p, now) && (
+                  <span title="Bounty gain frozen" className="inline-flex items-center rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
+                    <Snowflake className="h-3 w-3" />
+                  </span>
+                )}
+              </span>
+              <span className="font-black tabular-nums text-amber-300">{berries(p.berries)}</span>
+            </li>
+          ))
+        )}
       </ol>
     </section>
   );
@@ -243,7 +305,7 @@ export default function BountiesScreen() {
           <p className="mx-auto max-w-xs text-center text-xs text-zinc-500">
             Win a 💰 Bounty game to claim your opponent’s bounty; lose and drop {LOSS_PERCENT}% (min ฿1). Repeat matches vs. the same player within 24h pay 50% → 25% → 0%.
           </p>
-          <TopTen me={user.uid} now={now} />
+          <TopTen me={user.uid} profile={profile} now={now} />
         </div>
         <div className="lg:col-span-7 xl:col-span-8">
           <BountyBoard uid={user.uid} index={index} />

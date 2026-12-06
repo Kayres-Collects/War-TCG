@@ -1,9 +1,26 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, Check, Copy, Megaphone, Sparkles, Trash2, Zap } from 'lucide-react';
+import {
+  Archive,
+  Bell,
+  Check,
+  Copy,
+  Layers,
+  Megaphone,
+  Sparkles,
+  Swords,
+  Trash2,
+  UserPlus,
+  X,
+  Zap
+} from 'lucide-react';
 import Sheet from '../Sheet';
+import Avatar from '../auth/Avatar';
+import { useAuth } from '../../auth/context';
 import { useCardDb } from '../../hooks/useCardDb';
 import { useInventory } from '../../inventory/context';
 import { buildCardIndex, conditionShort } from '../../lib/inventory';
+import { berries } from '../../lib/bounty';
+import { acceptFriendRequest, removeFriendship } from '../../lib/friends';
 import { timeAgo } from '../../lib/share';
 import { ItemThumb } from '../inventory/parts';
 
@@ -30,6 +47,127 @@ const KIND_STYLE = {
     unreadCard: 'bg-sky-500/10 ring-sky-400/40'
   }
 };
+
+const INVITE_STYLE = {
+  game: {
+    label: 'Game Invite',
+    action: 'Join game',
+    icon: Swords,
+    badge: 'bg-blood-500/20 text-blood-300 ring-blood-500/35',
+    iconWrap: 'bg-blood-500/20 text-blood-300',
+    unreadCard: 'bg-blood-500/10 ring-blood-500/40'
+  },
+  inventory: {
+    label: 'Shared Binder',
+    action: 'View inventory',
+    icon: Archive,
+    badge: 'bg-sky-500/20 text-sky-300 ring-sky-400/35',
+    iconWrap: 'bg-sky-500/20 text-sky-300',
+    unreadCard: 'bg-sky-500/10 ring-sky-400/40'
+  },
+  deck: {
+    label: 'Shared Deck',
+    action: 'View deck',
+    icon: Layers,
+    badge: 'bg-emerald-500/20 text-emerald-300 ring-emerald-500/35',
+    iconWrap: 'bg-emerald-500/20 text-emerald-300',
+    unreadCard: 'bg-emerald-500/10 ring-emerald-500/40'
+  },
+  inventory_request: {
+    label: 'Binder Request',
+    action: 'Share inventory',
+    icon: Archive,
+    badge: 'bg-amber-400/20 text-amber-300 ring-amber-400/35',
+    iconWrap: 'bg-amber-400/20 text-amber-300',
+    unreadCard: 'bg-amber-400/10 ring-amber-400/40'
+  }
+};
+
+function FriendRequestCard({ item, myUid }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <li className="overflow-hidden rounded-2xl bg-amber-400/10 ring-1 ring-amber-400/40">
+      <div className="flex items-center gap-3 px-4 py-3.5">
+        <Avatar profile={item} />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-300 ring-1 ring-amber-400/35">
+              Friend Request
+            </span>
+            <span className="text-[11px] text-zinc-500">{timeAgo(item.createdMs)}</span>
+          </div>
+          <p className="mt-1 truncate text-sm font-black text-white">{item.username}</p>
+          <p className="text-xs font-bold text-amber-300 tabular-nums">Bounty: {berries(item.berries)}</p>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 border-t border-white/5">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            await removeFriendship(myUid, item.uid).catch(() => setBusy(false));
+          }}
+          className="flex items-center justify-center gap-1.5 py-2.5 text-xs font-bold text-zinc-400 hover:text-blood-300 active:bg-white/5 disabled:opacity-50"
+        >
+          <X className="h-3.5 w-3.5" /> Decline
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            await acceptFriendRequest(myUid, item.uid).catch(() => setBusy(false));
+          }}
+          className="flex items-center justify-center gap-1.5 border-l border-white/5 py-2.5 text-xs font-black text-emerald-300 hover:bg-emerald-500/10 active:bg-white/5 disabled:opacity-50"
+        >
+          <Check className="h-3.5 w-3.5" /> Accept
+        </button>
+      </div>
+    </li>
+  );
+}
+
+function FriendInviteCard({ item, onOpen, onDismiss }) {
+  const style = INVITE_STYLE[item.kind] ?? INVITE_STYLE.game;
+  const Icon = style.icon;
+  return (
+    <li className={`overflow-hidden rounded-2xl ring-1 ${item.read ? 'bg-ink-850 ring-white/10' : style.unreadCard}`}>
+      <div className="flex items-start gap-3 px-4 pt-3.5 pb-3">
+        <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${style.iconWrap}`}>
+          <Icon className="h-4 w-4" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider ring-1 ${style.badge}`}>
+              {style.label}
+            </span>
+            <span className="text-[11px] text-zinc-500">{timeAgo(item.createdMs)}</span>
+            {!item.read && <span className="ml-auto h-2 w-2 shrink-0 rounded-full bg-amber-300" aria-label="New" />}
+          </div>
+          <p className="mt-1 text-sm font-black text-white">{item.title}</p>
+          {item.subtitle && <p className="mt-0.5 text-xs text-zinc-300">{item.subtitle}</p>}
+        </div>
+      </div>
+      <div className="grid grid-cols-2 border-t border-white/5">
+        <button
+          type="button"
+          onClick={onOpen}
+          className="flex items-center justify-center gap-1.5 py-2.5 text-xs font-black text-white hover:bg-white/5 active:bg-white/10"
+        >
+          <Icon className="h-3.5 w-3.5 text-amber-300" /> {style.action}
+        </button>
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="flex items-center justify-center gap-1.5 border-l border-white/5 py-2.5 text-xs font-bold text-zinc-400 hover:text-blood-300 active:bg-white/5"
+        >
+          <Trash2 className="h-3.5 w-3.5" /> Dismiss
+        </button>
+      </div>
+    </li>
+  );
+}
 
 function NotificationCard({ item, onDismiss }) {
   const style = KIND_STYLE[item.kind] ?? KIND_STYLE.message;
@@ -148,38 +286,79 @@ function RequestCard({ request, index, ownedByCard, onDismiss }) {
   );
 }
 
-export default function RequestsSheet({ requests, notifications, onClose }) {
+export default function RequestsSheet({ requests, notifications, invites, friendRequests = [], onOpenInvite, onClose }) {
+  const { user } = useAuth();
   const { cards } = useCardDb();
   const { ownedByCard } = useInventory();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
   const notifList = notifications?.list ?? [];
+  const inviteList = invites?.list ?? [];
+
   // Snapshot which ones were unread when opened, so the highlight stays while you look.
   const [unreadReqAtOpen] = useState(() => new Set(requests.list.filter((r) => !r.read).map((r) => r.id)));
   const [unreadNotifAtOpen] = useState(() => new Set(notifList.filter((n) => !n.read).map((n) => n.id)));
+  const [unreadInviteAtOpen] = useState(() => new Set(inviteList.filter((i) => !i.read).map((i) => i.id)));
   const { markAllRead: markReqsRead } = requests;
   const markNotifsRead = notifications?.markAllRead;
+  const markInvitesRead = invites?.markAllRead;
 
   useEffect(() => {
     markReqsRead().catch(() => {});
     markNotifsRead?.().catch(() => {});
-  }, [markReqsRead, markNotifsRead]);
+    markInvitesRead?.().catch(() => {});
+  }, [markReqsRead, markNotifsRead, markInvitesRead]);
 
-  const empty = notifList.length === 0 && requests.list.length === 0;
+  const empty =
+    friendRequests.length === 0 &&
+    inviteList.length === 0 &&
+    notifList.length === 0 &&
+    requests.list.length === 0;
 
   return (
     <Sheet label="Notifications" onClose={onClose}>
       <div className="space-y-5 pt-2">
         <div className="text-center">
           <h2 className="text-2xl font-black tracking-tight">Notifications</h2>
-          <p className="mt-1 text-sm text-zinc-400">Announcements, live events, and card requests.</p>
+          <p className="mt-1 text-sm text-zinc-400">Friend invites, announcements, and card requests.</p>
         </div>
         {empty ? (
           <div className="py-10 text-center text-zinc-500">
             <Bell className="mx-auto h-8 w-8" />
-            <p className="mt-2 text-sm">You’re all caught up! Announcements and card requests show up here.</p>
+            <p className="mt-2 text-sm">You’re all caught up! Friend invites, announcements, and card requests show up here.</p>
           </div>
         ) : (
           <>
+            {friendRequests.length > 0 && (
+              <section className="space-y-2.5">
+                <h3 className="flex items-center gap-1.5 px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-amber-300">
+                  <UserPlus className="h-3.5 w-3.5" /> Friend requests ({friendRequests.length})
+                </h3>
+                <ul className="space-y-2.5">
+                  {friendRequests.map((fr) => (
+                    <FriendRequestCard key={fr.pairId} item={fr} myUid={user?.uid} />
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {inviteList.length > 0 && (
+              <section className="space-y-2.5">
+                <h3 className="px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
+                  Friend invites ({inviteList.length})
+                </h3>
+                <ul className="space-y-2.5">
+                  {inviteList.map((inv) => (
+                    <FriendInviteCard
+                      key={inv.id}
+                      item={{ ...inv, read: !unreadInviteAtOpen.has(inv.id) }}
+                      onOpen={() => onOpenInvite?.(inv)}
+                      onDismiss={() => invites?.dismiss?.(inv.id).catch(() => {})}
+                    />
+                  ))}
+                </ul>
+              </section>
+            )}
+
             {notifList.length > 0 && (
               <section className="space-y-2.5">
                 <h3 className="px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
