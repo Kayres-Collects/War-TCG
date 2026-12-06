@@ -1,0 +1,953 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Camera,
+  CameraOff,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Flashlight,
+  FlashlightOff,
+  ImagePlus,
+  Layers,
+  Loader2,
+  Minus,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  ScanLine,
+  Sparkles,
+  Trash2,
+  Volume2,
+  VolumeX,
+  X
+} from 'lucide-react';
+import { useCardDb } from '../hooks/useCardDb';
+import { formatPrice, getCardPrice, usePrices } from '../hooks/usePrices';
+import { useInventory } from '../inventory/context';
+import { CONDITIONS, buildCardIndex, conditionShort, money, today } from '../lib/inventory';
+import { computeVideoGuideRect, descriptorDiff, loadScanIndex, matchRegion } from '../lib/cardScanner';
+import CardImage from './CardImage';
+
+const AUTO_LOCK_SCORE = 0.78;
+const AUTO_LOCK_STRONG = 0.85;
+const AUTO_LOCK_MARGIN = 0.03;
+const STABILITY_DIFF = 0.09;
+const SCENE_CHANGE_DIFF = 0.22;
+
+let audioCtx = null;
+function playScanTick() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(880, audioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(1320, audioCtx.currentTime + 0.06);
+    gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.11);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + 0.12);
+  } catch {
+    // ignore audio restrictions
+  }
+}
+
+// Build a deduplicated list of alternate candidates: sibling printings (same baseId) + top visual runner-ups.
+function buildAlternatives(primaryCard, topHits, cardIndex) {
+  if (!primaryCard) return [];
+  const seen = new Set([primaryCard.id]);
+  const out = [];
+  const siblings = cardIndex.byBase.get(primaryCard.baseId) ?? [];
+  for (const s of siblings) {
+    if (!seen.has(s.id)) {
+      seen.add(s.id);
+      out.push({ card: s, tag: s.isAlt ? 'Alt' : 'Base' });
+    }
+  }
+  for (const h of topHits ?? []) {
+    if (seen.has(h.id)) continue;
+    const c = cardIndex.byId.get(h.id);
+    if (c) {
+      seen.add(c.id);
+      out.push({ card: c, tag: `${Math.round(h.score * 100)}%` });
+    }
+  }
+  return out.slice(0, 8);
+}
+
+export default function CardScanner({
+  mode = 'lookup', // 'lookup' | 'bulk'
+  defaultSectionId = '',
+  onInspect = null,
+  onAddToInventory = null,
+  onSavedBulk = null,
+  onClose
+}) {
+  const isBulk = mode === 'bulk';
+  const { cards } = useCardDb();
+  const { prices } = usePrices();
+  const inv = useInventory();
+  const cardIndex = useMemo(() => buildCardIndex(cards), [cards]);
+
+  const videoRef = useRef(null);
+  const guideRef = useRef(null);
+  const fileRef = useRef(null);
+  const trackRef = useRef(null);
+  const scanIndexRef = useRef(null);
+
+  const [indexReady, setIndexReady] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [flash, setFlash] = useState(false);
+  const [hint, setHint] = useState('Loading scanner…');
+  const [liveScore, setLiveScore] = useState(0);
+
+  // Lookup mode state: { card, score, top }
+  const [lookupMatch, setLookupMatch] = useState(null);
+
+  // Bulk mode state
+  const [targetSectionId, setTargetSectionId] = useState(() => defaultSectionId || inv.sections[0]?.id || '');
+  const [defaultVariant, setDefaultVariant] = useState('Normal');
+  const [defaultCond, setDefaultCond] = useState('Near Mint');
+  const [queue, setQueue] = useState([]); // [{ key, card, variant, cond, qty, top }]
+  const [lastScannedKey, setLastScannedKey] = useState(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+
+  // Refs synced for the scanning loop without restarting camera stream
+  const loopStateRef = useRef({
+    paused: false,
+    lookupLocked: false,
+    muted: false,
+    defaultVariant: 'Normal',
+    defaultCond: 'Near Mint',
+    reviewOpen: false
+  });
+  useEffect(() => {
+    loopStateRef.current = {
+      paused,
+      lookupLocked: !isBulk && Boolean(lookupMatch),
+      muted,
+      defaultVariant,
+      defaultCond,
+      reviewOpen
+    };
+  }, [paused, isBulk, lookupMatch, muted, defaultVariant, defaultCond, reviewOpen]);
+
+  const streakRef = useRef({ id: null, count: 0, prevDesc: null });
+  const cooldownRef = useRef({ desc: null, until: 0 });
+  const latestResultRef = useRef(null);
+
+  const triggerFeedback = useCallback(() => {
+    navigator.vibrate?.(35);
+    if (!loopStateRef.current.muted) playScanTick();
+    setFlash(true);
+    setTimeout(() => setFlash(false), 320);
+  }, []);
+
+  const addCardToQueue = useCallback(
+    (card, topHits) => {
+      const variant = loopStateRef.current.defaultVariant;
+      const cond = loopStateRef.current.defaultCond;
+      const key = `${card.id}|${variant}|${cond}`;
+      setQueue((prev) => {
+        const idx = prev.findIndex((item) => item.key === key);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = { ...next[idx], qty: next[idx].qty + 1, top: topHits ?? next[idx].top };
+          return next;
+        }
+        return [{ key, card, variant, cond, qty: 1, top: topHits ?? [] }, ...prev];
+      });
+      setLastScannedKey(key);
+    },
+    []
+  );
+
+  const lockOnResult = useCallback(
+    (res) => {
+      if (!res?.best) return;
+      const card = cardIndex.byId.get(res.best.id);
+      if (!card) return;
+      triggerFeedback();
+      if (isBulk) {
+        addCardToQueue(card, res.top);
+        cooldownRef.current = { desc: res.desc, until: Date.now() + 2800 };
+        setHint('Added! Hold next card');
+      } else {
+        setLookupMatch({ card, score: res.best.score, top: res.top });
+      }
+    },
+    [cardIndex, isBulk, addCardToQueue, triggerFeedback]
+  );
+
+  // Load visual index + open rear camera
+  useEffect(() => {
+    let stream = null;
+    let timer = null;
+    let stopped = false;
+
+    (async () => {
+      try {
+        const idx = await loadScanIndex();
+        if (stopped) return;
+        scanIndexRef.current = idx;
+        setIndexReady(true);
+        setHint('Align a card inside the frame');
+      } catch (err) {
+        if (!stopped) setCameraError(err?.message || 'Couldn’t load the card scanner index.');
+        return;
+      }
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          },
+          audio: false
+        });
+      } catch {
+        if (!stopped) {
+          setCameraError('Couldn’t access the camera. Allow camera permission in browser settings, or pick a photo below.');
+        }
+        return;
+      }
+
+      if (stopped) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+
+      const track = stream.getVideoTracks()[0] ?? null;
+      trackRef.current = track;
+      if (track?.getCapabilities?.()?.torch) setTorchSupported(true);
+
+      const video = videoRef.current;
+      if (video) {
+        video.srcObject = stream;
+        await video.play().catch(() => {});
+      }
+
+      const tick = () => {
+        if (stopped) return;
+        const st = loopStateRef.current;
+        const idx = scanIndexRef.current;
+        const v = videoRef.current;
+        const g = guideRef.current;
+
+        if (!st.paused && !st.lookupLocked && !st.reviewOpen && idx && v && g && v.readyState >= 2 && v.videoWidth) {
+          const rect = computeVideoGuideRect(v, g);
+          if (rect && rect.w > 40 && rect.h > 40) {
+            const res = matchRegion(idx, v, rect);
+            latestResultRef.current = res;
+
+            if (res.isBlank || !res.best) {
+              setLiveScore(0);
+              streakRef.current = { id: null, count: 0, prevDesc: null };
+              // Pulling the card away clears bulk same-card cooldown immediately!
+              if (cooldownRef.current.desc) cooldownRef.current = { desc: null, until: 0 };
+              setHint('Align a card inside the frame');
+            } else {
+              setLiveScore(res.best.score);
+
+              // In bulk mode, wait until user removes/swaps the previous card before locking again.
+              if (isBulk && cooldownRef.current.desc) {
+                const movedAway = descriptorDiff(cooldownRef.current.desc, res.desc) > SCENE_CHANGE_DIFF;
+                if (!movedAway && Date.now() < cooldownRef.current.until) {
+                  setHint('Swap to next card (or tap +1 below)');
+                  timer = setTimeout(tick, 180);
+                  return;
+                }
+                if (movedAway) cooldownRef.current = { desc: null, until: 0 };
+                else {
+                  // Still holding the exact same card even after timeout — keep waiting for swap.
+                  setHint('Swap to next card (or tap +1 below)');
+                  timer = setTimeout(tick, 220);
+                  return;
+                }
+              }
+
+              const confident =
+                res.best.score >= AUTO_LOCK_SCORE &&
+                (res.margin >= AUTO_LOCK_MARGIN || res.best.score >= AUTO_LOCK_STRONG);
+
+              if (confident) {
+                const prev = streakRef.current;
+                const steady = prev.prevDesc && descriptorDiff(prev.prevDesc, res.desc) < STABILITY_DIFF;
+                const sameCard = prev.id === res.best.id;
+                const nextCount = sameCard && steady ? prev.count + 1 : 1;
+                streakRef.current = { id: res.best.id, count: nextCount, prevDesc: res.desc };
+
+                if (nextCount >= 2) {
+                  streakRef.current = { id: null, count: 0, prevDesc: null };
+                  lockOnResult(res);
+                } else {
+                  setHint('Hold steady…');
+                }
+              } else {
+                streakRef.current = { id: null, count: 0, prevDesc: res.desc };
+                setHint(res.best.score >= 0.65 ? 'Move closer or tilt to reduce glare' : 'Align a card inside the frame');
+              }
+            }
+          }
+        }
+        timer = setTimeout(tick, 160);
+      };
+
+      timer = setTimeout(tick, 220);
+    })();
+
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      trackRef.current = null;
+      stream?.getTracks().forEach((t) => t.stop());
+    };
+  }, [isBulk, lockOnResult]);
+
+  const toggleTorch = async () => {
+    const track = trackRef.current;
+    if (!track) return;
+    const next = !torchOn;
+    try {
+      await track.applyConstraints({ advanced: [{ torch: next }] });
+      setTorchOn(next);
+    } catch {
+      // torch not controllable on this device
+    }
+  };
+
+  // Manual shutter: force-captures the current camera frame immediately.
+  const captureNow = () => {
+    const idx = scanIndexRef.current;
+    const v = videoRef.current;
+    const g = guideRef.current;
+    if (!idx || !v || !g || v.readyState < 2 || !v.videoWidth) return;
+    const rect = computeVideoGuideRect(v, g);
+    if (!rect) return;
+    const res = matchRegion(idx, v, rect, { insets: [0.05, 0.09, 0.015, 0.13] });
+    if (res.best) {
+      lockOnResult(res);
+    } else {
+      setHint('Couldn’t see a card clearly — try better lighting');
+    }
+  };
+
+  // Photo upload fallback (great for desktop or scanning saved photos).
+  const onPickPhoto = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const idx = scanIndexRef.current ?? (await loadScanIndex());
+      scanIndexRef.current = idx;
+      const url = URL.createObjectURL(file);
+      const img = await new Promise((resolve, reject) => {
+        const im = new Image();
+        im.onload = () => resolve(im);
+        im.onerror = () => reject(new Error('Could not read image.'));
+        im.src = url;
+      });
+      URL.revokeObjectURL(url);
+      const res = matchRegion(
+        idx,
+        img,
+        { x: 0, y: 0, w: img.naturalWidth || img.width, h: img.naturalHeight || img.height },
+        { insets: [0.05, 0.09, 0.015, 0.14] }
+      );
+      if (res.best) lockOnResult(res);
+      else setHint('No matching card found in that photo.');
+    } catch {
+      setHint('Couldn’t read that photo.');
+    }
+  };
+
+  // Bulk queue helpers
+  const totalQueued = useMemo(() => queue.reduce((n, it) => n + it.qty, 0), [queue]);
+  const totalQueuedValue = useMemo(
+    () =>
+      queue.reduce((sum, it) => {
+        const p = getCardPrice(prices, it.card.id);
+        const unit = (it.variant === 'Foil' ? p?.foilLow ?? p?.foilMarket : null) ?? p?.effective ?? 0;
+        return sum + unit * it.qty;
+      }, 0),
+    [queue, prices]
+  );
+  const lastScanned = useMemo(
+    () => queue.find((it) => it.key === lastScannedKey) ?? queue[0] ?? null,
+    [queue, lastScannedKey]
+  );
+
+  const updateQueueItem = (key, updater) => {
+    setQueue((prev) => {
+      const next = [];
+      for (const it of prev) {
+        if (it.key !== key) {
+          next.push(it);
+          continue;
+        }
+        const updated = updater(it);
+        if (!updated || updated.qty <= 0) continue;
+        const newKey = `${updated.card.id}|${updated.variant}|${updated.cond}`;
+        const existingIdx = next.findIndex((x) => x.key === newKey);
+        if (existingIdx >= 0) {
+          next[existingIdx] = { ...next[existingIdx], qty: next[existingIdx].qty + updated.qty };
+        } else {
+          next.push({ ...updated, key: newKey });
+        }
+      }
+      return next;
+    });
+  };
+
+  const swapLastCard = (newCard) => {
+    if (!lastScanned) return;
+    const oldKey = lastScanned.key;
+    const newKey = `${newCard.id}|${lastScanned.variant}|${lastScanned.cond}`;
+    updateQueueItem(oldKey, (it) => ({ ...it, card: newCard }));
+    setLastScannedKey(newKey);
+  };
+
+  const saveBulkQueue = async () => {
+    if (!queue.length || saving) return;
+    setSaving(true);
+    setSaveError('');
+    try {
+      const secId = targetSectionId || inv.sections[0]?.id || null;
+      const items = queue.map((it) => ({
+        card: it.card.id,
+        num: it.card.baseId,
+        name: it.card.name,
+        variant: it.variant,
+        cond: it.cond,
+        grade: '',
+        qty: it.qty,
+        price: 0,
+        cost: 0,
+        added: today()
+      }));
+      await inv.importItems({
+        mode: 'add',
+        targets: [{ sectionId: secId, newName: secId ? '' : 'My Collection', items }]
+      });
+      onSavedBulk?.(totalQueued);
+      onClose();
+    } catch (err) {
+      setSaveError(err?.message || 'Couldn’t save scanned cards. Check your connection and try again.');
+      setSaving(false);
+    }
+  };
+
+  const targetSectionName =
+    inv.sections.find((s) => s.id === targetSectionId)?.name ?? inv.sections[0]?.name ?? 'My Collection';
+
+  const lookupAlts = useMemo(
+    () => (lookupMatch ? buildAlternatives(lookupMatch.card, lookupMatch.top, cardIndex) : []),
+    [lookupMatch, cardIndex]
+  );
+  const lastScannedAlts = useMemo(
+    () => (lastScanned ? buildAlternatives(lastScanned.card, lastScanned.top, cardIndex) : []),
+    [lastScanned, cardIndex]
+  );
+
+  const frameBorder = flash
+    ? 'border-emerald-400 shadow-[0_0_30px_rgba(52,211,153,0.75)]'
+    : liveScore >= AUTO_LOCK_SCORE
+      ? 'border-amber-300 shadow-[0_0_24px_rgba(252,211,77,0.45)]'
+      : 'border-white/80';
+
+  return (
+    <div className="fixed inset-0 z-[90] flex flex-col bg-black text-white animate-fade-in" role="dialog" aria-label="Card scanner">
+      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onPickPhoto} />
+
+      {/* Fullscreen camera video */}
+      <video ref={videoRef} playsInline muted className="absolute inset-0 h-full w-full object-cover" />
+
+      {/* Top Controls Bar */}
+      <header className="relative z-10 space-y-2 bg-gradient-to-b from-black/85 via-black/55 to-transparent px-4 pb-4 pt-[max(0.85rem,env(safe-area-inset-top))]">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="grid h-8 w-8 place-items-center rounded-xl bg-blood-500/25 text-blood-300 ring-1 ring-blood-500/40">
+              <ScanLine className="h-4 w-4" />
+            </span>
+            <div>
+              <p className="text-sm font-black leading-tight">{isBulk ? 'Bulk Scan to Inventory' : 'Card Lookup Scanner'}</p>
+              <p className="text-[11px] font-semibold text-zinc-300">{hint}</p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {torchSupported && (
+              <button
+                type="button"
+                onClick={toggleTorch}
+                aria-label={torchOn ? 'Turn flashlight off' : 'Turn flashlight on'}
+                className={`rounded-full p-2 ring-1 backdrop-blur transition ${
+                  torchOn ? 'bg-amber-400 text-ink-950 ring-amber-300' : 'bg-black/60 text-white ring-white/15'
+                }`}
+              >
+                {torchOn ? <Flashlight className="h-4 w-4" /> : <FlashlightOff className="h-4 w-4" />}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setMuted((m) => !m)}
+              aria-label={muted ? 'Unmute scan sound' : 'Mute scan sound'}
+              className="rounded-full bg-black/60 p-2 text-white ring-1 ring-white/15 backdrop-blur"
+            >
+              {muted ? <VolumeX className="h-4 w-4 text-zinc-400" /> : <Volume2 className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              aria-label="Scan from photo"
+              title="Scan from photo"
+              className="rounded-full bg-black/60 p-2 text-white ring-1 ring-white/15 backdrop-blur"
+            >
+              <ImagePlus className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close scanner"
+              className="rounded-full bg-black/60 p-2 text-white ring-1 ring-white/15 backdrop-blur"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Bulk mode target section & default variant/condition controls */}
+        {isBulk && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {inv.sections.length > 0 ? (
+              <select
+                value={targetSectionId}
+                onChange={(e) => setTargetSectionId(e.target.value)}
+                aria-label="Target location"
+                className="max-w-[10rem] truncate rounded-full bg-black/70 px-3 py-1 text-xs font-bold text-white ring-1 ring-white/20 backdrop-blur focus:outline-none"
+              >
+                {inv.sections.map((s) => (
+                  <option key={s.id} value={s.id} className="bg-ink-900 text-white">
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="rounded-full bg-black/70 px-3 py-1 text-xs font-bold text-zinc-200 ring-1 ring-white/20">
+                My Collection
+              </span>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setDefaultVariant((v) => (v === 'Normal' ? 'Foil' : 'Normal'))}
+              className={`rounded-full px-2.5 py-1 text-xs font-black ring-1 backdrop-blur transition ${
+                defaultVariant === 'Foil'
+                  ? 'bg-amber-400/25 text-amber-300 ring-amber-400/50'
+                  : 'bg-black/70 text-zinc-200 ring-white/20'
+              }`}
+            >
+              {defaultVariant}
+            </button>
+
+            <select
+              value={defaultCond}
+              onChange={(e) => setDefaultCond(e.target.value)}
+              aria-label="Default condition"
+              className="rounded-full bg-black/70 px-2.5 py-1 text-xs font-bold text-zinc-200 ring-1 ring-white/20 backdrop-blur focus:outline-none"
+            >
+              {CONDITIONS.map((c) => (
+                <option key={c} value={c} className="bg-ink-900 text-white">
+                  {conditionShort(c)}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setPaused((p) => !p)}
+              className={`ml-auto inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold ring-1 backdrop-blur ${
+                paused ? 'bg-amber-400 text-ink-950 ring-amber-300' : 'bg-black/70 text-zinc-200 ring-white/20'
+              }`}
+            >
+              {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+              {paused ? 'Resume' : 'Pause'}
+            </button>
+          </div>
+        )}
+      </header>
+
+      {/* Center 63:88 One Piece Card Guide Frame */}
+      <div className="relative flex flex-1 items-center justify-center px-6 py-2">
+        {cameraError ? (
+          <div className="relative z-10 w-full max-w-xs space-y-3 rounded-3xl bg-ink-900/95 p-5 text-center ring-1 ring-white/15 backdrop-blur">
+            <CameraOff className="mx-auto h-10 w-10 text-blood-400" />
+            <p className="text-sm text-zinc-300">{cameraError}</p>
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                className="flex items-center justify-center gap-1.5 rounded-2xl bg-blood-600 py-3 text-xs font-black text-white"
+              >
+                <ImagePlus className="h-4 w-4" /> Pick photo
+              </button>
+              <button type="button" onClick={onClose} className="rounded-2xl bg-ink-800 py-3 text-xs font-bold text-zinc-200">
+                Close
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div
+            ref={guideRef}
+            className={`pointer-events-none relative aspect-[63/88] w-[62vw] max-w-[260px] max-h-[50vh] rounded-2xl border-[3px] transition-all duration-150 ${frameBorder}`}
+            style={{ boxShadow: '0 0 0 100vmax rgba(0, 0, 0, 0.52)' }}
+          >
+            {!indexReady && (
+              <div className="absolute inset-0 grid place-items-center rounded-2xl bg-black/40">
+                <Loader2 className="h-7 w-7 animate-spin text-blood-400" />
+              </div>
+            )}
+            {flash && (
+              <div className="absolute inset-0 grid place-items-center rounded-2xl bg-emerald-400/20">
+                <span className="grid h-14 w-14 place-items-center rounded-full bg-emerald-500 text-white shadow-xl animate-pop-in">
+                  <Check className="h-8 w-8" strokeWidth={3} />
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Controls / Result Tray */}
+      <div className="relative z-10 bg-gradient-to-t from-black via-black/90 to-transparent px-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-3">
+        {/* ---- LOOKUP MODE ---- */}
+        {!isBulk &&
+          (lookupMatch ? (
+            <div className="mx-auto max-w-md space-y-3 rounded-3xl bg-ink-900/95 p-4 ring-1 ring-white/15 backdrop-blur-xl animate-rise">
+              <div className="flex items-center gap-3">
+                <div className="relative aspect-[63/88] w-16 shrink-0 overflow-hidden rounded-xl ring-1 ring-white/15">
+                  <CardImage card={lookupMatch.card} className="absolute inset-0" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[11px] font-black text-blood-400">{lookupMatch.card.id}</span>
+                    {lookupMatch.card.rarity && <span className="text-[11px] text-zinc-500">· {lookupMatch.card.rarity}</span>}
+                    <span className="ml-auto rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-black text-emerald-300">
+                      {Math.round(lookupMatch.score * 100)}% match
+                    </span>
+                  </div>
+                  <p className="mt-0.5 truncate text-base font-black text-white">{lookupMatch.card.name}</p>
+                  {(() => {
+                    const p = getCardPrice(prices, lookupMatch.card.id);
+                    if (!p) return <p className="mt-0.5 text-xs text-zinc-500">No price data</p>;
+                    return (
+                      <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs font-bold tabular-nums">
+                        {p.market != null && <span className="text-emerald-300">Market {formatPrice(p.market)}</span>}
+                        {p.low != null && <span className="text-sky-300">Low {formatPrice(p.low)}</span>}
+                      </p>
+                    );
+                  })()}
+                </div>
+              </div>
+
+              {lookupAlts.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Other printings & close matches</p>
+                  <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                    {lookupAlts.map(({ card: alt, tag }) => (
+                      <button
+                        key={alt.id}
+                        type="button"
+                        onClick={() => setLookupMatch((m) => (m ? { ...m, card: alt } : null))}
+                        className="flex shrink-0 items-center gap-1.5 rounded-xl bg-ink-850 p-1 pr-2.5 text-left ring-1 ring-white/10 hover:ring-amber-400/50 active:scale-95"
+                      >
+                        <span className="relative aspect-[63/88] w-7 overflow-hidden rounded">
+                          <CardImage card={alt} className="absolute inset-0" />
+                        </span>
+                        <span className="max-w-[7rem]">
+                          <span className="block truncate text-[10px] font-black text-white">{alt.id}</span>
+                          <span className="block text-[9px] font-bold text-amber-300">{tag}</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const c = lookupMatch.card;
+                    onClose();
+                    onInspect?.(c);
+                  }}
+                  className="rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 py-3 text-xs font-black text-white ring-1 ring-white/15 active:scale-[0.98]"
+                >
+                  Inspect card
+                </button>
+                {onAddToInventory ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const c = lookupMatch.card;
+                      onClose();
+                      onAddToInventory(c);
+                    }}
+                    className="rounded-2xl bg-ink-800 py-3 text-xs font-black text-white ring-1 ring-white/15 active:scale-[0.98]"
+                  >
+                    + Inventory
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setLookupMatch(null)}
+                    className="flex items-center justify-center gap-1.5 rounded-2xl bg-ink-800 py-3 text-xs font-bold text-zinc-200 ring-1 ring-white/10"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" /> Scan again
+                  </button>
+                )}
+              </div>
+              {onAddToInventory && (
+                <button
+                  type="button"
+                  onClick={() => setLookupMatch(null)}
+                  className="flex w-full items-center justify-center gap-1.5 py-1 text-xs font-bold text-zinc-400 hover:text-white"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" /> Scan another card
+                </button>
+              )}
+            </div>
+          ) : (
+            !cameraError && (
+              <div className="mx-auto flex max-w-md items-center justify-center gap-4 pb-1">
+                <button
+                  type="button"
+                  disabled={!indexReady}
+                  onClick={captureNow}
+                  aria-label="Capture card"
+                  className="flex items-center gap-2 rounded-full bg-white px-6 py-3.5 text-sm font-black text-ink-950 shadow-2xl transition active:scale-95 disabled:opacity-40"
+                >
+                  <Camera className="h-4 w-4" /> Scan now
+                </button>
+              </div>
+            )
+          ))}
+
+        {/* ---- BULK SCAN MODE ---- */}
+        {isBulk && (
+          <div className="mx-auto max-w-md space-y-2.5">
+            {/* Expanded Review Drawer */}
+            {reviewOpen && queue.length > 0 && (
+              <div className="max-h-[42vh] space-y-2 overflow-y-auto overscroll-contain rounded-3xl bg-ink-900/95 p-3 ring-1 ring-white/15 backdrop-blur-xl animate-rise">
+                <div className="flex items-center justify-between px-1">
+                  <span className="text-xs font-black text-white">
+                    Scanned cards ({totalQueued}) · {money(totalQueuedValue)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => confirm('Clear all scanned cards?') && setQueue([])}
+                    className="text-[11px] font-bold text-blood-300 hover:underline"
+                  >
+                    Clear all
+                  </button>
+                </div>
+                <ul className="space-y-1.5">
+                  {queue.map((it) => {
+                    const p = getCardPrice(prices, it.card.id);
+                    const unit = (it.variant === 'Foil' ? p?.foilLow ?? p?.foilMarket : null) ?? p?.effective ?? 0;
+                    return (
+                      <li key={it.key} className="flex items-center gap-2.5 rounded-2xl bg-ink-850 p-2 ring-1 ring-white/5">
+                        <div className="relative aspect-[63/88] w-10 shrink-0 overflow-hidden rounded-lg">
+                          <CardImage card={it.card} className="absolute inset-0" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-black text-white">{it.card.name}</p>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px]">
+                            <span className="font-bold text-blood-400">{it.card.id}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateQueueItem(it.key, (x) => ({
+                                  ...x,
+                                  variant: x.variant === 'Foil' ? 'Normal' : 'Foil'
+                                }))
+                              }
+                              className={`rounded px-1.5 py-0.5 font-black ${
+                                it.variant === 'Foil' ? 'bg-amber-400/20 text-amber-300' : 'bg-ink-700 text-zinc-300'
+                              }`}
+                            >
+                              {it.variant}
+                            </button>
+                            <span className="text-zinc-400">{conditionShort(it.cond)}</span>
+                            {unit > 0 && <span className="font-bold text-emerald-300">{formatPrice(unit)}</span>}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            aria-label="Decrease quantity"
+                            onClick={() => updateQueueItem(it.key, (x) => ({ ...x, qty: x.qty - 1 }))}
+                            className="grid h-7 w-7 place-items-center rounded-lg bg-ink-800 text-zinc-300 ring-1 ring-white/10"
+                          >
+                            {it.qty === 1 ? <Trash2 className="h-3.5 w-3.5 text-blood-300" /> : <Minus className="h-3.5 w-3.5" />}
+                          </button>
+                          <span className="w-6 text-center text-xs font-black tabular-nums">{it.qty}</span>
+                          <button
+                            type="button"
+                            aria-label="Increase quantity"
+                            onClick={() => updateQueueItem(it.key, (x) => ({ ...x, qty: x.qty + 1 }))}
+                            className="grid h-7 w-7 place-items-center rounded-lg bg-ink-800 text-white ring-1 ring-white/10"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
+            {/* Last Scanned Quick Bar */}
+            {lastScanned && !reviewOpen && (
+              <div className="space-y-2 rounded-2xl bg-ink-900/90 p-2.5 ring-1 ring-white/15 backdrop-blur-xl">
+                <div className="flex items-center gap-2.5">
+                  <div className="relative aspect-[63/88] w-11 shrink-0 overflow-hidden rounded-lg ring-1 ring-white/15">
+                    <CardImage card={lastScanned.card} className="absolute inset-0" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-black text-white">{lastScanned.card.name}</p>
+                    <p className="flex items-center gap-1.5 text-[10px]">
+                      <span className="font-bold text-blood-400">{lastScanned.card.id}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const newVar = lastScanned.variant === 'Foil' ? 'Normal' : 'Foil';
+                          const nextKey = `${lastScanned.card.id}|${newVar}|${lastScanned.cond}`;
+                          updateQueueItem(lastScanned.key, (x) => ({ ...x, variant: newVar }));
+                          setLastScannedKey(nextKey);
+                        }}
+                        className={`rounded px-1.5 py-0.5 font-black ${
+                          lastScanned.variant === 'Foil' ? 'bg-amber-400/20 text-amber-300' : 'bg-ink-800 text-zinc-300'
+                        }`}
+                      >
+                        {lastScanned.variant}
+                      </button>
+                      {getCardPrice(prices, lastScanned.card.id)?.effective != null && (
+                        <span className="font-bold text-emerald-300">
+                          {formatPrice(getCardPrice(prices, lastScanned.card.id).effective)}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label="Remove one"
+                      onClick={() => updateQueueItem(lastScanned.key, (x) => ({ ...x, qty: x.qty - 1 }))}
+                      className="grid h-8 w-8 place-items-center rounded-xl bg-ink-800 text-zinc-300 ring-1 ring-white/10 active:scale-95"
+                    >
+                      <Minus className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="w-6 text-center text-xs font-black tabular-nums">×{lastScanned.qty}</span>
+                    <button
+                      type="button"
+                      aria-label="Add another copy"
+                      onClick={() => updateQueueItem(lastScanned.key, (x) => ({ ...x, qty: x.qty + 1 }))}
+                      className="grid h-8 w-8 place-items-center rounded-xl bg-emerald-600/25 text-emerald-300 ring-1 ring-emerald-500/40 active:scale-95"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {lastScannedAlts.length > 0 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
+                    <span className="shrink-0 text-[9px] font-bold uppercase tracking-wider text-zinc-500">Swap:</span>
+                    {lastScannedAlts.slice(0, 5).map(({ card: alt, tag }) => (
+                      <button
+                        key={alt.id}
+                        type="button"
+                        onClick={() => swapLastCard(alt)}
+                        className="flex shrink-0 items-center gap-1 rounded-lg bg-ink-850 py-0.5 pl-0.5 pr-2 text-[10px] font-bold text-zinc-200 ring-1 ring-white/10 hover:ring-amber-400/50"
+                      >
+                        <span className="relative aspect-[63/88] w-5 overflow-hidden rounded">
+                          <CardImage card={alt} className="absolute inset-0" />
+                        </span>
+                        <span>{alt.id}</span>
+                        {alt.isAlt && <Sparkles className="h-2.5 w-2.5 text-amber-300" />}
+                        {!alt.isAlt && tag !== 'Base' && <span className="text-zinc-500">{tag}</span>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {saveError && <p className="text-center text-xs font-bold text-blood-300">{saveError}</p>}
+
+            {/* Bulk Footer Action Bar */}
+            <div className="flex items-center gap-2">
+              {!cameraError && (
+                <button
+                  type="button"
+                  disabled={!indexReady}
+                  onClick={captureNow}
+                  aria-label="Capture card now"
+                  className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-white text-ink-950 shadow-lg transition active:scale-95 disabled:opacity-40"
+                >
+                  <Camera className="h-5 w-5" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={!queue.length}
+                onClick={() => setReviewOpen((o) => !o)}
+                className="flex h-12 shrink-0 items-center gap-1.5 rounded-2xl bg-ink-850 px-3.5 text-xs font-black text-zinc-200 ring-1 ring-white/15 active:scale-95 disabled:opacity-40"
+              >
+                <Layers className="h-4 w-4 text-amber-300" />
+                <span>{totalQueued}</span>
+                {reviewOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
+              </button>
+
+              <button
+                type="button"
+                disabled={!queue.length || saving}
+                onClick={saveBulkQueue}
+                className="flex h-12 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 px-4 text-xs font-black text-white shadow-lg shadow-blood-600/40 ring-1 ring-white/15 transition active:scale-[0.98] disabled:opacity-40"
+              >
+                {saving ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Check className="h-4 w-4 shrink-0" />
+                )}
+                <span className="truncate">
+                  {saving
+                    ? 'Saving…'
+                    : queue.length
+                      ? `Save ${totalQueued} to ${targetSectionName}`
+                      : 'Scan cards to queue'}
+                </span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

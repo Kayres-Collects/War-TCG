@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
-import { Search, Layers, Swords, Coins, Archive, Bell, Megaphone, Sparkles, X, Zap } from 'lucide-react';
+import { Search, Layers, Swords, Coins, Archive, Bell, Camera, Megaphone, Sparkles, X, Zap } from 'lucide-react';
 import { useCardDb } from './hooks/useCardDb';
 import { useInfiniteScroll } from './hooks/useInfiniteScroll';
 import { useMediaQuery } from './hooks/useMediaQuery';
@@ -9,6 +9,7 @@ import { useAuth } from './auth/context';
 import Avatar from './components/auth/Avatar';
 import AccountSheet from './components/auth/AccountSheet';
 import CardImage from './components/CardImage';
+import CardScanner from './components/CardScanner';
 import CardSheet from './components/CardSheet';
 import SearchFilterBar from './components/SearchFilterBar';
 import AddCardSheet from './components/inventory/AddCardSheet';
@@ -166,6 +167,7 @@ export default function App() {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [inspectCard, setInspectCard] = useState(null);
   const [addCard, setAddCard] = useState(null);
+  const [showCardScanner, setShowCardScanner] = useState(false);
   const savedFilters = useSavedFilters();
 
   const swipeEnabled =
@@ -174,6 +176,7 @@ export default function App() {
     !filterOpen &&
     !inspectCard &&
     !addCard &&
+    !showCardScanner &&
     !showAccount &&
     !showRequests &&
     !showQuickShare &&
@@ -310,6 +313,20 @@ export default function App() {
             placeholder="Search name, ID, or effect"
             suggestionIndex={suggestionIndex}
             savedFilters={savedFilters}
+            extra={
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterOpen(false);
+                  setShowCardScanner(true);
+                }}
+                aria-label="Scan card"
+                className="grid w-12 lg:w-auto lg:flex lg:items-center lg:gap-2 lg:px-4 shrink-0 place-items-center rounded-2xl bg-ink-800/90 text-zinc-300 ring-1 ring-white/10 transition duration-200 hover:bg-ink-800 hover:text-white active:scale-95"
+              >
+                <Camera className="h-5 w-5 lg:h-4 lg:w-4" />
+                <span className="hidden lg:inline text-xs font-bold">Scan</span>
+              </button>
+            }
           />
         )}
       </header>
@@ -496,6 +513,15 @@ export default function App() {
       )}
 
       {addCard && <AddCardSheet key={`add-${addCard.uid}`} initialCard={addCard} onClose={() => setAddCard(null)} />}
+
+      {showCardScanner && (
+        <CardScanner
+          mode="lookup"
+          onInspect={setInspectCard}
+          onAddToInventory={isGuest ? null : setAddCard}
+          onClose={() => setShowCardScanner(false)}
+        />
+      )}
 
       {showAccount && <AccountSheet onClose={() => setShowAccount(false)} />}
 

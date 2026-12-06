@@ -1,9 +1,28 @@
 // Release changelog displayed under Account → Changelog.
 // Add new releases to the top of CHANGELOG and bump APP_VERSION.
 
-export const APP_VERSION = '1.7';
+export const APP_VERSION = '1.8';
 
 export const CHANGELOG = [
+  {
+    version: '1.8',
+    date: 'Dec 6, 2026',
+    title: 'Card Lookup Scanner & Bulk Inventory Scanner',
+    items: [
+      {
+        tag: 'New',
+        text: 'Quick Card Lookup Scanner: tap the camera button next to the Cards search bar to scan any physical One Piece card for instant identification, live TCGplayer prices, alternate-printing switcher, and one-tap inspection.'
+      },
+      {
+        tag: 'New',
+        text: 'Bulk Inventory Scanner: continuously scan a stack of cards directly into any inventory location with live quantity steppers, Normal/Foil & condition defaults, printing swapper, and batch review before saving.'
+      },
+      {
+        tag: 'New',
+        text: '100% on-device visual matching across all 5,100+ cards with flashlight toggle and photo-upload fallback for desktop or saved images.'
+      }
+    ]
+  },
   {
     version: '1.7',
     date: 'Dec 6, 2026',

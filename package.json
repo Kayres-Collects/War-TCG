@@ -7,9 +7,10 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "sync-cards": "node scripts/sync-cards.mjs && node scripts/build-thumbs.mjs",
+    "sync-cards": "node scripts/sync-cards.mjs && node scripts/build-thumbs.mjs && node scripts/build-scan-index.mjs",
     "sync-prices": "node scripts/sync-prices.mjs",
     "build-thumbs": "node scripts/build-thumbs.mjs",
+    "build-scan-index": "node scripts/build-scan-index.mjs",
     "build-icons": "node scripts/build-icons.mjs",
     "deploy": "npm run build && gh-pages -d dist"
   },

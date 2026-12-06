@@ -1,5 +1,5 @@
 import { useDeferredValue, useMemo, useState } from 'react';
-import { Archive, ArrowUpDown, ChevronDown, MapPin, Download, FileUp, FolderPlus, KeyRound, Pencil, Plus, Share2 } from 'lucide-react';
+import { Archive, ArrowUpDown, ChevronDown, MapPin, Download, FileUp, FolderPlus, KeyRound, Pencil, Plus, ScanLine, Share2 } from 'lucide-react';
 import { useCardDb } from '../hooks/useCardDb';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { inventoryUnitPrice, usePrices } from '../hooks/usePrices';
@@ -14,6 +14,7 @@ import ShareSheet from '../components/share/ShareSheet';
 import EnterCodeSheet from '../components/share/EnterCodeSheet';
 import { ItemThumb, QtyStepper } from '../components/inventory/parts';
 import SearchFilterBar from '../components/SearchFilterBar';
+import CardScanner from '../components/CardScanner';
 import { useSavedFilters } from '../hooks/useSavedFilters';
 import { EMPTY_FILTER, buildPackLabels, buildSuggestions, isEmptyFilter, matchesItem } from '../lib/cardFilter';
 
@@ -152,7 +153,10 @@ function InventoryBody({ inv, index, packs, prices, setSheet, selected, onSelect
             Track every card you own, organized by drawer, binder, or box.
           </p>
           <div className="relative mx-auto mt-6 grid max-w-xs gap-2">
-            <ActionButton icon={FileUp} primary onClick={() => setSheet({ type: 'import' })}>
+            <ActionButton icon={ScanLine} primary onClick={() => setSheet({ type: 'scan' })}>
+              Scan cards
+            </ActionButton>
+            <ActionButton icon={FileUp} onClick={() => setSheet({ type: 'import' })}>
               Import a CSV
             </ActionButton>
             <ActionButton icon={Plus} onClick={() => setSheet({ type: 'add' })}>
@@ -234,6 +238,9 @@ function InventoryBody({ inv, index, packs, prices, setSheet, selected, onSelect
           <ActionButton icon={Plus} primary onClick={() => setSheet({ type: 'add' })} className="w-full">
             Add cards
           </ActionButton>
+          <ActionButton icon={ScanLine} onClick={() => setSheet({ type: 'scan' })} className="w-full">
+            Bulk scan
+          </ActionButton>
           <div className="grid grid-cols-2 gap-2">
             <ActionButton icon={FileUp} onClick={() => setSheet({ type: 'import' })}>
               Import
@@ -274,25 +281,51 @@ function InventoryBody({ inv, index, packs, prices, setSheet, selected, onSelect
           <ChevronDown className="h-5 w-5 shrink-0 text-zinc-400" />
         </button>
 
-        <div className="grid lg:hidden grid-cols-[1fr_auto_auto] gap-2">
+        <div className="grid lg:hidden grid-cols-2 gap-2">
           <ActionButton icon={Plus} primary onClick={() => setSheet({ type: 'add' })}>
             Add cards
           </ActionButton>
-          <ActionButton icon={FileUp} onClick={() => setSheet({ type: 'import' })} aria-label="Import CSV">
-            Import
-          </ActionButton>
-          <ActionButton icon={Download} onClick={exportCsv} aria-label="Export CSV" disabled={!scoped.length}>
-            Export
+          <ActionButton icon={ScanLine} onClick={() => setSheet({ type: 'scan' })}>
+            Bulk scan
           </ActionButton>
         </div>
 
-        <div className="grid lg:hidden grid-cols-2 gap-2">
-          <ActionButton icon={Share2} onClick={() => setSheet({ type: 'share' })}>
+        <div className="grid lg:hidden grid-cols-4 gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSheet({ type: 'import' })}
+            aria-label="Import CSV"
+            className="flex flex-col items-center justify-center gap-1 rounded-2xl bg-ink-800 px-2 py-2.5 text-[11px] font-bold text-zinc-200 ring-1 ring-white/10 transition hover:bg-ink-700 active:scale-[0.97]"
+          >
+            <FileUp className="h-4 w-4 text-zinc-300" />
+            Import
+          </button>
+          <button
+            type="button"
+            onClick={exportCsv}
+            aria-label="Export CSV"
+            disabled={!scoped.length}
+            className="flex flex-col items-center justify-center gap-1 rounded-2xl bg-ink-800 px-2 py-2.5 text-[11px] font-bold text-zinc-200 ring-1 ring-white/10 transition hover:bg-ink-700 active:scale-[0.97] disabled:opacity-40"
+          >
+            <Download className="h-4 w-4 text-zinc-300" />
+            Export
+          </button>
+          <button
+            type="button"
+            onClick={() => setSheet({ type: 'share' })}
+            className="flex flex-col items-center justify-center gap-1 rounded-2xl bg-ink-800 px-2 py-2.5 text-[11px] font-bold text-zinc-200 ring-1 ring-white/10 transition hover:bg-ink-700 active:scale-[0.97]"
+          >
+            <Share2 className="h-4 w-4 text-zinc-300" />
             Share
-          </ActionButton>
-          <ActionButton icon={KeyRound} onClick={() => setSheet({ type: 'code' })}>
-            Friend’s code
-          </ActionButton>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSheet({ type: 'code' })}
+            className="flex flex-col items-center justify-center gap-1 rounded-2xl bg-ink-800 px-2 py-2.5 text-[11px] font-bold text-zinc-200 ring-1 ring-white/10 transition hover:bg-ink-700 active:scale-[0.97]"
+          >
+            <KeyRound className="h-4 w-4 text-zinc-300" />
+            Friend
+          </button>
         </div>
 
         <div className="-mx-3 lg:mx-0">
@@ -405,6 +438,9 @@ export default function InventoryScreen() {
   const sheets = (
     <>
       {sheet?.type === 'add' && <AddCardSheet defaultSectionId={selectedSection?.id} onClose={() => setSheet(null)} />}
+      {sheet?.type === 'scan' && (
+        <CardScanner mode="bulk" defaultSectionId={selectedSection?.id} onClose={() => setSheet(null)} />
+      )}
       {sheet?.type === 'import' && <ImportSheet index={index} onClose={() => setSheet(null)} />}
       {sheet?.type === 'share' && <ShareSheet onClose={() => setSheet(null)} />}
       {sheet?.type === 'location' && (
