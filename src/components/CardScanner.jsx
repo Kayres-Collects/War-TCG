@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Camera,
   CameraOff,
@@ -468,7 +469,7 @@ export default function CardScanner({
       ? 'border-amber-300 shadow-[0_0_24px_rgba(252,211,77,0.45)]'
       : 'border-white/80';
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-[90] flex flex-col bg-black text-white animate-fade-in" role="dialog" aria-label="Card scanner">
       <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onPickPhoto} />
 
@@ -570,8 +571,8 @@ export default function CardScanner({
               className="rounded-full bg-black/70 px-2.5 py-1 text-xs font-bold text-zinc-200 ring-1 ring-white/20 backdrop-blur focus:outline-none"
             >
               {CONDITIONS.map((c) => (
-                <option key={c} value={c} className="bg-ink-900 text-white">
-                  {conditionShort(c)}
+                <option key={c.name} value={c.name} className="bg-ink-900 text-white">
+                  {c.short}
                 </option>
               ))}
             </select>
@@ -948,6 +949,7 @@ export default function CardScanner({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
