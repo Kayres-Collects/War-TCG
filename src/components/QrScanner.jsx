@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { CameraOff, X } from 'lucide-react';
+import { useBackClose } from '../hooks/useBackClose';
 
 // Full-screen camera that calls onResult(text) with the first QR code it sees.
 // Uses the browser's built-in BarcodeDetector when available, otherwise jsQR (needed on iPhone).
 export default function QrScanner({ onResult, onClose }) {
+  useBackClose(onClose);
   const videoRef = useRef(null);
   const [error, setError] = useState('');
 

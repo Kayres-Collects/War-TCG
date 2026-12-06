@@ -24,6 +24,7 @@ import {
   VolumeX,
   X
 } from 'lucide-react';
+import { useBackClose } from '../hooks/useBackClose';
 import { useCardDb } from '../hooks/useCardDb';
 import { formatPrice, getCardPrice, usePrices } from '../hooks/usePrices';
 import { useInventory } from '../inventory/context';
@@ -122,6 +123,7 @@ export default function CardScanner({
   onSavedBulk = null,
   onClose
 }) {
+  useBackClose(onClose);
   const isBulk = mode === 'bulk';
   const { cards } = useCardDb();
   const { prices } = usePrices();
