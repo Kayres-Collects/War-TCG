@@ -2,6 +2,8 @@ import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Search, Layers, Swords, Coins, Archive, Bell, Megaphone, Sparkles, X, Zap } from 'lucide-react';
 import { useCardDb } from './hooks/useCardDb';
 import { useInfiniteScroll } from './hooks/useInfiniteScroll';
+import { useMediaQuery } from './hooks/useMediaQuery';
+import { useTabSwipe } from './hooks/useTabSwipe';
 import { formatCompactPrice, getCardPrice, usePrices } from './hooks/usePrices';
 import { useAuth } from './auth/context';
 import Avatar from './components/auth/Avatar';
@@ -105,7 +107,9 @@ export default function App() {
   const { prices } = usePrices();
   const { status, user, profile, signOut } = useAuth();
   const isGuest = status === 'guest';
+  const isDesktop = useMediaQuery('(min-width: 1024px)');
   const [selectedTab, setActiveTab] = useState('cards');
+  const [swipeDir, setSwipeDir] = useState(null); // 'left' | 'right' | null
   const activeTab = isGuest ? 'cards' : selectedTab;
   const [showAccount, setShowAccount] = useState(false);
   const [showRequests, setShowRequests] = useState(false);
@@ -119,6 +123,12 @@ export default function App() {
   const openGameCode = useOpenGame();
   const [openDeckId, setOpenDeckId] = useState(null);
   const openDeck = decksApi.decks.find((d) => d.id === openDeckId) ?? null;
+
+  const goToTab = (id, dir = null) => {
+    setSwipeDir(dir);
+    setActiveTab(id);
+    window.scrollTo({ top: 0 });
+  };
 
   const uid = user?.uid;
   useEffect(() => {
@@ -137,6 +147,26 @@ export default function App() {
   const [inspectCard, setInspectCard] = useState(null);
   const [addCard, setAddCard] = useState(null);
   const savedFilters = useSavedFilters();
+
+  const swipeEnabled =
+    !isDesktop &&
+    !isGuest &&
+    !filterOpen &&
+    !inspectCard &&
+    !addCard &&
+    !showAccount &&
+    !showRequests &&
+    !openDeck &&
+    !openGameCode &&
+    !pendingShare &&
+    !pendingDeckShare;
+
+  const { dragX, dragging } = useTabSwipe({
+    enabled: swipeEnabled,
+    tabs: TABS,
+    activeTab,
+    onSwipe: goToTab
+  });
 
   const setFilter = (next) => {
     setFilterState(next);
@@ -165,15 +195,12 @@ export default function App() {
 
 
   return (
-    <div className={`min-h-dvh text-zinc-100 ${isGuest ? 'pb-10' : 'pb-28 lg:pb-12'}`}>
+    <div className={`min-h-dvh overflow-x-clip text-zinc-100 ${isGuest ? 'pb-10' : 'pb-28 lg:pb-12'}`}>
       <header className="glass sticky top-0 z-30 border-b border-white/5 pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex max-w-4xl lg:max-w-7xl items-center justify-between gap-4 px-4 lg:px-6 py-3">
           <button
             type="button"
-            onClick={() => {
-              setActiveTab('cards');
-              window.scrollTo({ top: 0 });
-            }}
+            onClick={() => goToTab('cards')}
             className="text-left focus-visible:outline-none"
           >
             <Logo />
@@ -187,10 +214,7 @@ export default function App() {
                   <button
                     key={id}
                     type="button"
-                    onClick={() => {
-                      setActiveTab(id);
-                      window.scrollTo({ top: 0 });
-                    }}
+                    onClick={() => goToTab(id)}
                     aria-current={active ? 'page' : undefined}
                     className={`flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold tracking-wide transition duration-200 ${
                       active
@@ -276,7 +300,10 @@ export default function App() {
         />
       )}
 
-      <main className="mx-auto max-w-4xl lg:max-w-7xl px-3 lg:px-6 pt-4 lg:pt-6">
+      <main
+        style={dragX !== 0 ? { transform: `translate3d(${dragX}px, 0, 0)` } : undefined}
+        className={`mx-auto max-w-4xl lg:max-w-7xl px-3 lg:px-6 pt-4 lg:pt-6 ${dragging ? '' : 'transition-transform duration-200 ease-smooth'}`}
+      >
         {!isGuest && latestUnreadNotif && !showRequests && (
           <div className="mb-4 flex items-start gap-3 rounded-2xl bg-gradient-to-r from-ink-850 via-ink-850 to-ink-800 p-3.5 ring-1 ring-amber-400/40 shadow-lg shadow-black/40 animate-fade-in">
             <button
@@ -323,68 +350,79 @@ export default function App() {
             </button>
           </div>
         )}
-        {activeTab === 'cards' ? (
-          <>
-            {error && (
-              <div className="mb-4 rounded-2xl bg-blood-500/10 p-4 text-sm text-blood-300 ring-1 ring-blood-500/30">
-                {error}
-              </div>
-            )}
+        <div
+          key={activeTab}
+          className={
+            swipeDir === 'left'
+              ? 'animate-slide-from-right'
+              : swipeDir === 'right'
+                ? 'animate-slide-from-left'
+                : undefined
+          }
+        >
+          {activeTab === 'cards' ? (
+            <>
+              {error && (
+                <div className="mb-4 rounded-2xl bg-blood-500/10 p-4 text-sm text-blood-300 ring-1 ring-blood-500/30">
+                  {error}
+                </div>
+              )}
 
-            {loading ? (
-              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 sm:gap-3 lg:gap-4">
-                {Array.from({ length: 15 }).map((_, i) => (
-                  <div key={i} className="skeleton aspect-[63/88] rounded-xl" />
-                ))}
-              </div>
-            ) : filteredCards.length === 0 ? (
-              <div className="mt-16 text-center animate-fade-in">
-                <p className="text-base font-bold">No cards found</p>
-                <p className="mt-1 text-sm text-zinc-500">Try a different search or filter.</p>
-                {activeCount > 0 && (
-                  <button
-                    onClick={() => setFilter(EMPTY_FILTER)}
-                    className="mt-4 rounded-full bg-ink-800 px-4 py-2 text-sm font-bold text-blood-300 ring-1 ring-white/10 hover:bg-ink-700"
-                  >
-                    Clear filters
-                  </button>
-                )}
-              </div>
-            ) : (
-              <>
-                {activeCount > 0 && (
-                  <div className="mb-2.5 lg:mb-3 flex items-center justify-between px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
-                    <span className="text-blood-400">Filtered</span>
-                    <button onClick={() => setFilter(EMPTY_FILTER)} className="font-bold text-zinc-400 hover:text-white active:text-white">
+              {loading ? (
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 sm:gap-3 lg:gap-4">
+                  {Array.from({ length: 15 }).map((_, i) => (
+                    <div key={i} className="skeleton aspect-[63/88] rounded-xl" />
+                  ))}
+                </div>
+              ) : filteredCards.length === 0 ? (
+                <div className="mt-16 text-center animate-fade-in">
+                  <p className="text-base font-bold">No cards found</p>
+                  <p className="mt-1 text-sm text-zinc-500">Try a different search or filter.</p>
+                  {activeCount > 0 && (
+                    <button
+                      onClick={() => setFilter(EMPTY_FILTER)}
+                      className="mt-4 rounded-full bg-ink-800 px-4 py-2 text-sm font-bold text-blood-300 ring-1 ring-white/10 hover:bg-ink-700"
+                    >
                       Clear filters
                     </button>
-                  </div>
-                )}
-                <CardGrid cards={displayedCards} prices={prices} onSelect={setInspectCard} />
-                {hasMore && (
-                  <div ref={sentinelRef} className="flex justify-center py-8">
-                    <button
-                      type="button"
-                      onClick={loadMoreCards}
-                      aria-label="Load more cards"
-                      className="flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold text-zinc-400 hover:text-zinc-200"
-                    >
-                      <span className="h-5 w-5 animate-spin rounded-full border-2 border-blood-500/30 border-t-blood-500" />
-                    </button>
-                  </div>
-                )}
-              </>
-            )}
-          </>
-        ) : activeTab === 'inventory' ? (
-          <InventoryScreen />
-        ) : activeTab === 'play' ? (
-          <PlayScreen decks={decksApi.decks} />
-        ) : activeTab === 'decks' ? (
-          <DecksScreen decksApi={decksApi} onOpen={setOpenDeckId} />
-        ) : (
-          <BountiesScreen />
-        )}
+                  )}
+                </div>
+              ) : (
+                <>
+                  {activeCount > 0 && (
+                    <div className="mb-2.5 lg:mb-3 flex items-center justify-between px-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+                      <span className="text-blood-400">Filtered</span>
+                      <button onClick={() => setFilter(EMPTY_FILTER)} className="font-bold text-zinc-400 hover:text-white active:text-white">
+                        Clear filters
+                      </button>
+                    </div>
+                  )}
+                  <CardGrid cards={displayedCards} prices={prices} onSelect={setInspectCard} />
+                  {hasMore && (
+                    <div ref={sentinelRef} className="flex justify-center py-8">
+                      <button
+                        type="button"
+                        onClick={loadMoreCards}
+                        aria-label="Load more cards"
+                        className="flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold text-zinc-400 hover:text-zinc-200"
+                      >
+                        <span className="h-5 w-5 animate-spin rounded-full border-2 border-blood-500/30 border-t-blood-500" />
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </>
+          ) : activeTab === 'inventory' ? (
+            <InventoryScreen />
+          ) : activeTab === 'play' ? (
+            <PlayScreen decks={decksApi.decks} />
+          ) : activeTab === 'decks' ? (
+            <DecksScreen decksApi={decksApi} onOpen={setOpenDeckId} />
+          ) : (
+            <BountiesScreen />
+          )}
+        </div>
       </main>
 
       {inspectCard && (
@@ -423,7 +461,7 @@ export default function App() {
           decksApi={decksApi}
           onCopied={(newId) => {
             clearPendingDeckShare();
-            setActiveTab('decks');
+            goToTab('decks');
             setOpenDeckId(newId);
           }}
           onClose={clearPendingDeckShare}
@@ -438,10 +476,7 @@ export default function App() {
               return (
                 <button
                   key={id}
-                  onClick={() => {
-                    setActiveTab(id);
-                    window.scrollTo({ top: 0 });
-                  }}
+                  onClick={() => goToTab(id)}
                   aria-current={active ? 'page' : undefined}
                   className={`relative flex flex-col items-center justify-center gap-0.5 rounded-2xl py-2 transition duration-300 ease-smooth ${
                     active

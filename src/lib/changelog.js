@@ -18,6 +18,10 @@ export const CHANGELOG = [
         text: 'Report a bug directly from your Account menu and track status updates or developer notes on your submitted reports.'
       },
       {
+        tag: 'New',
+        text: 'Swipe left and right on mobile to move smoothly between Cards, Inventory, Play, Decks, and Bounties.'
+      },
+      {
         tag: 'Fixed',
         text: 'Fixed infinite scrolling occasionally stalling on a loading spinner during broad or empty-search browsing.'
       }

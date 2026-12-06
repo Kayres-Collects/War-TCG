@@ -19,6 +19,8 @@
   --animate-sheet-up: sheet-up 0.42s var(--ease-smooth) both;
   --animate-fade-in: fade-in 0.25s ease-out both;
   --animate-rise: rise 0.45s var(--ease-smooth) both;
+  --animate-slide-from-right: slide-from-right 0.22s var(--ease-smooth) both;
+  --animate-slide-from-left: slide-from-left 0.22s var(--ease-smooth) both;
 
   @keyframes shimmer {
     from { background-position: -200% 0; }
@@ -35,6 +37,14 @@
   @keyframes rise {
     from { opacity: 0; transform: translateY(10px); }
     to { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes slide-from-right {
+    from { opacity: 0.4; transform: translate3d(28px, 0, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+  }
+  @keyframes slide-from-left {
+    from { opacity: 0.4; transform: translate3d(-28px, 0, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
   }
 }
 
