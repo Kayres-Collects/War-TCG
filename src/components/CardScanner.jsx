@@ -18,6 +18,7 @@ import {
   RotateCcw,
   ScanLine,
   Sparkles,
+  SwitchCamera,
   Trash2,
   Volume2,
   VolumeX,
@@ -35,6 +36,37 @@ const AUTO_LOCK_STRONG = 0.85;
 const AUTO_LOCK_MARGIN = 0.03;
 const STABILITY_DIFF = 0.09;
 const SCENE_CHANGE_DIFF = 0.22;
+
+function buildZoomPresets(min, max) {
+  if (!(max > min)) return [];
+  const raw = [];
+  if (min < 0.95) raw.push(Number(min.toFixed(1)));
+  for (const c of [0.5, 0.7, 1, 1.5, 2, 3]) {
+    if (c >= min - 0.02 && c <= max + 0.02) {
+      raw.push(Number(Math.min(max, Math.max(min, c)).toFixed(1)));
+    }
+  }
+  if (!raw.length) raw.push(Number(min.toFixed(1)));
+  const unique = [];
+  for (const v of raw.sort((a, b) => a - b)) {
+    if (!unique.some((u) => Math.abs(u - v) < 0.14)) unique.push(v);
+  }
+  if (unique.length === 1 && max > unique[0] + 0.25) {
+    unique.push(Number(Math.min(max, unique[0] * 1.5).toFixed(1)));
+  }
+  return unique.slice(0, 5);
+}
+
+function shortLensLabel(label, idx) {
+  const s = (label || '').toLowerCase();
+  if (/triple/.test(s)) return 'Triple';
+  if (/dual\s*wide/.test(s)) return 'Dual';
+  if (/ultra\s*wide|0\.5/.test(s)) return '0.5×';
+  if (/tele/.test(s)) return 'Tele';
+  if (/macro/.test(s)) return 'Macro';
+  if (/back|rear|wide/.test(s)) return '1×';
+  return `Lens ${idx + 1}`;
+}
 
 let audioCtx = null;
 function playScanTick() {
@@ -103,14 +135,19 @@ export default function CardScanner({
   const scanIndexRef = useRef(null);
   const focusTimerRef = useRef(null);
   const focusRingTimerRef = useRef(null);
+  const pinchRef = useRef(null);
 
   const [indexReady, setIndexReady] = useState(false);
   const [cameraError, setCameraError] = useState('');
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
+  const [rearCameras, setRearCameras] = useState([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState('');
+  const [activeDeviceId, setActiveDeviceId] = useState('');
+  const [zoomRange, setZoomRange] = useState(null); // { min, max, step }
   const [zoomLevels, setZoomLevels] = useState([]);
   const [zoom, setZoom] = useState(1);
-  const [focusRing, setFocusRing] = useState(null); // { x, y, key }
+  const [focusRing, setFocusRing] = useState(null); // { x, y, key, note }
   const [muted, setMuted] = useState(false);
   const [paused, setPaused] = useState(false);
   const [flash, setFlash] = useState(false);
@@ -216,14 +253,10 @@ export default function CardScanner({
       }
 
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: 'environment' },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 }
-          },
-          audio: false
-        });
+        const videoConstraints = selectedDeviceId
+          ? { deviceId: { exact: selectedDeviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+          : { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } };
+        stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
       } catch {
         if (!stopped) {
           setCameraError('Couldn’t access the camera. Allow camera permission in browser settings, or pick a photo below.');
@@ -238,24 +271,45 @@ export default function CardScanner({
 
       const track = stream.getVideoTracks()[0] ?? null;
       trackRef.current = track;
+      const settings = track?.getSettings?.() ?? {};
+      if (settings.deviceId) setActiveDeviceId(settings.deviceId);
+
+      // Discover all rear lenses (Ultra Wide 0.5x, Wide 1x, Triple/Dual, Telephoto) once permission is granted.
+      navigator.mediaDevices
+        .enumerateDevices?.()
+        .then((devices) => {
+          if (stopped) return;
+          const cams = devices.filter(
+            (d) => d.kind === 'videoinput' && !/front|user|selfie|facetime|truedepth/i.test(d.label || '')
+          );
+          if (cams.length > 1) {
+            setRearCameras(
+              cams.map((d, i) => ({
+                id: d.deviceId,
+                label: shortLensLabel(d.label, i)
+              }))
+            );
+          }
+        })
+        .catch(() => {});
+
       const caps = track?.getCapabilities?.() ?? {};
-      if (caps.torch) setTorchSupported(true);
+      setTorchSupported(Boolean(caps.torch));
+      setTorchOn(false);
+
       if (caps.zoom && caps.zoom.max > caps.zoom.min) {
         const min = caps.zoom.min;
         const max = caps.zoom.max;
-        const presets = [1, 1.5, 2]
-          .filter((z) => z >= min && z <= max)
-          .map((z) => Number(z.toFixed(1)));
-        if (!presets.length) presets.push(Number(min.toFixed(1)));
-        if (presets.length === 1 && max > presets[0] + 0.25) {
-          presets.push(Number(Math.min(max, presets[0] * 1.5).toFixed(1)));
-        }
-        if (presets.length > 1) {
-          setZoomLevels(presets);
-          const curZoom = track.getSettings?.()?.zoom;
-          if (typeof curZoom === 'number') setZoom(Number(curZoom.toFixed(1)));
-        }
+        setZoomRange({ min, max, step: caps.zoom.step || 0.1 });
+        setZoomLevels(buildZoomPresets(min, max));
+        const curZoom = settings.zoom;
+        setZoom(typeof curZoom === 'number' ? Number(curZoom.toFixed(1)) : Number(Math.max(min, Math.min(max, 1)).toFixed(1)));
+      } else {
+        setZoomRange(null);
+        setZoomLevels([]);
+        setZoom(1);
       }
+
       if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
         track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
       }
@@ -343,7 +397,7 @@ export default function CardScanner({
       trackRef.current = null;
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [isBulk, lockOnResult]);
+  }, [isBulk, lockOnResult, selectedDeviceId]);
 
   const toggleTorch = async () => {
     const track = trackRef.current;
@@ -357,32 +411,76 @@ export default function CardScanner({
     }
   };
 
-  const cycleZoom = async () => {
+  const applyZoom = async (target) => {
     const track = trackRef.current;
-    if (!track || zoomLevels.length < 2) return;
-    const curIdx = zoomLevels.findIndex((z) => Math.abs(z - zoom) < 0.15);
-    const next = zoomLevels[(curIdx + 1) % zoomLevels.length];
+    if (!track || !zoomRange) return;
+    const clamped = Number(Math.max(zoomRange.min, Math.min(zoomRange.max, target)).toFixed(2));
     try {
-      await track.applyConstraints({ advanced: [{ zoom: next }] });
-      setZoom(next);
+      await track.applyConstraints({ advanced: [{ zoom: clamped }] });
+      setZoom(Number(clamped.toFixed(1)));
     } catch {
-      // zoom not controllable on this device
+      try {
+        await track.applyConstraints({ zoom: clamped });
+        setZoom(Number(clamped.toFixed(1)));
+      } catch {
+        // zoom not controllable on this device
+      }
     }
+  };
+
+  const cycleLens = () => {
+    if (rearCameras.length < 2) return;
+    const curId = selectedDeviceId || activeDeviceId;
+    const idx = rearCameras.findIndex((c) => c.id === curId);
+    const next = rearCameras[(idx + 1) % rearCameras.length];
+    if (next) setSelectedDeviceId(next.id);
+  };
+
+  // Two-finger pinch-to-zoom (zoom out down to zoomRange.min and zoom in up to zoomRange.max).
+  const onTouchStart = (e) => {
+    if (e.touches.length === 2 && zoomRange) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchRef.current = { dist: Math.hypot(dx, dy) || 1, startZoom: zoom };
+    }
+  };
+
+  const onTouchMove = (e) => {
+    const pinch = pinchRef.current;
+    if (!pinch || e.touches.length !== 2 || !zoomRange) return;
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    const ratio = (Math.hypot(dx, dy) || pinch.dist) / pinch.dist;
+    applyZoom(pinch.startZoom * ratio);
+  };
+
+  const onTouchEnd = (e) => {
+    if (e.touches.length < 2) pinchRef.current = null;
   };
 
   // Tap anywhere on the viewfinder to refocus the camera at that point (when hardware supports it).
   const onTapFocus = async (e) => {
-    if (cameraError) return;
+    if (cameraError || pinchRef.current || !e.isPrimary) return;
     const container = e.currentTarget.getBoundingClientRect();
     const rx = e.clientX - container.left;
     const ry = e.clientY - container.top;
-    setFocusRing({ x: rx, y: ry, key: Date.now() });
-    clearTimeout(focusRingTimerRef.current);
-    focusRingTimerRef.current = setTimeout(() => setFocusRing(null), 750);
 
     const track = trackRef.current;
     const video = videoRef.current;
-    if (!track || !video || !video.videoWidth || !video.videoHeight) return;
+    const caps = track?.getCapabilities?.() ?? {};
+    const modes = Array.isArray(caps.focusMode) ? caps.focusMode : [];
+    const canHardwareFocus = modes.length > 0 || 'pointsOfInterest' in caps;
+
+    setFocusRing({
+      x: rx,
+      y: ry,
+      key: Date.now(),
+      note: canHardwareFocus ? 'Focusing…' : 'Auto-focus managed by browser'
+    });
+    clearTimeout(focusRingTimerRef.current);
+    focusRingTimerRef.current = setTimeout(() => setFocusRing(null), canHardwareFocus ? 850 : 1400);
+
+    if (!track || !video || !video.videoWidth || !video.videoHeight || !canHardwareFocus) return;
 
     // Map viewport tap into normalized 0..1 video sensor coordinates accounting for object-cover crop.
     const vr = video.getBoundingClientRect();
@@ -394,8 +492,6 @@ export default function CardScanner({
     const nx = Math.max(0, Math.min(1, (e.clientX - vr.left + offsetX) / drawnW));
     const ny = Math.max(0, Math.min(1, (e.clientY - vr.top + offsetY) / drawnH));
 
-    const caps = track.getCapabilities?.() ?? {};
-    const modes = Array.isArray(caps.focusMode) ? caps.focusMode : [];
     const poi = [{ x: nx, y: ny }];
     clearTimeout(focusTimerRef.current);
 
@@ -405,22 +501,33 @@ export default function CardScanner({
         if (modes.includes('continuous')) {
           focusTimerRef.current = setTimeout(() => {
             trackRef.current?.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
-          }, 700);
+          }, 750);
         }
+      } else if (modes.includes('continuous') && modes.includes('manual')) {
+        // Many Android cameras ignore continuous->continuous; briefly pulsing manual forces a fresh AF sweep.
+        await track.applyConstraints({ advanced: [{ focusMode: 'manual', pointsOfInterest: poi }] });
+        focusTimerRef.current = setTimeout(() => {
+          trackRef.current?.applyConstraints({ advanced: [{ focusMode: 'continuous', pointsOfInterest: poi }] }).catch(() => {});
+        }, 160);
       } else if (modes.includes('continuous')) {
         await track.applyConstraints({ advanced: [{ focusMode: 'continuous', pointsOfInterest: poi }] });
       } else {
         await track.applyConstraints({ advanced: [{ pointsOfInterest: poi }] });
       }
     } catch {
-      // Fallback: try refocusing without pointsOfInterest for cameras that only accept focusMode.
+      // Fallback: try refocusing without pointsOfInterest for cameras that reject POI constraints.
       if (modes.includes('single-shot')) {
         track.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] }).catch(() => {});
         if (modes.includes('continuous')) {
           focusTimerRef.current = setTimeout(() => {
             trackRef.current?.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
-          }, 700);
+          }, 750);
         }
+      } else if (modes.includes('continuous') && modes.includes('manual')) {
+        track.applyConstraints({ advanced: [{ focusMode: 'manual' }] }).catch(() => {});
+        focusTimerRef.current = setTimeout(() => {
+          trackRef.current?.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+        }, 160);
       }
     }
   };
@@ -585,20 +692,6 @@ export default function CardScanner({
           </div>
 
           <div className="flex items-center gap-1.5">
-            {zoomLevels.length > 1 && (
-              <button
-                type="button"
-                onClick={cycleZoom}
-                aria-label={`Camera zoom ${zoom}x — tap to change`}
-                className={`rounded-full px-2.5 py-1.5 text-[11px] font-black tabular-nums ring-1 backdrop-blur transition ${
-                  zoom > zoomLevels[0] + 0.05
-                    ? 'bg-amber-400 text-ink-950 ring-amber-300'
-                    : 'bg-black/60 text-white ring-white/15'
-                }`}
-              >
-                {zoom}×
-              </button>
-            )}
             {torchSupported && (
               <button
                 type="button"
@@ -700,10 +793,13 @@ export default function CardScanner({
         )}
       </header>
 
-      {/* Center 63:88 One Piece Card Guide Frame — tap anywhere here to refocus */}
+      {/* Center 63:88 One Piece Card Guide Frame — tap to refocus, pinch to zoom */}
       <div
         onPointerDown={onTapFocus}
-        className="relative flex flex-1 items-center justify-center px-6 py-2 touch-manipulation"
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+        className={`relative flex flex-1 items-center justify-center px-6 py-2 ${zoomRange ? 'touch-none' : 'touch-manipulation'}`}
       >
         {cameraError ? (
           <div
@@ -745,13 +841,78 @@ export default function CardScanner({
                 </div>
               )}
             </div>
+
             {focusRing && (
-              <span
+              <div
                 key={focusRing.key}
                 style={{ left: focusRing.x, top: focusRing.y }}
-                className="pointer-events-none absolute z-20 -ml-8 -mt-8 h-16 w-16 rounded-2xl border-2 border-amber-300 shadow-[0_0_16px_rgba(252,211,77,0.7)] animate-pop-in"
+                className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1.5"
                 aria-hidden="true"
-              />
+              >
+                <span className="h-16 w-16 rounded-2xl border-2 border-amber-300 shadow-[0_0_18px_rgba(252,211,77,0.75)] animate-pop-in" />
+                {focusRing.note && (
+                  <span className="whitespace-nowrap rounded-full bg-black/80 px-2.5 py-0.5 text-[10px] font-bold text-amber-200 ring-1 ring-amber-300/40 backdrop-blur">
+                    {focusRing.note}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Camera Zoom Out / Zoom In & Multi-Lens Switcher Bar */}
+            {(zoomLevels.length > 1 || rearCameras.length > 1) && !lookupMatch && !reviewOpen && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+                className="absolute bottom-2 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/65 p-1 ring-1 ring-white/15 backdrop-blur-md"
+              >
+                {zoomLevels.length > 1 &&
+                  zoomLevels.map((z) => {
+                    const active = Math.abs(zoom - z) < 0.14;
+                    return (
+                      <button
+                        key={z}
+                        type="button"
+                        onClick={() => applyZoom(z)}
+                        aria-label={`Set camera zoom to ${z}x`}
+                        className={`min-w-8 rounded-full px-2 py-1 text-[11px] font-black tabular-nums transition ${
+                          active ? 'bg-amber-400 text-ink-950 shadow' : 'text-zinc-200 hover:bg-white/10'
+                        }`}
+                      >
+                        {z}×
+                      </button>
+                    );
+                  })}
+
+                {rearCameras.length > 1 &&
+                  (zoomLevels.length > 1 ? (
+                    <button
+                      type="button"
+                      onClick={cycleLens}
+                      aria-label="Switch rear camera lens"
+                      className="ml-0.5 flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-white/20 active:scale-95"
+                    >
+                      <SwitchCamera className="h-3.5 w-3.5" />
+                      <span>{rearCameras.find((c) => c.id === (selectedDeviceId || activeDeviceId))?.label ?? 'Lens'}</span>
+                    </button>
+                  ) : (
+                    rearCameras.map((cam) => {
+                      const active = cam.id === (selectedDeviceId || activeDeviceId);
+                      return (
+                        <button
+                          key={cam.id}
+                          type="button"
+                          onClick={() => setSelectedDeviceId(cam.id)}
+                          aria-label={`Switch to ${cam.label} camera`}
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-black transition ${
+                            active ? 'bg-amber-400 text-ink-950 shadow' : 'text-zinc-200 hover:bg-white/10'
+                          }`}
+                        >
+                          {cam.label}
+                        </button>
+                      );
+                    })
+                  ))}
+              </div>
             )}
           </>
         )}
