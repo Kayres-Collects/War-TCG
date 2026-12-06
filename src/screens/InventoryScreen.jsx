@@ -1,6 +1,7 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import { Archive, ArrowUpDown, ChevronDown, MapPin, Download, FileUp, FolderPlus, KeyRound, Pencil, Plus, Share2 } from 'lucide-react';
 import { useCardDb } from '../hooks/useCardDb';
+import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { inventoryUnitPrice, usePrices } from '../hooks/usePrices';
 import { useInventory } from '../inventory/context';
 import { buildCardIndex, conditionShort, inventoryToCsv, money } from '../lib/inventory';
@@ -66,7 +67,6 @@ function InventoryBody({ inv, index, packs, prices, setSheet, selected, onSelect
   const filtering = Boolean(q) || !isEmptyFilter({ ...filter, alts: false });
   const [sort, setSort] = useState('set');
   const [visible, setVisible] = useState(PAGE);
-  const sentinel = useRef(null);
 
   const section = inv.sections.find((s) => s.id === selected) ?? null;
 
@@ -102,13 +102,12 @@ function InventoryBody({ inv, index, packs, prices, setSheet, selected, onSelect
   const shown = rows.slice(0, visible);
   const hasMore = visible < rows.length;
 
-  useEffect(() => {
-    const el = sentinel.current;
-    if (!el || !hasMore) return;
-    const obs = new IntersectionObserver(([e]) => e.isIntersecting && setVisible((v) => v + PAGE), { rootMargin: '800px 0px' });
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, [hasMore, shown.length]);
+  const sentinel = useInfiniteScroll({
+    hasMore: inv.loaded && hasMore,
+    onLoadMore: () => setVisible((v) => v + PAGE),
+    rootMargin: 800,
+    triggerKey: shown.length
+  });
 
   const exportCsv = async () => {
     const packTitles = Object.fromEntries(packs.map((p) => [p.id, p.title]));

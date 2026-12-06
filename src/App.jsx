@@ -1,6 +1,7 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Search, Layers, Swords, Coins, Archive, Bell, Megaphone, Sparkles, X, Zap } from 'lucide-react';
 import { useCardDb } from './hooks/useCardDb';
+import { useInfiniteScroll } from './hooks/useInfiniteScroll';
 import { formatCompactPrice, getCardPrice, usePrices } from './hooks/usePrices';
 import { useAuth } from './auth/context';
 import Avatar from './components/auth/Avatar';
@@ -135,7 +136,6 @@ export default function App() {
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [inspectCard, setInspectCard] = useState(null);
   const [addCard, setAddCard] = useState(null);
-  const sentinelRef = useRef(null);
   const savedFilters = useSavedFilters();
 
   const setFilter = (next) => {
@@ -154,18 +154,14 @@ export default function App() {
 
   const displayedCards = filteredCards.slice(0, visibleCount);
   const hasMore = visibleCount < filteredCards.length;
+  const loadMoreCards = () => setVisibleCount((c) => Math.min(filteredCards.length, c + PAGE_SIZE));
 
-  // Infinite scroll: load the next page well before the user reaches the end.
-  useEffect(() => {
-    const el = sentinelRef.current;
-    if (!el || !hasMore) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => entry.isIntersecting && setVisibleCount((c) => c + PAGE_SIZE),
-      { rootMargin: '1200px 0px' }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [hasMore, displayedCards.length]);
+  const sentinelRef = useInfiniteScroll({
+    hasMore: activeTab === 'cards' && !loading && hasMore,
+    onLoadMore: loadMoreCards,
+    rootMargin: 1200,
+    triggerKey: displayedCards.length
+  });
 
 
   return (
@@ -367,7 +363,14 @@ export default function App() {
                 <CardGrid cards={displayedCards} prices={prices} onSelect={setInspectCard} />
                 {hasMore && (
                   <div ref={sentinelRef} className="flex justify-center py-8">
-                    <span className="h-6 w-6 animate-spin rounded-full border-2 border-blood-500/30 border-t-blood-500" />
+                    <button
+                      type="button"
+                      onClick={loadMoreCards}
+                      aria-label="Load more cards"
+                      className="flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold text-zinc-400 hover:text-zinc-200"
+                    >
+                      <span className="h-5 w-5 animate-spin rounded-full border-2 border-blood-500/30 border-t-blood-500" />
+                    </button>
                   </div>
                 )}
               </>

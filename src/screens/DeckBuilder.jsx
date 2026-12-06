@@ -18,6 +18,7 @@ import {
   X
 } from 'lucide-react';
 import { useCardDb } from '../hooks/useCardDb';
+import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { formatPrice, getCardPrice, usePrices } from '../hooks/usePrices';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useInventory } from '../inventory/context';
@@ -300,7 +301,11 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
   const [sheet, setSheet] = useState(null);
   const [toast, showToast] = useToast();
   const scrollRef = useRef(null);
-  const sentinel = useRef(null);
+  const [scrollEl, setScrollEl] = useState(null);
+  const setScrollNode = useCallback((node) => {
+    scrollRef.current = node;
+    setScrollEl(node);
+  }, []);
 
   const leader = index.byId.get(leaderId) ?? null;
   const leaderShown = leaderDisplay(index, leaderId, leaderArt);
@@ -424,16 +429,13 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
   const shown = filtered.slice(0, visible);
   const hasMore = visible < filtered.length;
 
-  useEffect(() => {
-    const el = sentinel.current;
-    if (!el || !hasMore || (!isDesktop && tab !== 'add')) return;
-    const obs = new IntersectionObserver(([e]) => e.isIntersecting && setVisible((v) => v + PAGE), {
-      root: scrollRef.current,
-      rootMargin: '800px 0px'
-    });
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, [hasMore, shown.length, tab, isDesktop]);
+  const sentinel = useInfiniteScroll({
+    hasMore: hasMore && (isDesktop || tab === 'add'),
+    onLoadMore: () => setVisible((v) => v + PAGE),
+    root: scrollEl,
+    rootMargin: 800,
+    triggerKey: shown.length
+  });
 
   const resetPaging = () => {
     setVisible(PAGE);
@@ -473,7 +475,7 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
   const showDeck = isDesktop || tab === 'deck';
 
   return (
-    <div ref={scrollRef} className="fixed inset-0 z-[45] overflow-y-auto overscroll-contain bg-ink-900 animate-fade-in" role="dialog" aria-label={name}>
+    <div ref={setScrollNode} className="fixed inset-0 z-[45] overflow-y-auto overscroll-contain bg-ink-900 animate-fade-in" role="dialog" aria-label={name}>
       <header className="glass sticky top-0 z-10 border-b border-white/5 pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex max-w-4xl lg:max-w-7xl items-center gap-2.5 px-3 lg:px-6 pt-3">
           <button type="button" onClick={close} aria-label="Back to decks" className="rounded-full p-1.5 text-zinc-300 hover:bg-white/5 active:scale-90 transition">

@@ -1,9 +1,10 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ChevronDown, Clock, Hand, MapPin, X } from 'lucide-react';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from '../auth/context';
 import { useCardDb } from '../hooks/useCardDb';
+import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { useNow } from '../hooks/useNow';
 import { buildCardIndex, conditionShort, decodeItem } from '../lib/inventory';
 import { openShare, sendInterest, timeLeft } from '../lib/share';
@@ -19,9 +20,9 @@ const MAX_REQUEST_ENTRIES = 200;
 const sectionCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const byNumber = (a, b) => (a.card || a.num).localeCompare(b.card || b.num, undefined, { numeric: true });
 
-function Shell({ title, subtitle, onClose, children, footer }) {
+function Shell({ title, subtitle, onClose, children, footer, scrollRef }) {
   return (
-    <div className="fixed inset-0 z-[45] overflow-y-auto overscroll-contain bg-ink-900 animate-fade-in" role="dialog" aria-label={title}>
+    <div ref={scrollRef} className="fixed inset-0 z-[45] overflow-y-auto overscroll-contain bg-ink-900 animate-fade-in" role="dialog" aria-label={title}>
       <header className="glass sticky top-0 z-10 border-b border-white/5 pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex max-w-4xl lg:max-w-7xl items-center gap-3 px-4 lg:px-6 py-3">
           <div className="min-w-0 flex-1">
@@ -80,7 +81,7 @@ export default function SharedInventoryView({ code, onClose }) {
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState(null);
   const [sendError, setSendError] = useState('');
-  const sentinel = useRef(null);
+  const [scrollEl, setScrollEl] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -145,13 +146,13 @@ export default function SharedInventoryView({ code, onClose }) {
 
   const shown = rows.slice(0, visible);
   const hasMore = visible < rows.length;
-  useEffect(() => {
-    const el = sentinel.current;
-    if (!el || !hasMore) return;
-    const obs = new IntersectionObserver(([e]) => e.isIntersecting && setVisible((v) => v + PAGE), { rootMargin: '800px 0px' });
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, [hasMore, shown.length]);
+  const sentinel = useInfiniteScroll({
+    hasMore,
+    onLoadMore: () => setVisible((v) => v + PAGE),
+    root: scrollEl,
+    rootMargin: 800,
+    triggerKey: shown.length
+  });
 
   const setPick = (id, qty) => setBasket((b) => ({ ...b, [id]: qty }));
 
@@ -258,7 +259,7 @@ export default function SharedInventoryView({ code, onClose }) {
   );
 
   return (
-    <Shell title={title} subtitle={countdown} onClose={onClose} footer={!isMine && footer}>
+    <Shell title={title} subtitle={countdown} onClose={onClose} footer={!isMine && footer} scrollRef={setScrollEl}>
       {isMine && (
         <p className="mb-4 rounded-2xl bg-sky-500/10 px-4 py-3 text-sm text-sky-200 ring-1 ring-sky-500/30">
           This is your own share. It’s exactly what your friend sees.
