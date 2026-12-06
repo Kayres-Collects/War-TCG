@@ -65,13 +65,23 @@ service cloud.firestore {
     function pairKey(u1, u2) {
       return u1 < u2 ? (u1 + '_' + u2) : (u2 + '_' + u1);
     }
+    function payoutPath(p) {
+      return /databases/$(database)/documents/games/$(p.code)/payouts/$(p.match);
+    }
     // The payout named in lastPayout is being created right now (not before) and involves this user.
     function payoutApplies(uid) {
-      let p = request.resource.data.lastPayout;
-      let path = /databases/$(database)/documents/games/$(p.code)/payouts/$(p.match);
-      return p is map && p.code is string && p.match is string
-        && !exists(path) && existsAfter(path)
-        && uid in [getAfter(path).data.winner, getAfter(path).data.loser];
+      return 'lastPayout' in request.resource.data
+        && request.resource.data.lastPayout is map
+        && 'code' in request.resource.data.lastPayout
+        && 'match' in request.resource.data.lastPayout
+        && request.resource.data.lastPayout.code is string
+        && request.resource.data.lastPayout.match is string
+        && !exists(payoutPath(request.resource.data.lastPayout))
+        && existsAfter(payoutPath(request.resource.data.lastPayout))
+        && uid in [
+          getAfter(payoutPath(request.resource.data.lastPayout)).data.winner,
+          getAfter(payoutPath(request.resource.data.lastPayout)).data.loser
+        ];
     }
 
     // admins/{uid} → console-only. An admin may check their own entry.
@@ -125,35 +135,20 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time
         && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.usernameLower)).data.uid == uid;
       // Players can tweak cosmetic fields only; username, berries, ban, and bountyFreeze are locked. Berries change
-      // only through a bounty-match payout (checked under games/{code}/payouts) or an admin action.
+      // only through an admin action or a bounty-match payout (checked under games/{code}/payouts).
       allow update: if signedIn() && (
-        (request.auth.uid == uid
+        (isAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['berries', 'ban', 'bountyFreeze'])
+          && (!('berries' in request.resource.data.diff(resource.data).affectedKeys())
+              || (request.resource.data.berries is number && request.resource.data.berries >= 1)))
+        || (request.auth.uid == uid
           && notBanned()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'photoURL'])
           && (!('photoURL' in request.resource.data)
               || request.resource.data.photoURL == null
               || (request.resource.data.photoURL is string && request.resource.data.photoURL.size() <= 150000)))
         || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['berries', 'lastPayout'])
-          && payoutApplies(uid))
-        || (isAdmin()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['berries', 'ban', 'bountyFreeze'])
-          && (!('berries' in request.resource.data.diff(resource.data).affectedKeys())
-              || (request.resource.data.berries is int && request.resource.data.berries >= 1))
-          && (!('ban' in request.resource.data.diff(resource.data).affectedKeys())
-              || request.resource.data.ban == null
-              || (request.resource.data.ban is map
-                  && request.resource.data.ban.keys().hasOnly(['type', 'reason', 'until', 'by', 'at'])
-                  && request.resource.data.ban.type in ['temp', 'perma']
-                  && request.resource.data.ban.reason is string
-                  && request.resource.data.ban.reason.size() <= 300
-                  && (request.resource.data.ban.until == null || request.resource.data.ban.until is timestamp)))
-          && (!('bountyFreeze' in request.resource.data.diff(resource.data).affectedKeys())
-              || request.resource.data.bountyFreeze == null
-              || (request.resource.data.bountyFreeze is map
-                  && request.resource.data.bountyFreeze.keys().hasOnly(['reason', 'until', 'by', 'at'])
-                  && request.resource.data.bountyFreeze.reason is string
-                  && request.resource.data.bountyFreeze.reason.size() <= 300
-                  && (request.resource.data.bountyFreeze.until == null || request.resource.data.bountyFreeze.until is timestamp)))));
+          && payoutApplies(uid)));
       allow delete: if signedIn() && request.auth.uid == uid;
     }
 
