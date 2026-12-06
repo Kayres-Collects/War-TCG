@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   Award,
   Ban,
+  Bug,
   Check,
   ChevronRight,
   Clock,
@@ -64,6 +65,7 @@ import CardImage from '../components/CardImage';
 import { ErrorNote, GoogleButton, PrimaryButton } from '../components/auth/fields';
 import PlayerInspector from './PlayerInspector';
 import EventsAndNotifyTab from './EventsAndNotifyTab';
+import BugReportsTab from './BugReportsTab';
 
 const input =
   'w-full rounded-2xl bg-ink-800/90 px-4 py-3 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70';
@@ -85,6 +87,7 @@ const ACTION_BADGE = {
   event_start: ['Event Live', 'bg-amber-400/20 text-amber-300 ring-amber-400/40'],
   event_end: ['Event End', 'bg-zinc-500/20 text-zinc-300 ring-white/15'],
   new_era: ['New Era', 'bg-blood-500/20 text-blood-300 ring-blood-500/40'],
+  bug_update: ['Bug', 'bg-amber-400/15 text-amber-300 ring-amber-400/35'],
   temp_ban: ['Temp Ban', 'bg-orange-500/15 text-orange-300 ring-orange-500/30'],
   perma_ban: ['Perma Ban', 'bg-blood-500/20 text-blood-300 ring-blood-500/40'],
   unban: ['Unban', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
@@ -1016,6 +1019,7 @@ export default function AdminApp() {
   const [flags, setFlags] = useState([]);
   const [activeEvent, setActiveEvent] = useState(null);
   const [broadcasts, setBroadcasts] = useState([]);
+  const [bugReports, setBugReports] = useState([]);
 
   const now = useNow(30_000);
   const { cards } = useCardDb();
@@ -1099,6 +1103,17 @@ export default function AdminApp() {
             })
           ),
         () => setBroadcasts([])
+      ),
+      onSnapshot(
+        query(collection(db, 'bugReports'), orderBy('createdAt', 'desc'), limit(100)),
+        (snap) =>
+          setBugReports(
+            snap.docs.map((d) => {
+              const data = d.data({ serverTimestamps: 'estimate' });
+              return { id: d.id, ...data, createdMs: tsToMs(data.createdAt) };
+            })
+          ),
+        () => setBugReports([])
       )
     ];
     return () => unsubs.forEach((u) => u());
@@ -1110,6 +1125,7 @@ export default function AdminApp() {
   }, [players]);
 
   const openFlagCount = useMemo(() => flags.filter((f) => f.status === 'open').length, [flags]);
+  const openBugCount = useMemo(() => bugReports.filter((r) => r.status === 'open').length, [bugReports]);
   const eventLive = isLiveEventActive(activeEvent, now);
   const selectedPlayer = useMemo(() => players.find((p) => p.id === selectedUid) ?? null, [players, selectedUid]);
 
@@ -1125,6 +1141,7 @@ export default function AdminApp() {
     { id: 'overview', label: 'Overview', icon: LayoutDashboard, badge: openFlagCount },
     { id: 'players', label: 'Players', icon: Users },
     { id: 'events', label: 'Events & Push', icon: Sparkles, dot: eventLive },
+    { id: 'bugs', label: 'Bug Reports', icon: Bug, badge: openBugCount },
     { id: 'feed', label: 'Bounty Feed', icon: Coins },
     { id: 'board', label: 'Bounty Board', icon: Award },
     { id: 'games', label: 'Games & Logs', icon: ShieldCheck }
@@ -1232,6 +1249,8 @@ export default function AdminApp() {
               adminUid={user.uid}
             />
           )}
+
+          {tab === 'bugs' && <BugReportsTab reports={bugReports} adminUid={user.uid} onSelectUid={inspectPlayer} />}
 
           {tab === 'feed' && <BountyFeedTab events={events} now={now} onSelectUid={inspectPlayer} />}
 

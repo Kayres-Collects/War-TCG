@@ -635,5 +635,33 @@ service cloud.firestore {
     match /adminNotes/{targetUid} {
       allow read, write: if isAdmin();
     }
+
+    // bugReports/{id} → player-submitted bug reports (visible to the submitter and admins).
+    match /bugReports/{reportId} {
+      allow read: if signedIn() && (isAdmin() || resource.data.uid == request.auth.uid);
+      allow create: if signedIn()
+        && notBanned()
+        && request.resource.data.keys().hasOnly(['uid', 'username', 'category', 'title', 'description', 'version', 'device', 'status', 'adminNote', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == myUsername()
+        && request.resource.data.category in ['cards', 'inventory', 'decks', 'play', 'bounties', 'account', 'other']
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 100
+        && request.resource.data.description is string
+        && request.resource.data.description.size() > 0
+        && request.resource.data.description.size() <= 1000
+        && request.resource.data.version is string
+        && request.resource.data.version.size() <= 20
+        && request.resource.data.device is string
+        && request.resource.data.device.size() <= 160
+        && request.resource.data.status == 'open'
+        && request.resource.data.adminNote == ''
+        && request.resource.data.createdAt == request.time;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt', 'updatedBy'])
+        && request.resource.data.status in ['open', 'in_progress', 'resolved', 'dismissed'];
+      allow delete: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+    }
   }
 }

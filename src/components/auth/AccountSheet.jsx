@@ -1,11 +1,30 @@
-import { useRef, useState } from 'react';
-import { AlertTriangle, Camera, ChevronLeft, ChevronRight, Loader2, LogOut, ScrollText, Trash2, Users } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import {
+  AlertTriangle,
+  Bug,
+  Camera,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  LogOut,
+  ScrollText,
+  Send,
+  Trash2,
+  Users
+} from 'lucide-react';
 import Sheet from '../Sheet';
 import Avatar from './Avatar';
-import { ErrorNote, Field, PasswordInput, TextInput } from './fields';
+import AvatarCropEditor from './AvatarCropEditor';
+import { ErrorNote, Field, PasswordInput, PrimaryButton, TextInput } from './fields';
 import { useAuth } from '../../auth/context';
-import { compressAvatarFile } from '../../lib/avatar';
+import { db } from '../../lib/firebase';
+import { compressAvatarFile, loadAvatarPreview } from '../../lib/avatar';
 import { friendlyAuthError } from '../../lib/authErrors';
+import { BUG_CATEGORIES, BUG_STATUS, deleteBugReport, submitBugReport } from '../../lib/bugReports';
+import { tsToMs } from '../../lib/bounty';
+import { timeAgo } from '../../lib/share';
 import { APP_VERSION, CHANGELOG } from '../../lib/changelog';
 
 const TAG_STYLE = {
@@ -14,20 +33,189 @@ const TAG_STYLE = {
   Fixed: 'bg-amber-400/15 text-amber-300 ring-amber-400/30'
 };
 
+const CAT_LABEL = Object.fromEntries(BUG_CATEGORIES.map((c) => [c.id, c.label]));
+
+function ReportBugView({ uid, username, onBack }) {
+  const [category, setCategory] = useState('other');
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [sent, setSent] = useState(false);
+  const [myReports, setMyReports] = useState([]);
+
+  useEffect(() => {
+    if (!uid) return;
+    return onSnapshot(
+      query(collection(db, 'bugReports'), where('uid', '==', uid)),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => {
+            const data = d.data({ serverTimestamps: 'estimate' });
+            return { id: d.id, ...data, createdMs: tsToMs(data.createdAt) };
+          })
+          .sort((a, b) => b.createdMs - a.createdMs);
+        setMyReports(list);
+      },
+      () => setMyReports([])
+    );
+  }, [uid]);
+
+  const onSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSent(false);
+    setBusy(true);
+    try {
+      await submitBugReport({ uid, username, category, title, description });
+      setTitle('');
+      setDescription('');
+      setCategory('other');
+      setSent(true);
+    } catch (err) {
+      setError(err?.message || 'Couldn’t submit bug report. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4 pt-1">
+      <button
+        type="button"
+        onClick={onBack}
+        className="inline-flex items-center gap-1 rounded-full py-1 pr-2 text-xs font-bold text-zinc-400 hover:text-zinc-200 transition"
+      >
+        <ChevronLeft className="h-4 w-4" /> Back to account
+      </button>
+
+      <div>
+        <h2 className="flex items-center gap-2 text-2xl font-black tracking-tight text-white">
+          <Bug className="h-6 w-6 text-blood-400" /> Report a bug
+        </h2>
+        <p className="mt-0.5 text-xs text-zinc-400">
+          Spot something broken or weird? Send it straight to the devs — app version (v{APP_VERSION}) and device info are included automatically.
+        </p>
+      </div>
+
+      <form onSubmit={onSubmit} className="space-y-3.5">
+        <div className="space-y-1.5">
+          <span className="block px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">Where did it happen?</span>
+          <div className="flex flex-wrap gap-1.5">
+            {BUG_CATEGORIES.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setCategory(c.id)}
+                className={`rounded-full px-3 py-1 text-xs font-bold ring-1 transition ${
+                  category === c.id ? 'bg-white text-ink-900 ring-white' : 'bg-ink-850 text-zinc-400 ring-white/10 hover:text-zinc-200'
+                }`}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <Field label="Short summary">
+          <TextInput
+            value={title}
+            onChange={(e) => setTitle(e.target.value.slice(0, 100))}
+            placeholder="e.g. Deck builder won’t save alt art leader"
+            maxLength={100}
+          />
+        </Field>
+
+        <Field label="What happened & how to reproduce">
+          <textarea
+            value={description}
+            onChange={(e) => setDescription(e.target.value.slice(0, 1000))}
+            rows={4}
+            maxLength={1000}
+            placeholder="Tell us what you tapped, what you expected, and what actually happened…"
+            className="w-full rounded-2xl bg-ink-800/90 px-4 py-3 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
+          />
+        </Field>
+
+        <ErrorNote>{error}</ErrorNote>
+
+        {sent && (
+          <p className="flex items-center gap-2 rounded-2xl bg-emerald-500/15 px-3.5 py-2.5 text-xs font-bold text-emerald-300 ring-1 ring-emerald-500/30">
+            <CheckCircle2 className="h-4 w-4 shrink-0" /> Report sent! Thanks for helping improve War TCG.
+          </p>
+        )}
+
+        <PrimaryButton type="submit" loading={busy} disabled={!title.trim() || !description.trim()}>
+          <Send className="h-4 w-4" /> Submit bug report
+        </PrimaryButton>
+      </form>
+
+      {myReports.length > 0 && (
+        <section className="space-y-2 border-t border-white/10 pt-4">
+          <h3 className="px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
+            Your reports ({myReports.length})
+          </h3>
+          <ul className="space-y-2">
+            {myReports.map((r) => {
+              const badge = BUG_STATUS[r.status] ?? BUG_STATUS.open;
+              return (
+                <li key={r.id} className="rounded-2xl bg-ink-850/90 p-3.5 text-left ring-1 ring-white/10">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider ring-1 ${badge.cls}`}>
+                          {badge.label}
+                        </span>
+                        <span className="text-[10px] font-bold text-zinc-500">{CAT_LABEL[r.category] ?? r.category}</span>
+                        <span className="text-[10px] text-zinc-500">· {timeAgo(r.createdMs)}</span>
+                      </div>
+                      <p className="mt-1 text-sm font-black text-white">{r.title}</p>
+                      <p className="mt-0.5 line-clamp-3 whitespace-pre-line text-xs text-zinc-400">{r.description}</p>
+                      {r.adminNote && (
+                        <p className="mt-2 rounded-xl bg-ink-900/90 px-3 py-2 text-xs text-sky-200 ring-1 ring-sky-400/25">
+                          <span className="font-black text-sky-300">Dev note:</span> {r.adminNote}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      aria-label="Delete report"
+                      onClick={() => confirm('Delete this bug report?') && deleteBugReport(r.id).catch(() => {})}
+                      className="shrink-0 rounded-lg p-1.5 text-zinc-500 hover:bg-white/5 hover:text-blood-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
 export default function AccountSheet({ onClose }) {
   const { user, profile, signOut, updateAvatar, deleteAccount } = useAuth();
   const fileRef = useRef(null);
 
-  const [view, setView] = useState('main'); // 'main' | 'changelog' | 'delete'
+  const [view, setView] = useState('main'); // 'main' | 'crop' | 'changelog' | 'bug' | 'delete'
   const [busy, setBusy] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState('');
+  const [cropPreview, setCropPreview] = useState(null);
 
   // Delete account confirmation state
   const [confirmName, setConfirmName] = useState('');
   const [password, setPassword] = useState('');
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+
+  // Revoke preview object URL on unmount or when replaced.
+  useEffect(() => {
+    return () => cropPreview?.revoke?.();
+  }, [cropPreview]);
 
   const providers = (user?.providerData ?? []).map((p) => p.providerId);
   const hasPassword = providers.includes('password');
@@ -40,11 +228,31 @@ export default function AccountSheet({ onClose }) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    setPhotoError('');
+    try {
+      const next = await loadAvatarPreview(file);
+      setCropPreview(next);
+      setView('crop');
+    } catch (err) {
+      setPhotoError(friendlyAuthError(err));
+    }
+  };
+
+  const cancelCrop = () => {
+    setCropPreview(null);
+    setPhotoError('');
+    setView('main');
+  };
+
+  const saveCroppedPhoto = async (crop) => {
+    if (!cropPreview?.file) return;
     setPhotoBusy(true);
     setPhotoError('');
     try {
-      const dataUrl = await compressAvatarFile(file);
+      const dataUrl = await compressAvatarFile(cropPreview.file, crop);
       await updateAvatar(dataUrl);
+      setCropPreview(null);
+      setView('main');
     } catch (err) {
       setPhotoError(friendlyAuthError(err));
     } finally {
@@ -78,9 +286,38 @@ export default function AccountSheet({ onClose }) {
     }
   };
 
+  const fileInput = <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onFilePick} />;
+
+  if (view === 'crop' && cropPreview) {
+    return (
+      <Sheet label="Adjust profile photo" onClose={cancelCrop}>
+        {fileInput}
+        <AvatarCropEditor
+          key={cropPreview.url}
+          preview={cropPreview}
+          busy={photoBusy}
+          error={photoError}
+          onCancel={cancelCrop}
+          onPickAnother={() => fileRef.current?.click()}
+          onSave={saveCroppedPhoto}
+        />
+      </Sheet>
+    );
+  }
+
+  if (view === 'bug') {
+    return (
+      <Sheet label="Report a bug" onClose={onClose} size="lg">
+        {fileInput}
+        <ReportBugView uid={user?.uid} username={username} onBack={() => setView('main')} />
+      </Sheet>
+    );
+  }
+
   if (view === 'changelog') {
     return (
       <Sheet label="Changelog" onClose={onClose} size="lg">
+        {fileInput}
         <div className="space-y-4 pt-1">
           <button
             type="button"
@@ -144,6 +381,7 @@ export default function AccountSheet({ onClose }) {
   if (view === 'delete') {
     return (
       <Sheet label="Delete account" onClose={onClose}>
+        {fileInput}
         <form onSubmit={onConfirmDelete} className="space-y-4 pt-1">
           <button
             type="button"
@@ -232,7 +470,7 @@ export default function AccountSheet({ onClose }) {
     <Sheet label="Account" onClose={onClose}>
       <div className="space-y-5 pt-2 text-center">
         <div>
-          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onFilePick} />
+          {fileInput}
           <button
             type="button"
             disabled={photoBusy}
@@ -303,21 +541,36 @@ export default function AccountSheet({ onClose }) {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setView('changelog')}
-          className="flex w-full items-center gap-3 rounded-2xl bg-ink-850/90 px-4 py-3.5 text-left ring-1 ring-white/10 transition hover:bg-ink-800 active:scale-[0.98]"
-        >
-          <ScrollText className="h-4 w-4 shrink-0 text-sky-400" />
-          <span className="min-w-0 flex-1">
-            <span className="block text-sm font-bold text-white">Changelog</span>
-            <span className="block text-xs text-zinc-400">See what’s new in War TCG</span>
-          </span>
-          <span className="rounded-full bg-ink-800 px-2.5 py-0.5 text-[11px] font-black text-zinc-300 ring-1 ring-white/10">
-            v{APP_VERSION}
-          </span>
-          <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
-        </button>
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => setView('changelog')}
+            className="flex w-full items-center gap-3 rounded-2xl bg-ink-850/90 px-4 py-3.5 text-left ring-1 ring-white/10 transition hover:bg-ink-800 active:scale-[0.98]"
+          >
+            <ScrollText className="h-4 w-4 shrink-0 text-sky-400" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-bold text-white">Changelog</span>
+              <span className="block text-xs text-zinc-400">See what’s new in War TCG</span>
+            </span>
+            <span className="rounded-full bg-ink-800 px-2.5 py-0.5 text-[11px] font-black text-zinc-300 ring-1 ring-white/10">
+              v{APP_VERSION}
+            </span>
+            <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setView('bug')}
+            className="flex w-full items-center gap-3 rounded-2xl bg-ink-850/90 px-4 py-3.5 text-left ring-1 ring-white/10 transition hover:bg-ink-800 active:scale-[0.98]"
+          >
+            <Bug className="h-4 w-4 shrink-0 text-blood-400" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-bold text-white">Report a bug</span>
+              <span className="block text-xs text-zinc-400">Found something broken? Let us know</span>
+            </span>
+            <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
+          </button>
+        </div>
 
         <div className="space-y-2 pt-1">
           <button

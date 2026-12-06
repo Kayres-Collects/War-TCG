@@ -1,9 +1,28 @@
 // Release changelog displayed under Account → Changelog.
 // Add new releases to the top of CHANGELOG and bump APP_VERSION.
 
-export const APP_VERSION = '1.5';
+export const APP_VERSION = '1.6';
 
 export const CHANGELOG = [
+  {
+    version: '1.6',
+    date: 'Dec 6, 2026',
+    title: 'Profile Photo Crop & Zoom, Bug Reports & Smooth Scrolling',
+    items: [
+      {
+        tag: 'New',
+        text: 'Interactive profile photo editor: drag to reposition and pinch or slide to zoom when uploading a new account image, with a live circular preview.'
+      },
+      {
+        tag: 'New',
+        text: 'Report a bug directly from your Account menu and track status updates or developer notes on your submitted reports.'
+      },
+      {
+        tag: 'Fixed',
+        text: 'Fixed infinite scrolling occasionally stalling on a loading spinner during broad or empty-search browsing.'
+      }
+    ]
+  },
   {
     version: '1.5',
     date: 'Dec 3, 2026',
