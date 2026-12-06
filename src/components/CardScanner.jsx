@@ -29,14 +29,17 @@ import { useCardDb } from '../hooks/useCardDb';
 import { formatPrice, getCardPrice, usePrices } from '../hooks/usePrices';
 import { useInventory } from '../inventory/context';
 import { CONDITIONS, buildCardIndex, conditionShort, money, today } from '../lib/inventory';
-import { computeVideoGuideRect, descriptorDiff, loadScanIndex, matchRegion } from '../lib/cardScanner';
+import { computeVideoGuideRect, descriptorDiff, extractDescriptor, loadScanIndex, matchRegion } from '../lib/cardScanner';
 import CardImage from './CardImage';
 
 const AUTO_LOCK_SCORE = 0.78;
 const AUTO_LOCK_STRONG = 0.85;
 const AUTO_LOCK_MARGIN = 0.03;
-const STABILITY_DIFF = 0.09;
-const SCENE_CHANGE_DIFF = 0.22;
+const BULK_LOCK_SCORE = 0.74;
+const BULK_INSTANT_SCORE = 0.83;
+const STABILITY_DIFF = 0.075;
+const SLIDE_DETECT_DIFF = 0.14;
+const SLIDE_SETTLE_MS = 180;
 
 function buildZoomPresets(min, max) {
   if (!(max > min)) return [];
@@ -189,15 +192,41 @@ export default function CardScanner({
     };
   }, [paused, isBulk, lookupMatch, muted, defaultVariant, defaultCond, reviewOpen]);
 
+  // Keep the screen awake during hands-free stand scanning.
+  useEffect(() => {
+    let lock = null;
+    let released = false;
+    const requestLock = async () => {
+      try {
+        if (!released && navigator.wakeLock?.request) {
+          lock = await navigator.wakeLock.request('screen');
+        }
+      } catch {
+        // Wake Lock unavailable or denied
+      }
+    };
+    requestLock();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') requestLock();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      released = true;
+      document.removeEventListener('visibilitychange', onVis);
+      lock?.release?.().catch(() => {});
+    };
+  }, []);
+
   const streakRef = useRef({ id: null, count: 0, prevDesc: null });
-  const cooldownRef = useRef({ desc: null, until: 0 });
+  const bulkPhaseRef = useRef({ phase: 'ready', lockedDesc: null, armAt: 0 });
+  const lastFrameDescRef = useRef(null);
   const latestResultRef = useRef(null);
 
   const triggerFeedback = useCallback(() => {
     navigator.vibrate?.(35);
     if (!loopStateRef.current.muted) playScanTick();
     setFlash(true);
-    setTimeout(() => setFlash(false), 320);
+    setTimeout(() => setFlash(false), 260);
   }, []);
 
   const addCardToQueue = useCallback(
@@ -227,8 +256,9 @@ export default function CardScanner({
       triggerFeedback();
       if (isBulk) {
         addCardToQueue(card, res.top);
-        cooldownRef.current = { desc: res.desc, until: Date.now() + 2800 };
-        setHint('Added! Hold next card');
+        bulkPhaseRef.current = { phase: 'awaiting_slide', lockedDesc: res.desc, armAt: 0 };
+        lastFrameDescRef.current = res.desc;
+        setHint('Added! Slide next card under');
       } else {
         setLookupMatch({ card, score: res.best.score, top: res.top });
       }
@@ -328,67 +358,131 @@ export default function CardScanner({
         const idx = scanIndexRef.current;
         const v = videoRef.current;
         const g = guideRef.current;
+        let nextDelay = isBulk ? 110 : 160;
 
         if (!st.paused && !st.lookupLocked && !st.reviewOpen && idx && v && g && v.readyState >= 2 && v.videoWidth) {
           const rect = computeVideoGuideRect(v, g);
           if (rect && rect.w > 40 && rect.h > 40) {
-            const res = matchRegion(idx, v, rect);
-            latestResultRef.current = res;
+            if (isBulk) {
+              // Fast ~0.3ms descriptor sample for hands-free slide-out / settle detection.
+              const quickDesc = extractDescriptor(
+                v,
+                rect.x + rect.w * 0.05,
+                rect.y + rect.h * 0.05,
+                rect.w * 0.9,
+                rect.h * 0.9
+              );
+              const bp = bulkPhaseRef.current;
 
-            if (res.isBlank || !res.best) {
-              setLiveScore(0);
-              streakRef.current = { id: null, count: 0, prevDesc: null };
-              // Pulling the card away clears bulk same-card cooldown immediately!
-              if (cooldownRef.current.desc) cooldownRef.current = { desc: null, until: 0 };
-              setHint('Align a card inside the frame');
-            } else {
-              setLiveScore(res.best.score);
-
-              // In bulk mode, wait until user removes/swaps the previous card before locking again.
-              if (isBulk && cooldownRef.current.desc) {
-                const movedAway = descriptorDiff(cooldownRef.current.desc, res.desc) > SCENE_CHANGE_DIFF;
-                if (!movedAway && Date.now() < cooldownRef.current.until) {
-                  setHint('Swap to next card (or tap +1 below)');
-                  timer = setTimeout(tick, 180);
-                  return;
+              if (bp.phase === 'awaiting_slide') {
+                const slid = quickDesc.contrast < 15 || descriptorDiff(bp.lockedDesc, quickDesc) > SLIDE_DETECT_DIFF;
+                if (slid) {
+                  bulkPhaseRef.current = { phase: 'settling', lockedDesc: null, armAt: Date.now() + SLIDE_SETTLE_MS };
+                  lastFrameDescRef.current = quickDesc;
+                  streakRef.current = { id: null, count: 0, prevDesc: null };
+                  setLiveScore(0);
+                  setHint('Next card…');
                 }
-                if (movedAway) cooldownRef.current = { desc: null, until: 0 };
-                else {
-                  // Still holding the exact same card even after timeout — keep waiting for swap.
-                  setHint('Swap to next card (or tap +1 below)');
-                  timer = setTimeout(tick, 220);
-                  return;
-                }
+                timer = setTimeout(tick, 70);
+                return;
               }
 
-              const confident =
-                res.best.score >= AUTO_LOCK_SCORE &&
-                (res.margin >= AUTO_LOCK_MARGIN || res.best.score >= AUTO_LOCK_STRONG);
+              if (bp.phase === 'settling') {
+                lastFrameDescRef.current = quickDesc;
+                if (Date.now() >= bp.armAt) {
+                  bulkPhaseRef.current = { phase: 'ready', lockedDesc: null, armAt: 0 };
+                }
+                timer = setTimeout(tick, 70);
+                return;
+              }
 
-              if (confident) {
-                const prev = streakRef.current;
-                const steady = prev.prevDesc && descriptorDiff(prev.prevDesc, res.desc) < STABILITY_DIFF;
-                const sameCard = prev.id === res.best.id;
-                const nextCount = sameCard && steady ? prev.count + 1 : 1;
-                streakRef.current = { id: res.best.id, count: nextCount, prevDesc: res.desc };
+              if (quickDesc.contrast < 15) {
+                lastFrameDescRef.current = null;
+                streakRef.current = { id: null, count: 0, prevDesc: null };
+                setLiveScore(0);
+                setHint('Slide a card under the frame');
+                timer = setTimeout(tick, 85);
+                return;
+              }
 
-                if (nextCount >= 2) {
+              const motion = lastFrameDescRef.current ? descriptorDiff(lastFrameDescRef.current, quickDesc) : 1;
+              lastFrameDescRef.current = quickDesc;
+              if (motion > STABILITY_DIFF) {
+                streakRef.current = { id: null, count: 0, prevDesc: null };
+                setLiveScore(0);
+                setHint('Settling…');
+                timer = setTimeout(tick, 80);
+                return;
+              }
+
+              // Card has stopped moving under the camera — run full visual match.
+              const res = matchRegion(idx, v, rect);
+              latestResultRef.current = res;
+
+              if (res.isBlank || !res.best) {
+                setLiveScore(0);
+                streakRef.current = { id: null, count: 0, prevDesc: null };
+                setHint('Slide a card under the frame');
+              } else {
+                setLiveScore(res.best.score);
+                const strongMargin = res.margin >= AUTO_LOCK_MARGIN || res.best.score >= AUTO_LOCK_STRONG;
+                if (res.best.score >= BULK_INSTANT_SCORE && strongMargin) {
                   streakRef.current = { id: null, count: 0, prevDesc: null };
                   lockOnResult(res);
+                } else if (res.best.score >= BULK_LOCK_SCORE && strongMargin) {
+                  const prev = streakRef.current;
+                  const nextCount = prev.id === res.best.id ? prev.count + 1 : 1;
+                  streakRef.current = { id: res.best.id, count: nextCount, prevDesc: res.desc };
+                  if (nextCount >= 2) {
+                    streakRef.current = { id: null, count: 0, prevDesc: null };
+                    lockOnResult(res);
+                  } else {
+                    setHint('Locking…');
+                  }
                 } else {
-                  setHint('Hold steady…');
+                  streakRef.current = { id: null, count: 0, prevDesc: res.desc };
+                  setHint(res.best.score >= 0.62 ? 'Adjust lighting or center card' : 'Slide a card under the frame');
                 }
+              }
+            } else {
+              const res = matchRegion(idx, v, rect);
+              latestResultRef.current = res;
+
+              if (res.isBlank || !res.best) {
+                setLiveScore(0);
+                streakRef.current = { id: null, count: 0, prevDesc: null };
+                setHint('Align a card inside the frame');
               } else {
-                streakRef.current = { id: null, count: 0, prevDesc: res.desc };
-                setHint(res.best.score >= 0.65 ? 'Move closer or tilt to reduce glare' : 'Align a card inside the frame');
+                setLiveScore(res.best.score);
+                const confident =
+                  res.best.score >= AUTO_LOCK_SCORE &&
+                  (res.margin >= AUTO_LOCK_MARGIN || res.best.score >= AUTO_LOCK_STRONG);
+
+                if (confident) {
+                  const prev = streakRef.current;
+                  const steady = prev.prevDesc && descriptorDiff(prev.prevDesc, res.desc) < STABILITY_DIFF;
+                  const sameCard = prev.id === res.best.id;
+                  const nextCount = sameCard && steady ? prev.count + 1 : 1;
+                  streakRef.current = { id: res.best.id, count: nextCount, prevDesc: res.desc };
+
+                  if (nextCount >= 2) {
+                    streakRef.current = { id: null, count: 0, prevDesc: null };
+                    lockOnResult(res);
+                  } else {
+                    setHint('Hold steady…');
+                  }
+                } else {
+                  streakRef.current = { id: null, count: 0, prevDesc: res.desc };
+                  setHint(res.best.score >= 0.65 ? 'Move closer or tilt to reduce glare' : 'Align a card inside the frame');
+                }
               }
             }
           }
         }
-        timer = setTimeout(tick, 160);
+        timer = setTimeout(tick, nextDelay);
       };
 
-      timer = setTimeout(tick, 220);
+      timer = setTimeout(tick, 180);
     })();
 
     return () => {
@@ -674,14 +768,14 @@ export default function CardScanner({
       : 'border-white/80';
 
   return createPortal(
-    <div className="fixed inset-0 z-[90] flex flex-col bg-black text-white animate-fade-in" role="dialog" aria-label="Card scanner">
+    <div className="fixed inset-0 z-[90] overflow-hidden bg-black text-white animate-fade-in" role="dialog" aria-label="Card scanner">
       <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onPickPhoto} />
 
       {/* Fullscreen camera video */}
       <video ref={videoRef} playsInline muted className="absolute inset-0 h-full w-full object-cover" />
 
       {/* Top Controls Bar */}
-      <header className="relative z-10 space-y-2 bg-gradient-to-b from-black/85 via-black/55 to-transparent px-4 pb-4 pt-[max(0.85rem,env(safe-area-inset-top))]">
+      <header className="absolute inset-x-0 top-0 z-20 space-y-2 bg-gradient-to-b from-black/85 via-black/55 to-transparent px-4 pb-4 pt-[max(0.85rem,env(safe-area-inset-top))]">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="grid h-8 w-8 place-items-center rounded-xl bg-blood-500/25 text-blood-300 ring-1 ring-blood-500/40">
@@ -795,13 +889,15 @@ export default function CardScanner({
         )}
       </header>
 
-      {/* Center 63:88 One Piece Card Guide Frame — tap to refocus, pinch to zoom */}
+      {/* Center 63:88 One Piece Card Guide Frame — fixed position so bottom tray changes never shift the box */}
       <div
         onPointerDown={onTapFocus}
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
-        className={`relative flex flex-1 items-center justify-center px-6 py-2 ${zoomRange ? 'touch-none' : 'touch-manipulation'}`}
+        className={`absolute inset-0 z-10 flex items-center justify-center px-6 ${isBulk ? 'pt-20 pb-44' : 'pt-14 pb-24'} ${
+          zoomRange ? 'touch-none' : 'touch-manipulation'
+        }`}
       >
         {cameraError ? (
           <div
@@ -825,21 +921,82 @@ export default function CardScanner({
           </div>
         ) : (
           <>
-            <div
-              ref={guideRef}
-              className={`pointer-events-none relative aspect-[63/88] w-[62vw] max-w-[260px] max-h-[50vh] rounded-2xl border-[3px] transition-all duration-150 ${frameBorder}`}
-              style={{ boxShadow: '0 0 0 100vmax rgba(0, 0, 0, 0.52)' }}
-            >
-              {!indexReady && (
-                <div className="absolute inset-0 grid place-items-center rounded-2xl bg-black/40">
-                  <Loader2 className="h-7 w-7 animate-spin text-blood-400" />
-                </div>
-              )}
-              {flash && (
-                <div className="absolute inset-0 grid place-items-center rounded-2xl bg-emerald-400/20">
-                  <span className="grid h-14 w-14 place-items-center rounded-full bg-emerald-500 text-white shadow-xl animate-pop-in">
-                    <Check className="h-8 w-8" strokeWidth={3} />
-                  </span>
+            <div className="relative">
+              <div
+                ref={guideRef}
+                className={`pointer-events-none relative aspect-[63/88] w-[58vw] max-w-[250px] ${
+                  isBulk ? 'max-h-[42vh]' : 'max-h-[48vh]'
+                } rounded-2xl border-[3px] transition-all duration-150 ${frameBorder}`}
+                style={{ boxShadow: '0 0 0 100vmax rgba(0, 0, 0, 0.52)' }}
+              >
+                {!indexReady && (
+                  <div className="absolute inset-0 grid place-items-center rounded-2xl bg-black/40">
+                    <Loader2 className="h-7 w-7 animate-spin text-blood-400" />
+                  </div>
+                )}
+                {flash && (
+                  <div className="absolute inset-0 grid place-items-center rounded-2xl bg-emerald-400/20">
+                    <span className="grid h-14 w-14 place-items-center rounded-full bg-emerald-500 text-white shadow-xl animate-pop-in">
+                      <Check className="h-8 w-8" strokeWidth={3} />
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Camera Zoom Out / Zoom In & Multi-Lens Switcher Bar pinned directly below the fixed frame */}
+              {(zoomLevels.length > 1 || rearCameras.length > 1) && !lookupMatch && !reviewOpen && (
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  className="absolute left-1/2 top-full z-20 mt-3 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full bg-black/65 p-1 ring-1 ring-white/15 backdrop-blur-md"
+                >
+                  {zoomLevels.length > 1 &&
+                    zoomLevels.map((z) => {
+                      const active = Math.abs(zoom - z) < 0.14;
+                      return (
+                        <button
+                          key={z}
+                          type="button"
+                          onClick={() => applyZoom(z)}
+                          aria-label={`Set camera zoom to ${z}x`}
+                          className={`min-w-8 rounded-full px-2 py-1 text-[11px] font-black tabular-nums transition ${
+                            active ? 'bg-amber-400 text-ink-950 shadow' : 'text-zinc-200 hover:bg-white/10'
+                          }`}
+                        >
+                          {z}×
+                        </button>
+                      );
+                    })}
+
+                  {rearCameras.length > 1 &&
+                    (zoomLevels.length > 1 ? (
+                      <button
+                        type="button"
+                        onClick={cycleLens}
+                        aria-label="Switch rear camera lens"
+                        className="ml-0.5 flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-white/20 active:scale-95"
+                      >
+                        <SwitchCamera className="h-3.5 w-3.5" />
+                        <span>{rearCameras.find((c) => c.id === (selectedDeviceId || activeDeviceId))?.label ?? 'Lens'}</span>
+                      </button>
+                    ) : (
+                      rearCameras.map((cam) => {
+                        const active = cam.id === (selectedDeviceId || activeDeviceId);
+                        return (
+                          <button
+                            key={cam.id}
+                            type="button"
+                            onClick={() => setSelectedDeviceId(cam.id)}
+                            aria-label={`Switch to ${cam.label} camera`}
+                            className={`rounded-full px-2.5 py-1 text-[11px] font-black transition ${
+                              active ? 'bg-amber-400 text-ink-950 shadow' : 'text-zinc-200 hover:bg-white/10'
+                            }`}
+                          >
+                            {cam.label}
+                          </button>
+                        );
+                      })
+                    ))}
                 </div>
               )}
             </div>
@@ -859,69 +1016,12 @@ export default function CardScanner({
                 )}
               </div>
             )}
-
-            {/* Camera Zoom Out / Zoom In & Multi-Lens Switcher Bar */}
-            {(zoomLevels.length > 1 || rearCameras.length > 1) && !lookupMatch && !reviewOpen && (
-              <div
-                onPointerDown={(e) => e.stopPropagation()}
-                onTouchStart={(e) => e.stopPropagation()}
-                className="absolute bottom-2 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/65 p-1 ring-1 ring-white/15 backdrop-blur-md"
-              >
-                {zoomLevels.length > 1 &&
-                  zoomLevels.map((z) => {
-                    const active = Math.abs(zoom - z) < 0.14;
-                    return (
-                      <button
-                        key={z}
-                        type="button"
-                        onClick={() => applyZoom(z)}
-                        aria-label={`Set camera zoom to ${z}x`}
-                        className={`min-w-8 rounded-full px-2 py-1 text-[11px] font-black tabular-nums transition ${
-                          active ? 'bg-amber-400 text-ink-950 shadow' : 'text-zinc-200 hover:bg-white/10'
-                        }`}
-                      >
-                        {z}×
-                      </button>
-                    );
-                  })}
-
-                {rearCameras.length > 1 &&
-                  (zoomLevels.length > 1 ? (
-                    <button
-                      type="button"
-                      onClick={cycleLens}
-                      aria-label="Switch rear camera lens"
-                      className="ml-0.5 flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-white/20 active:scale-95"
-                    >
-                      <SwitchCamera className="h-3.5 w-3.5" />
-                      <span>{rearCameras.find((c) => c.id === (selectedDeviceId || activeDeviceId))?.label ?? 'Lens'}</span>
-                    </button>
-                  ) : (
-                    rearCameras.map((cam) => {
-                      const active = cam.id === (selectedDeviceId || activeDeviceId);
-                      return (
-                        <button
-                          key={cam.id}
-                          type="button"
-                          onClick={() => setSelectedDeviceId(cam.id)}
-                          aria-label={`Switch to ${cam.label} camera`}
-                          className={`rounded-full px-2.5 py-1 text-[11px] font-black transition ${
-                            active ? 'bg-amber-400 text-ink-950 shadow' : 'text-zinc-200 hover:bg-white/10'
-                          }`}
-                        >
-                          {cam.label}
-                        </button>
-                      );
-                    })
-                  ))}
-              </div>
-            )}
           </>
         )}
       </div>
 
       {/* Bottom Controls / Result Tray */}
-      <div className="relative z-10 bg-gradient-to-t from-black via-black/90 to-transparent px-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-3">
+      <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black via-black/90 to-transparent px-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-3">
         {/* ---- LOOKUP MODE ---- */}
         {!isBulk &&
           (lookupMatch ? (
