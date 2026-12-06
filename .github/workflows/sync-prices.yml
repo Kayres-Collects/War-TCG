@@ -29,13 +29,14 @@ jobs:
       - name: Publish data/prices.json to gh-pages
         run: |
           cp public/data/prices.json /tmp/prices.json
+          git checkout -- public/data/prices.json
           git fetch origin gh-pages
-          git checkout gh-pages
+          git checkout -B gh-pages origin/gh-pages
           mkdir -p data
           cp /tmp/prices.json data/prices.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if git diff --quiet data/prices.json; then
+          if [ -z "$(git status --porcelain data/prices.json)" ]; then
             echo "No price changes."
           else
             git add data/prices.json
