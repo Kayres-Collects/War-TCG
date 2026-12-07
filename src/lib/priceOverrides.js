@@ -1,4 +1,15 @@
-import { collection, deleteField, doc, onSnapshot, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import {
+  collection,
+  deleteField,
+  doc,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch
+} from 'firebase/firestore';
 import { db } from './firebase';
 import { adminUpdateBugReport, submitBugReport } from './bugReports';
 
@@ -16,6 +27,60 @@ export function isPriceReport(report) {
 export function parsePriceReportCardId(report) {
   if (!isPriceReport(report)) return '';
   return report.title.match(/^\[Price\]\s+([^\s·]+)/)?.[1] ?? '';
+}
+
+// Shared per-user listener tracking which cardIds currently have an open/in-progress price report.
+// Automatically clears as soon as an admin resolves or dismisses the report.
+let trackedUid = null;
+let trackedOpenIds = new Set();
+let trackedUnsub = null;
+const openReportListeners = new Set();
+
+function ensureUserPriceReportSub(uid) {
+  if (trackedUid === uid && trackedUnsub) return;
+  if (trackedUnsub) {
+    trackedUnsub();
+    trackedUnsub = null;
+  }
+  trackedUid = uid || null;
+  trackedOpenIds = new Set();
+  if (!db || !uid) {
+    openReportListeners.forEach((fn) => fn(trackedOpenIds));
+    return;
+  }
+  trackedUnsub = onSnapshot(
+    query(collection(db, 'bugReports'), where('uid', '==', uid)),
+    (snap) => {
+      const next = new Set();
+      for (const d of snap.docs) {
+        const data = d.data();
+        if (!isPriceReport(data)) continue;
+        if (data.status === 'open' || data.status === 'in_progress') {
+          const cid = parsePriceReportCardId(data);
+          if (cid) next.add(cid);
+        }
+      }
+      trackedOpenIds = next;
+      openReportListeners.forEach((fn) => fn(trackedOpenIds));
+    },
+    () => {
+      trackedOpenIds = new Set();
+      openReportListeners.forEach((fn) => fn(trackedOpenIds));
+    }
+  );
+}
+
+export function subscribeUserOpenPriceReportIds(uid, cb) {
+  if (!uid) {
+    cb(new Set());
+    return () => {};
+  }
+  ensureUserPriceReportSub(uid);
+  cb(trackedOpenIds);
+  openReportListeners.add(cb);
+  return () => {
+    openReportListeners.delete(cb);
+  };
 }
 
 export async function submitPriceReport({ uid, username, card, priceInfo }) {

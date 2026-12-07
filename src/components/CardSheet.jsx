@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Archive, Check, ExternalLink, Flag, Zap } from 'lucide-react';
 import CardImage from './CardImage';
 import Sheet from './Sheet';
@@ -6,7 +6,7 @@ import { proxyUrl } from '../lib/images';
 import { useAuth } from '../auth/context';
 import { useInventory } from '../inventory/context';
 import { formatPrice, formatPriceDate, getCardPrice, tcgplayerUrl, usePrices } from '../hooks/usePrices';
-import { submitPriceReport } from '../lib/priceOverrides';
+import { submitPriceReport, subscribeUserOpenPriceReportIds } from '../lib/priceOverrides';
 
 const COLOR_BG = {
   Red: 'bg-red-500',
@@ -26,25 +26,6 @@ function Stat({ label, value }) {
   );
 }
 
-const reportStorageKey = (id) => `war-tcg:price-reported:${id}`;
-
-function hasReportedRecently(id) {
-  try {
-    const raw = localStorage.getItem(reportStorageKey(id));
-    return raw ? Date.now() - Number(raw) < 24 * 60 * 60 * 1000 : false;
-  } catch {
-    return false;
-  }
-}
-
-function markReportedRecently(id) {
-  try {
-    localStorage.setItem(reportStorageKey(id), String(Date.now()));
-  } catch {
-    /* ignore storage errors */
-  }
-}
-
 export default function CardSheet({ card, onClose, onAddToInventory }) {
   const [hiResLoaded, setHiResLoaded] = useState(false);
   const { status, user, profile } = useAuth();
@@ -53,11 +34,19 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
   const priceInfo = getCardPrice(prices, card.id);
   const dateLabel = formatPriceDate(updatedAt);
   const canReportPrice = status === 'signedIn' && Boolean(user?.uid);
-  const [reportState, setReportState] = useState(() => (hasReportedRecently(card.id) ? 'done' : 'idle')); // 'idle' | 'sending' | 'done' | 'error'
+  const [openReportedIds, setOpenReportedIds] = useState(() => new Set());
+  const [submitStatus, setSubmitStatus] = useState('idle'); // 'idle' | 'sending' | 'error'
+
+  useEffect(() => {
+    if (!canReportPrice) return undefined;
+    return subscribeUserOpenPriceReportIds(user.uid, setOpenReportedIds);
+  }, [canReportPrice, user?.uid]);
+
+  const reportState = openReportedIds.has(card.id) ? 'done' : submitStatus;
 
   const handleReportPrice = async () => {
     if (!canReportPrice || reportState === 'sending' || reportState === 'done') return;
-    setReportState('sending');
+    setSubmitStatus('sending');
     try {
       await submitPriceReport({
         uid: user.uid,
@@ -65,10 +54,9 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
         card,
         priceInfo
       });
-      markReportedRecently(card.id);
-      setReportState('done');
+      setSubmitStatus('idle');
     } catch {
-      setReportState('error');
+      setSubmitStatus('error');
     }
   };
 
