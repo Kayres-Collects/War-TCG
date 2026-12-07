@@ -179,6 +179,7 @@ export default function AvatarCropEditor({ preview, busy, error, onCancel, onPic
       <div className="flex justify-center">
         <div
           ref={stageRef}
+          data-no-sheet-swipe
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={endPointer}

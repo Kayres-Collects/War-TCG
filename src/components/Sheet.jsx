@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useBackClose } from '../hooks/useBackClose';
@@ -16,9 +16,13 @@ const SIZE_CLS = {
 // closeNow lets the parent trigger the close animation (e.g. after picking an option).
 export default function Sheet({ label, onClose, children, glow = true, accent = 'red', size = 'md', closeNow = false }) {
   const [closingSelf, setClosing] = useState(false);
+  const [entered, setEntered] = useState(false);
+  const [dragY, setDragY] = useState(0);
+  const [dragging, setDragging] = useState(false);
   const closing = closingSelf || closeNow;
   const id = useId();
   const blue = accent === 'blue';
+  const panelRef = useRef(null);
 
   useBackClose(() => setClosing(true));
 
@@ -40,23 +44,114 @@ export default function Sheet({ label, onClose, children, glow = true, accent = 
     };
   }, [id]);
 
+  // Swipe down from the top of the sheet (or anywhere on the top grab bar) to dismiss.
+  useEffect(() => {
+    const el = panelRef.current;
+    if (!el) return;
+    let state = null;
+
+    const onStart = (e) => {
+      if (e.touches.length !== 1 || openSheets.at(-1) !== id) return;
+      if (e.target.closest?.('input, select, textarea, [data-no-sheet-swipe]')) return;
+      const t = e.touches[0];
+      state = {
+        startX: t.clientX,
+        startY: t.clientY,
+        startTime: Date.now(),
+        startedAtTop: el.scrollTop <= 1,
+        onHandle: Boolean(e.target.closest?.('[data-sheet-handle]')),
+        active: false,
+        dy: 0
+      };
+    };
+
+    const onMove = (e) => {
+      if (!state || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - state.startX;
+      const dy = t.clientY - state.startY;
+
+      if (!state.active) {
+        if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 10) {
+          state = null;
+          return;
+        }
+        if (dy < -8) {
+          // Scrolling upward inside the sheet
+          state = null;
+          return;
+        }
+        if (dy > 8 && (state.onHandle || (state.startedAtTop && el.scrollTop <= 1))) {
+          state.active = true;
+          setEntered(true);
+          setDragging(true);
+        } else {
+          return;
+        }
+      }
+
+      if (e.cancelable) e.preventDefault();
+      state.dy = Math.max(0, dy);
+      setDragY(state.dy);
+    };
+
+    const onEnd = () => {
+      if (!state) return;
+      const { active, dy, startTime } = state;
+      state = null;
+      if (!active) return;
+
+      const vy = dy / Math.max(1, Date.now() - startTime);
+      setDragging(false);
+      if (dy > 95 || (dy > 35 && vy > 0.45)) {
+        setClosing(true);
+      } else {
+        setDragY(0);
+      }
+    };
+
+    el.addEventListener('touchstart', onStart, { passive: true });
+    el.addEventListener('touchmove', onMove, { passive: false });
+    el.addEventListener('touchend', onEnd, { passive: true });
+    el.addEventListener('touchcancel', onEnd, { passive: true });
+    return () => {
+      el.removeEventListener('touchstart', onStart);
+      el.removeEventListener('touchmove', onMove);
+      el.removeEventListener('touchend', onEnd);
+      el.removeEventListener('touchcancel', onEnd);
+    };
+  }, [id]);
+
+  const backdropStyle =
+    dragging && dragY > 0 ? { opacity: Math.max(0.15, 1 - dragY / 380) } : undefined;
+  const panelStyle =
+    !closing && dragY > 0 ? { transform: `translate3d(0, ${dragY}px, 0)` } : undefined;
+
   // Portal to <body> so animated/transformed ancestors can't trap the sheet under the tab bar.
   return createPortal(
     <div
       onClick={() => setClosing(true)}
-      className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm transition-opacity duration-200 ${
-        closing ? 'opacity-0' : 'animate-fade-in'
-      }`}
+      style={backdropStyle}
+      className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm ${
+        dragging ? '' : 'transition-opacity duration-200'
+      } ${closing ? 'opacity-0' : entered ? '' : 'animate-fade-in'}`}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label={label}
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full ${SIZE_CLS[size] ?? SIZE_CLS.md} max-h-[92dvh] lg:max-h-[86dvh] overflow-y-auto overscroll-contain no-scrollbar rounded-t-[28px] sm:rounded-[28px] bg-ink-900 ring-1 ring-white/10 transition-transform duration-200 ease-in ${
+        onAnimationEnd={(e) => {
+          if (e.target === e.currentTarget) setEntered(true);
+        }}
+        style={panelStyle}
+        className={`relative w-full ${SIZE_CLS[size] ?? SIZE_CLS.md} max-h-[92dvh] lg:max-h-[86dvh] overflow-y-auto overscroll-contain no-scrollbar rounded-t-[28px] sm:rounded-[28px] bg-ink-900 ring-1 ring-white/10 ${
+          dragging ? '' : 'transition-transform duration-200 ease-in'
+        } ${
           blue ? 'shadow-[0_-20px_60px_-10px_rgba(37,99,235,0.35)]' : 'shadow-[0_-20px_60px_-10px_rgba(200,20,28,0.35)]'
         } ${
-          closing ? 'translate-y-full sm:translate-y-8' : 'animate-sheet-up'
+          closing ? 'translate-y-full sm:translate-y-8' : entered ? '' : 'animate-sheet-up'
         }`}
       >
         {glow && (
@@ -69,7 +164,7 @@ export default function Sheet({ label, onClose, children, glow = true, accent = 
           />
         )}
 
-        <div className="sticky top-0 z-10 flex items-center justify-between px-5 pt-3 pb-2">
+        <div data-sheet-handle className="sticky top-0 z-10 flex items-center justify-between px-5 pt-3 pb-2">
           <span className="mx-auto h-1.5 w-10 rounded-full bg-white/20 sm:hidden" />
           <button
             onClick={() => setClosing(true)}
