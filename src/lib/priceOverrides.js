@@ -163,3 +163,19 @@ export async function adminRemovePriceOverride({ cardId, cardName = '', adminUid
   });
   await batch.commit();
 }
+
+export async function adminClearSyncedTempPrices({ cardIds, adminUid }) {
+  const ref = priceOverridesDocRef();
+  if (!ref || !cardIds?.length) return;
+  const patch = {
+    updatedAt: serverTimestamp(),
+    updatedBy: adminUid || ''
+  };
+  for (const cid of cardIds) {
+    const cleanId = String(cid || '').trim();
+    if (!cleanId) continue;
+    patch[`overrides.${cleanId}.market`] = null;
+    patch[`overrides.${cleanId}.low`] = null;
+  }
+  await updateDoc(ref, patch);
+}

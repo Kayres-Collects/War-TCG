@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ExternalLink,
@@ -15,6 +15,7 @@ import CardImage from '../components/CardImage';
 import { formatPrice, formatPriceDate, getCardPrice, usePrices } from '../hooks/usePrices';
 import { matchesSearch } from '../lib/cardFilter';
 import {
+  adminClearSyncedTempPrices,
   adminRemovePriceOverride,
   adminResolvePriceReports,
   adminSavePriceOverride,
@@ -30,7 +31,7 @@ function tcgSearchUrl(card) {
 }
 
 export default function PriceOverridesTab({ cards, index, reports = [], adminUid }) {
-  const { prices, rawPrices, overrides, updatedAt, reload } = usePrices();
+  const { prices, rawPrices, overrides, updatedAt, loaded, reload } = usePrices();
 
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query.trim().toLowerCase());
@@ -46,15 +47,37 @@ export default function PriceOverridesTab({ cards, index, reports = [], adminUid
   const [resolvingId, setResolvingId] = useState('');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+  const clearedTempRef = useRef(new Set());
 
   useEffect(() => {
     reload().catch(() => {});
   }, [reload]);
 
+  // Auto-clear temporary Market/Low prices from Firestore once the nightly/manual sync has picked up the pinned productId.
+  useEffect(() => {
+    if (!loaded) return;
+    const toClear = [];
+    for (const [cardId, ov] of Object.entries(overrides || {})) {
+      if (!ov?.productId) continue;
+      if (ov.market == null && ov.low == null) continue;
+      if (rawPrices?.[cardId]?.id !== ov.productId) continue;
+      const key = `${cardId}:${ov.productId}:${ov.updatedAtMs || 0}`;
+      if (clearedTempRef.current.has(key)) continue;
+      clearedTempRef.current.add(key);
+      toClear.push(cardId);
+    }
+    if (!toClear.length) return;
+    adminClearSyncedTempPrices({ cardIds: toClear, adminUid }).catch(() => {});
+  }, [loaded, overrides, rawPrices, adminUid]);
+
   const handleRefreshPrices = async () => {
     setRefreshing(true);
     try {
-      await reload();
+      const fresh = await reload();
+      if (selectedCard && fresh?.rawPrices?.[selectedCard.id]?.id === overrides?.[selectedCard.id]?.productId) {
+        setTempMarket('');
+        setTempLow('');
+      }
     } finally {
       setRefreshing(false);
     }
@@ -88,11 +111,12 @@ export default function PriceOverridesTab({ cards, index, reports = [], adminUid
   const openEditor = (card) => {
     const existing = overrides[card.id];
     const currentId = existing?.productId ?? rawPrices[card.id]?.id ?? '';
+    const alreadySynced = Boolean(existing?.productId && rawPrices?.[card.id]?.id === existing.productId);
     setSelectedCard(card);
     setUrlInput(currentId ? String(currentId) : '');
     setNoteInput(existing?.note ?? '');
-    setTempMarket(existing?.market != null ? String(existing.market) : '');
-    setTempLow(existing?.low != null ? String(existing.low) : '');
+    setTempMarket(!alreadySynced && existing?.market != null ? String(existing.market) : '');
+    setTempLow(!alreadySynced && existing?.low != null ? String(existing.low) : '');
     setMsg('');
     setErr('');
   };
