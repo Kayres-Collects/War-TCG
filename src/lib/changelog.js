@@ -1,9 +1,36 @@
 // Release changelog displayed under Account → Changelog.
 // Add new releases to the top of CHANGELOG and bump APP_VERSION.
 
-export const APP_VERSION = '1.9';
+export const APP_VERSION = '1.10';
 
 export const CHANGELOG = [
+  {
+    version: '1.10',
+    date: 'Dec 7, 2026',
+    title: 'DON!! Cards, Scanner Support & Pricing Upgrades',
+    items: [
+      {
+        tag: 'New',
+        text: '216 English DON!! cards added to the database with full character and finish names (such as Gold and Foil editions), live daily TCGplayer pricing, and Inventory tracking.'
+      },
+      {
+        tag: 'New',
+        text: 'DON!! Filter: toggle “Include DON!! cards” in Filters to browse DON!! alongside regular cards, or tap “DON!! only” to view just DON!! cards.'
+      },
+      {
+        tag: 'New',
+        text: 'Card Scanner DON!! Support: scan physical DON!! cards in Lookup or Bulk Inventory mode with Gold/Foil variant switching.'
+      },
+      {
+        tag: 'New',
+        text: 'Full-page Proxy Shop with Paste List ordering: paste a decklist from OPTCGSim, War TCG Decks, or any deck site to build proxy sheets automatically.'
+      },
+      {
+        tag: 'Improved',
+        text: 'Cleaner card IDs without alt-art suffixes, one-tap “Wrong price or link?” reporting on card details, and faster automatic database & scanner updates.'
+      }
+    ]
+  },
   {
     version: '1.9',
     date: 'Dec 7, 2026',
