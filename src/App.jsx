@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Search, Layers, Swords, Coins, Archive, Bell, Camera, Megaphone, Sparkles, Store, X, Zap } from 'lucide-react';
 import { useCardDb } from './hooks/useCardDb';
 import { useInfiniteScroll } from './hooks/useInfiniteScroll';
@@ -19,13 +19,13 @@ import DeckBuilder from './screens/DeckBuilder';
 import { useDecks } from './hooks/useDecks';
 import PlayScreen from './screens/PlayScreen';
 import BountiesScreen from './screens/BountiesScreen';
+import ShopScreen from './screens/ShopScreen';
 import GameView from './screens/GameView';
 import { closeGame, openGame, useOpenGame } from './play/pendingGame';
 import SharedInventoryView from './screens/SharedInventoryView';
 import SharedDeckView from './screens/SharedDeckView';
 import RequestsSheet from './components/share/RequestsSheet';
 import ShareSheet from './components/share/ShareSheet';
-import ShopSheet from './components/shop/ShopSheet';
 import AddFriendModal from './components/friends/AddFriendModal';
 import { useShareRequests } from './hooks/useShareRequests';
 import { useNotifications } from './hooks/useNotifications';
@@ -121,7 +121,7 @@ export default function App() {
   const [showAccount, setShowAccount] = useState(false);
   const [showRequests, setShowRequests] = useState(false);
   const [showQuickShare, setShowQuickShare] = useState(false);
-  const [showShop, setShowShop] = useState(false);
+  const prevTabRef = useRef('cards');
   const shareRequests = useShareRequests();
   const notifications = useNotifications();
   const friends = useFriends();
@@ -141,6 +141,19 @@ export default function App() {
     setSwipeDir(dir);
     setActiveTab(id);
     window.scrollTo({ top: 0 });
+  };
+
+  const toggleShop = () => {
+    if (activeTab === 'shop') {
+      goToTab(prevTabRef.current || 'cards');
+    } else {
+      prevTabRef.current = activeTab;
+      goToTab('shop');
+    }
+  };
+
+  const closeShop = () => {
+    goToTab(prevTabRef.current || 'cards');
   };
 
   const openFriendInvite = (inv) => {
@@ -175,11 +188,11 @@ export default function App() {
   const swipeEnabled =
     !isDesktop &&
     !isGuest &&
+    activeTab !== 'shop' &&
     !filterOpen &&
     !inspectCard &&
     !addCard &&
     !showCardScanner &&
-    !showShop &&
     !showAccount &&
     !showRequests &&
     !showQuickShare &&
@@ -274,12 +287,17 @@ export default function App() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setShowShop(true)}
-                  aria-label="Proxy Shop"
-                  title="Proxy Shop"
-                  className="grid h-9 w-9 place-items-center rounded-full bg-ink-800 text-zinc-300 ring-1 ring-white/10 transition hover:bg-ink-700 hover:text-white active:scale-90 lg:flex lg:w-auto lg:items-center lg:gap-1.5 lg:px-3"
+                  onClick={toggleShop}
+                  aria-label="Shop"
+                  aria-current={activeTab === 'shop' ? 'page' : undefined}
+                  title="Shop"
+                  className={`grid h-9 w-9 place-items-center rounded-full transition active:scale-90 lg:flex lg:w-auto lg:items-center lg:gap-1.5 lg:px-3 ${
+                    activeTab === 'shop'
+                      ? 'bg-gradient-to-b from-blood-500 to-blood-600 text-white shadow-md shadow-blood-600/35 ring-1 ring-white/15'
+                      : 'bg-ink-800 text-zinc-300 ring-1 ring-white/10 hover:bg-ink-700 hover:text-white'
+                  }`}
                 >
-                  <Store className="h-[18px] w-[18px] lg:h-4 lg:w-4" />
+                  <Store className="h-[18px] w-[18px] lg:h-4 lg:w-4" strokeWidth={activeTab === 'shop' ? 2.4 : 2} />
                   <span className="hidden lg:inline text-xs font-bold">Shop</span>
                 </button>
                 <button
@@ -510,6 +528,8 @@ export default function App() {
             <PlayScreen decks={decksApi.decks} />
           ) : activeTab === 'decks' ? (
             <DecksScreen decksApi={decksApi} onOpen={setOpenDeckId} />
+          ) : activeTab === 'shop' ? (
+            <ShopScreen onBack={closeShop} />
           ) : (
             <BountiesScreen />
           )}
@@ -535,8 +555,6 @@ export default function App() {
           onClose={() => setShowCardScanner(false)}
         />
       )}
-
-      {showShop && !isGuest && <ShopSheet onClose={() => setShowShop(false)} />}
 
       {showAccount && <AccountSheet onClose={() => setShowAccount(false)} />}
 
