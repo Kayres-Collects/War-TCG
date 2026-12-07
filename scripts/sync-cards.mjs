@@ -147,12 +147,21 @@ async function run() {
     label: p.title_parts?.label || ''
   }));
 
-  await fs.writeFile(path.join(OUT_DIR, 'packs.json'), JSON.stringify(slimPacks));
-  await fs.writeFile(path.join(OUT_DIR, 'cards.json'), JSON.stringify(allCards));
+  let donCards = [];
+  try {
+    const { fetchDonCards } = await import('./sync-don.mjs');
+    donCards = await fetchDonCards(slimPacks);
+  } catch (err) {
+    console.warn(`\nSkipping DON!! import: ${err.message}`);
+  }
 
-  const bytes = Buffer.byteLength(JSON.stringify(allCards));
+  const finalCards = [...allCards, ...donCards];
+  await fs.writeFile(path.join(OUT_DIR, 'packs.json'), JSON.stringify(slimPacks));
+  await fs.writeFile(path.join(OUT_DIR, 'cards.json'), JSON.stringify(finalCards));
+
+  const bytes = Buffer.byteLength(JSON.stringify(finalCards));
   console.log(
-    `\nDone! Saved ${allCards.length} cards (${(bytes / 1024 / 1024).toFixed(2)} MB) to public/data/cards.json`
+    `\nDone! Saved ${finalCards.length} cards (${allCards.length} standard + ${donCards.length} DON!!, ${(bytes / 1024 / 1024).toFixed(2)} MB) to public/data/cards.json`
   );
 }
 

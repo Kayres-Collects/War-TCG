@@ -321,14 +321,15 @@ async function run() {
     else totalBase++;
 
     const overridePid = overrides.get(card.id);
-    if (overridePid) {
-      const pinned = byProductId.get(overridePid);
-      const entry = pinned ? packEntry(pinned, true) : { id: overridePid };
-      if (!pinned) {
-        console.warn(`Override product #${overridePid} for ${card.id} was not found in TCGCSV; keeping pinned link.`);
+    const directPid = overridePid ?? (Number.isSafeInteger(card.productId) && card.productId > 0 ? card.productId : null);
+    if (directPid) {
+      const pinned = byProductId.get(directPid);
+      const entry = pinned ? packEntry(pinned, true) : { id: directPid };
+      if (!pinned && overridePid) {
+        console.warn(`Override product #${directPid} for ${card.id} was not found in TCGCSV; keeping pinned link.`);
       }
       prices[card.id] = entry;
-      matchedOverrides++;
+      if (overridePid) matchedOverrides++;
       if (card.isAlt) matchedAlt++;
       else matchedBase++;
       continue;

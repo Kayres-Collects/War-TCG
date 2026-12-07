@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "sync-cards": "node scripts/sync-cards.mjs && node scripts/build-thumbs.mjs && node scripts/build-scan-index.mjs",
+    "sync-don": "node scripts/sync-don.mjs && node scripts/build-thumbs.mjs && node scripts/build-scan-index.mjs",
     "sync-prices": "node scripts/sync-prices.mjs",
     "build-thumbs": "node scripts/build-thumbs.mjs",
     "build-scan-index": "node scripts/build-scan-index.mjs",

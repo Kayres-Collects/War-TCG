@@ -128,11 +128,13 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
             )}
           </div>
 
-          <div className="grid grid-cols-3 gap-2 text-center">
-            <Stat label={card.category === 'Leader' ? 'Life' : 'Cost'} value={card.cost} />
-            <Stat label="Power" value={card.power?.toLocaleString?.() ?? card.power} />
-            <Stat label="Counter" value={card.counter ? `+${card.counter}` : null} />
-          </div>
+          {card.category !== 'DON!!' && (
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <Stat label={card.category === 'Leader' ? 'Life' : 'Cost'} value={card.cost} />
+              <Stat label="Power" value={card.power?.toLocaleString?.() ?? card.power} />
+              <Stat label="Counter" value={card.counter ? `+${card.counter}` : null} />
+            </div>
+          )}
 
           {priceInfo ? (
             <div className="rounded-2xl bg-ink-850 p-3.5 ring-1 ring-white/10">

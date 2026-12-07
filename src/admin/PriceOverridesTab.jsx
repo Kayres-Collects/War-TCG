@@ -35,7 +35,7 @@ export default function PriceOverridesTab({ cards, index, reports = [], adminUid
 
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query.trim().toLowerCase());
-  const [altsOnly, setAltsOnly] = useState(true);
+  const [scope, setScope] = useState('alts'); // 'alts' | 'don' | 'all'
   const [refreshing, setRefreshing] = useState(false);
 
   const [selectedCard, setSelectedCard] = useState(null);
@@ -122,17 +122,18 @@ export default function PriceOverridesTab({ cards, index, reports = [], adminUid
   };
 
   const searchResults = useMemo(() => {
-    if (deferredQuery.length < 2) return [];
+    if (scope !== 'don' && deferredQuery.length < 2) return [];
     const out = [];
     for (const c of cards) {
-      if (altsOnly && !c.isAlt) continue;
-      if (matchesSearch(c, deferredQuery)) {
+      if (scope === 'alts' && !c.isAlt) continue;
+      if (scope === 'don' && c.category !== 'DON!!') continue;
+      if (!deferredQuery || matchesSearch(c, deferredQuery)) {
         out.push(c);
-        if (out.length >= 40) break;
+        if (out.length >= 60) break;
       }
     }
     return out;
-  }, [cards, deferredQuery, altsOnly]);
+  }, [cards, deferredQuery, scope]);
 
   const overrideList = useMemo(() => {
     return Object.entries(overrides || {})
@@ -353,18 +354,24 @@ export default function PriceOverridesTab({ cards, index, reports = [], adminUid
               </button>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() => setAltsOnly((v) => !v)}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-2xl px-3.5 py-2.5 text-xs font-black ring-1 transition ${
-              altsOnly
-                ? 'bg-amber-400/15 text-amber-200 ring-amber-400/40'
-                : 'bg-ink-900/90 text-zinc-400 ring-white/10 hover:text-zinc-200'
-            }`}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            {altsOnly ? 'Alt arts only' : 'All cards'}
-          </button>
+          <div className="flex shrink-0 rounded-2xl bg-ink-900/90 p-1 ring-1 ring-white/10">
+            {[
+              ['alts', 'Alt arts'],
+              ['don', 'DON!!'],
+              ['all', 'All']
+            ].map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setScope(id)}
+                className={`rounded-xl px-3 py-1.5 text-xs font-black transition ${
+                  scope === id ? 'bg-amber-400/20 text-amber-200 ring-1 ring-amber-400/40' : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* ---- Selected Card Editor ---- */}
@@ -547,12 +554,12 @@ export default function PriceOverridesTab({ cards, index, reports = [], adminUid
         )}
 
         {/* ---- Search Results ---- */}
-        {deferredQuery.length >= 2 && (
+        {(scope === 'don' || deferredQuery.length >= 2) && (
           searchResults.length === 0 ? (
             <p className="py-4 text-center text-xs text-zinc-500">
-              No {altsOnly ? 'alt-art ' : ''}cards match “{query}”.
-              {altsOnly && (
-                <button type="button" onClick={() => setAltsOnly(false)} className="ml-1.5 font-bold text-sky-300 hover:underline">
+              No {scope === 'alts' ? 'alt-art ' : scope === 'don' ? 'DON!! ' : ''}cards match “{query}”.
+              {scope !== 'all' && (
+                <button type="button" onClick={() => setScope('all')} className="ml-1.5 font-bold text-sky-300 hover:underline">
                   Search all cards
                 </button>
               )}

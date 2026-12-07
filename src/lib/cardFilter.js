@@ -1,4 +1,4 @@
-export const EMPTY_FILTER = { keywords: [], colors: [], categories: [], alts: false };
+export const EMPTY_FILTER = { keywords: [], colors: [], categories: [], alts: false, don: 'off' };
 
 export const COLOR_NAMES = ['Red', 'Green', 'Blue', 'Purple', 'Black', 'Yellow'];
 export const CATEGORY_NAMES = ['Leader', 'Character', 'Event', 'Stage'];
@@ -8,7 +8,7 @@ const SET_CODE = /^[a-z]{1,3}\d{1,3}$/; // op18, st01, eb02, prb02
 const CARD_ID = /^[a-z]{1,3}-?\d{1,3}-\d{1,3}/; // op18-001
 
 export const countActive = (f) =>
-  f.keywords.length + f.colors.length + f.categories.length + (f.alts ? 1 : 0);
+  f.keywords.length + f.colors.length + f.categories.length + (f.alts ? 1 : 0) + (f.don && f.don !== 'off' ? 1 : 0);
 
 export const isEmptyFilter = (f) => countActive(f) === 0;
 
@@ -25,7 +25,9 @@ function matchesKeyword(card, raw, packLabels) {
   const kw = raw.trim().toLowerCase();
   const code = squash(kw);
   if (CARD_ID.test(kw)) return squash(card.id).startsWith(code);
-  if (SET_CODE.test(code) && (setOf(card) === code || packLabels[card.packId]?.includes(code))) return true;
+  if (SET_CODE.test(code) && (setOf(card) === code || packLabels[card.packId]?.includes(code) || card.types.some((t) => squash(t) === code))) {
+    return true;
+  }
   return (
     card.category.toLowerCase() === kw ||
     card.colors.some((c) => c.toLowerCase() === kw) ||
@@ -38,9 +40,16 @@ function matchesKeyword(card, raw, packLabels) {
 
 // Set codes are OR'd together ("op17" + "op18" = either set); every other keyword must match (AND).
 export function matchesFilter(card, f, packLabels) {
-  if (!f.alts && card.isAlt) return false;
-  if (f.categories.length && !f.categories.includes(card.category)) return false;
-  if (f.colors.length && !f.colors.some((c) => card.colors.includes(c))) return false;
+  const donMode = f.don || 'off';
+  const isDon = card.category === 'DON!!';
+  if (donMode === 'only' && !isDon) return false;
+  if (donMode === 'off' && isDon) return false;
+
+  if (!isDon) {
+    if (!f.alts && card.isAlt) return false;
+    if (f.categories.length && !f.categories.includes(card.category)) return false;
+    if (f.colors.length && !f.colors.some((c) => card.colors.includes(c))) return false;
+  }
   if (!f.keywords.length) return true;
 
   const setKeywords = f.keywords.filter((k) => SET_CODE.test(squash(k)));
@@ -55,6 +64,7 @@ export function matchesSearch(card, q) {
   return (
     card.name.toLowerCase().includes(q) ||
     card.id.toLowerCase().includes(q) ||
+    card.baseId.toLowerCase().includes(q) ||
     card.types.some((t) => t.toLowerCase().includes(q)) ||
     card.effect.toLowerCase().includes(q)
   );
@@ -63,7 +73,10 @@ export function matchesSearch(card, q) {
 // Suggestion list for the keyword box: sets, traits, types, attributes.
 export function buildSuggestions(cards, packs) {
   const traitCounts = new Map();
-  for (const c of cards) for (const t of c.types) traitCounts.set(t, (traitCounts.get(t) ?? 0) + 1);
+  for (const c of cards) {
+    if (c.category === 'DON!!') continue;
+    for (const t of c.types) traitCounts.set(t, (traitCounts.get(t) ?? 0) + 1);
+  }
 
   const sets = new Map();
   for (const p of packs) {
@@ -107,7 +120,9 @@ export function suggest(index, text, exclude, limit = 6) {
 
 // Inventory/shared-inventory rows: filters apply to the linked card; search also checks the row's own text.
 export function matchesItem(item, card, q, f, packLabels) {
-  if (!isEmptyFilter({ ...f, alts: false }) && (!card || !matchesFilter(card, { ...f, alts: true }, packLabels))) return false;
+  const invCheck = { ...f, alts: false, don: f.don === 'only' ? 'only' : 'off' };
+  const invFilter = { ...f, alts: true, don: f.don === 'only' ? 'only' : 'include' };
+  if (!isEmptyFilter(invCheck) && (!card || !matchesFilter(card, invFilter, packLabels))) return false;
   if (!q) return true;
   return (
     (card && matchesSearch(card, q)) ||

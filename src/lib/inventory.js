@@ -72,13 +72,22 @@ export const money = (n) =>
 export function buildCardIndex(cards) {
   const byId = new Map();
   const byBase = new Map();
+  const byDonGroup = new Map();
   for (const c of cards) {
     if (!byId.has(c.id)) byId.set(c.id, c);
+    if (c.category === 'DON!!') {
+      if (c.donGroup) {
+        const list = byDonGroup.get(c.donGroup) ?? [];
+        if (!list.some((x) => x.id === c.id)) list.push(c);
+        byDonGroup.set(c.donGroup, list);
+      }
+      continue;
+    }
     const list = byBase.get(c.baseId) ?? [];
     if (!list.some((x) => x.id === c.id)) list.push(c);
     byBase.set(c.baseId, list);
   }
-  return { byId, byBase };
+  return { byId, byBase, byDonGroup };
 }
 
 const HEADERS = {

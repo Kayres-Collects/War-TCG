@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Bookmark, BookmarkPlus, Check, Plus, Sparkles, X } from 'lucide-react';
+import { Bookmark, BookmarkPlus, Check, Plus, Sparkles, X, Zap } from 'lucide-react';
 import { CATEGORY_NAMES, COLOR_NAMES, EMPTY_FILTER, isEmptyFilter, suggest } from '../lib/cardFilter';
 
 const COLOR_DOT = {
@@ -15,6 +15,7 @@ const toggle = (list, value) => (list.includes(value) ? list.filter((v) => v !==
 
 const sameFilter = (a, b) =>
   a.alts === b.alts &&
+  (a.don || 'off') === (b.don || 'off') &&
   [a.keywords, a.colors, a.categories].every((list, i) => {
     const other = [b.keywords, b.colors, b.categories][i] ?? [];
     return list.length === other.length && list.every((v) => other.includes(v));
@@ -91,6 +92,8 @@ export default function FilterPanel({ open, filter, onChange, onClose, suggestio
     }
   };
 
+  const donActive = filter.don === 'include' || filter.don === 'only';
+
   return (
     <div
       className={`grid transition-[grid-template-rows,opacity] duration-300 ease-smooth ${
@@ -116,7 +119,13 @@ export default function FilterPanel({ open, filter, onChange, onClose, suggestio
                       <button
                         type="button"
                         onClick={() =>
-                          onChange({ keywords: s.keywords ?? [], colors: s.colors ?? [], categories: s.categories ?? [], alts: !!s.alts })
+                          onChange({
+                            keywords: s.keywords ?? [],
+                            colors: s.colors ?? [],
+                            categories: s.categories ?? [],
+                            alts: !!s.alts,
+                            don: s.don || 'off'
+                          })
                         }
                         className="flex items-center gap-1.5 py-2 pl-3.5 pr-1 text-xs font-bold"
                       >
@@ -236,27 +245,88 @@ export default function FilterPanel({ open, filter, onChange, onClose, suggestio
             </div>
           </Section>
 
-          {showAlts && (
-          <button
-            type="button"
-            onClick={() => set({ alts: !filter.alts })}
-            aria-pressed={filter.alts}
-            className="flex w-full items-center justify-between rounded-2xl bg-ink-800/80 px-4 py-3 ring-1 ring-white/10"
-          >
-            <span className="flex items-center gap-2 text-sm font-semibold">
-              <Sparkles className="h-4 w-4 text-blood-400" />
-              Include alt arts
-            </span>
-            <span
-              className={`relative h-6 w-11 rounded-full transition ${filter.alts ? 'bg-blood-500' : 'bg-ink-600'}`}
-            >
-              <span
-                className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all duration-200 ease-smooth ${
-                  filter.alts ? 'left-[22px]' : 'left-0.5'
+          {showAlts ? (
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => set({ alts: !filter.alts })}
+                aria-pressed={filter.alts}
+                className="flex w-full items-center justify-between rounded-2xl bg-ink-800/80 px-4 py-3 ring-1 ring-white/10"
+              >
+                <span className="flex items-center gap-2 text-sm font-semibold">
+                  <Sparkles className="h-4 w-4 text-blood-400" />
+                  Include alt arts
+                </span>
+                <span
+                  className={`relative h-6 w-11 rounded-full transition ${filter.alts ? 'bg-blood-500' : 'bg-ink-600'}`}
+                >
+                  <span
+                    className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all duration-200 ease-smooth ${
+                      filter.alts ? 'left-[22px]' : 'left-0.5'
+                    }`}
+                  />
+                </span>
+              </button>
+
+              <div className="rounded-2xl bg-ink-800/80 ring-1 ring-white/10">
+                <button
+                  type="button"
+                  onClick={() => set({ don: donActive ? 'off' : 'include' })}
+                  aria-pressed={donActive}
+                  className="flex w-full items-center justify-between px-4 py-3"
+                >
+                  <span className="flex items-center gap-2 text-sm font-semibold">
+                    <Zap className="h-4 w-4 text-amber-400" />
+                    Include DON!! cards
+                  </span>
+                  <span
+                    className={`relative h-6 w-11 rounded-full transition ${donActive ? 'bg-blood-500' : 'bg-ink-600'}`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all duration-200 ease-smooth ${
+                        donActive ? 'left-[22px]' : 'left-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+                {donActive && (
+                  <div className="flex items-center justify-between border-t border-white/5 px-4 py-2.5 animate-fade-in">
+                    <span className="text-xs font-semibold text-zinc-400">Show only DON!! cards</span>
+                    <button
+                      type="button"
+                      aria-pressed={filter.don === 'only'}
+                      onClick={() => set({ don: filter.don === 'only' ? 'include' : 'only' })}
+                      className={`rounded-full px-3 py-1 text-xs font-black ring-1 transition active:scale-95 ${
+                        filter.don === 'only'
+                          ? 'bg-amber-400 text-ink-950 ring-amber-300'
+                          : 'bg-ink-900 text-zinc-300 ring-white/10 hover:text-white'
+                      }`}
+                    >
+                      DON!! only
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between rounded-2xl bg-ink-800/80 px-4 py-3 ring-1 ring-white/10">
+              <span className="flex items-center gap-2 text-sm font-semibold">
+                <Zap className="h-4 w-4 text-amber-400" />
+                DON!! cards only
+              </span>
+              <button
+                type="button"
+                aria-pressed={filter.don === 'only'}
+                onClick={() => set({ don: filter.don === 'only' ? 'off' : 'only' })}
+                className={`rounded-full px-3 py-1 text-xs font-black ring-1 transition active:scale-95 ${
+                  filter.don === 'only'
+                    ? 'bg-amber-400 text-ink-950 ring-amber-300'
+                    : 'bg-ink-900 text-zinc-300 ring-white/10 hover:text-white'
                 }`}
-              />
-            </span>
-          </button>
+              >
+                DON!! only
+              </button>
+            </div>
           )}
 
           <div className="sticky bottom-0 -mx-4 bg-gradient-to-t from-ink-900 from-75% to-transparent px-4 pb-4 pt-4">

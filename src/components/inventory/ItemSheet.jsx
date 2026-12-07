@@ -23,7 +23,11 @@ export default function ItemSheet({ sectionId, item, index, onClose }) {
   const [inspecting, setInspecting] = useState(false);
 
   const card = cardId ? index.byId.get(cardId) : null;
-  const printings = card ? index.byBase.get(card.baseId) ?? [] : [];
+  const printings = card
+    ? card.category === 'DON!!'
+      ? index.byDonGroup?.get(card.donGroup) ?? []
+      : index.byBase.get(card.baseId) ?? []
+    : [];
   const { unitPrice: effectiveUnit, isLive, info: liveInfo } = inventoryUnitPrice(prices, { ...item, card: cardId, variant });
 
   const run = async (kind, fn) => {

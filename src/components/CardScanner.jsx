@@ -128,16 +128,28 @@ function playScanTick() {
   }
 }
 
-// Build a deduplicated list of alternate candidates: sibling printings (same baseId) + top visual runner-ups.
+function donFinishTag(card) {
+  const n = card?.name || '';
+  if (/\(gold\)/i.test(n)) return 'Gold';
+  if (/special foil/i.test(n)) return 'Sp. Foil';
+  if (/foil/i.test(n)) return 'Foil';
+  if (/alternate art|parallel/i.test(n)) return 'Alt';
+  return 'Regular';
+}
+
+// Build a deduplicated list of alternate candidates: sibling printings (same baseId or donGroup) + top visual runner-ups.
 function buildAlternatives(primaryCard, topHits, cardIndex) {
   if (!primaryCard) return [];
   const seen = new Set([primaryCard.id]);
   const out = [];
-  const siblings = cardIndex.byBase.get(primaryCard.baseId) ?? [];
+  const isDon = primaryCard.category === 'DON!!';
+  const siblings = isDon
+    ? (cardIndex.byDonGroup?.get(primaryCard.donGroup) ?? [])
+    : (cardIndex.byBase.get(primaryCard.baseId) ?? []);
   for (const s of siblings) {
     if (!seen.has(s.id)) {
       seen.add(s.id);
-      out.push({ card: s, tag: s.isAlt ? 'Alt' : 'Base' });
+      out.push({ card: s, tag: isDon ? donFinishTag(s) : s.isAlt ? 'Alt' : 'Base' });
     }
   }
   for (const h of topHits ?? []) {
@@ -1254,7 +1266,9 @@ export default function CardScanner({
                           <CardImage card={alt} className="absolute inset-0" />
                         </span>
                         <span className="max-w-[7rem]">
-                          <span className="block truncate text-[10px] font-black text-white">{alt.baseId}</span>
+                          <span className="block truncate text-[10px] font-black text-white">
+                            {alt.category === 'DON!!' ? alt.name.replace(/^DON!!\s*Card\s*/i, '') || 'DON!!' : alt.baseId}
+                          </span>
                           <span className="block text-[9px] font-bold text-amber-300">{tag}</span>
                         </span>
                       </button>
@@ -1501,7 +1515,9 @@ export default function CardScanner({
                         <span className="relative aspect-[63/88] w-5 overflow-hidden rounded">
                           <CardImage card={alt} className="absolute inset-0" />
                         </span>
-                        <span>{alt.baseId}</span>
+                        <span className="max-w-28 truncate">
+                          {alt.category === 'DON!!' ? alt.name.replace(/^DON!!\s*Card\s*/i, '') || 'DON!!' : alt.baseId}
+                        </span>
                         {alt.isAlt && <Sparkles className="h-2.5 w-2.5 text-amber-300" />}
                         {!alt.isAlt && tag !== 'Base' && <span className="text-zinc-500">{tag}</span>}
                       </button>

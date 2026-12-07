@@ -31,7 +31,7 @@ export function describeRestrictions(r) {
 }
 
 export function isLegalFor(card, leader, restr = leaderRestrictions(leader)) {
-  if (!card || !leader || card.category === 'Leader') return false;
+  if (!card || !leader || card.category === 'Leader' || card.category === 'DON!!') return false;
   if (!card.colors.some((c) => leader.colors.includes(c))) return false;
   if (restr.maxCost !== undefined && (card.cost ?? 0) > restr.maxCost) return false;
   if (restr.maxEventCost !== undefined && card.category === 'Event' && (card.cost ?? 0) > restr.maxEventCost) return false;
