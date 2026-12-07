@@ -755,7 +755,7 @@ export default function ShopScreen({ onBack }) {
                       </p>
                     ) : (
                       <p className="text-[11px] text-zinc-500">
-                        Paste straight from OPTCGSim, War TCG Decks, or any deck site — quantities are counted automatically and sent to the shop as a downloadable <code className="font-mono text-zinc-300">.txt</code> list.
+                        Paste a decklist from OPTCGSim, War TCG Decks, or any deck site.
                       </p>
                     )}
                   </div>

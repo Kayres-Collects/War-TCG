@@ -13,7 +13,6 @@ import {
   formatBanRemaining,
   freezeUntilMs,
   isBountyFrozen,
-  LOSS_PERCENT,
   submitClaim,
   topBountiesQuery,
   withdrawClaim
@@ -303,7 +302,7 @@ export default function BountiesScreen() {
             </div>
           )}
           <p className="mx-auto max-w-xs text-center text-xs text-zinc-500">
-            Win a 💰 Bounty game to claim your opponent’s bounty; lose and drop {LOSS_PERCENT}% (min ฿1). Repeat matches vs. the same player within 24h pay 50% → 25% → 0%.
+            Win a 💰 Bounty game to claim your opponent’s bounty; lose and drop a percentage of yours.
           </p>
           <TopTen me={user.uid} profile={profile} now={now} />
         </div>
