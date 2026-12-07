@@ -24,6 +24,7 @@ import {
   ShieldCheck,
   Snowflake,
   Sparkles,
+  Store,
   Swords,
   Trash2,
   TrendingUp,
@@ -59,6 +60,7 @@ import {
   adminUnbanUser,
   adminUnfreezeBounty
 } from '../lib/admin';
+import { DEFAULT_SHOP_SETTINGS, subscribeAllProxyOrders, subscribeShopSettings } from '../lib/shop';
 import { describeSettings, modeLabel } from '../lib/play';
 import Avatar from '../components/auth/Avatar';
 import CardImage from '../components/CardImage';
@@ -66,6 +68,7 @@ import { ErrorNote, GoogleButton, PrimaryButton } from '../components/auth/field
 import PlayerInspector from './PlayerInspector';
 import EventsAndNotifyTab from './EventsAndNotifyTab';
 import BugReportsTab from './BugReportsTab';
+import ProxyShopTab from './ProxyShopTab';
 
 const input =
   'w-full rounded-2xl bg-ink-800/90 px-4 py-3 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70';
@@ -88,13 +91,15 @@ const ACTION_BADGE = {
   event_end: ['Event End', 'bg-zinc-500/20 text-zinc-300 ring-white/15'],
   new_era: ['New Era', 'bg-blood-500/20 text-blood-300 ring-blood-500/40'],
   bug_update: ['Bug', 'bg-amber-400/15 text-amber-300 ring-amber-400/35'],
+  shop_inventory: ['Shop Stock', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
+  proxy_order: ['Proxy Order', 'bg-sky-500/15 text-sky-300 ring-sky-500/30'],
   temp_ban: ['Temp Ban', 'bg-orange-500/15 text-orange-300 ring-orange-500/30'],
   perma_ban: ['Perma Ban', 'bg-blood-500/20 text-blood-300 ring-blood-500/40'],
   unban: ['Unban', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
   claim_approve: ['Claim Paid', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
   claim_deny: ['Claim Denied', 'bg-zinc-500/20 text-zinc-300 ring-white/15'],
   end_game: ['Force End', 'bg-sky-500/15 text-sky-300 ring-sky-500/30'],
-  delete_game: ['Delete Game', 'bg-blood-500/15 text-blood-300 ring-blood-500/30']
+  delete_game: ['Delete Game', 'bg-blood-500/20 text-blood-300 ring-blood-500/30']
 };
 
 function fmtTime(ms) {
@@ -1020,6 +1025,8 @@ export default function AdminApp() {
   const [activeEvent, setActiveEvent] = useState(null);
   const [broadcasts, setBroadcasts] = useState([]);
   const [bugReports, setBugReports] = useState([]);
+  const [shop, setShop] = useState({ exists: false, ...DEFAULT_SHOP_SETTINGS });
+  const [proxyOrders, setProxyOrders] = useState([]);
 
   const now = useNow(30_000);
   const { cards } = useCardDb();
@@ -1114,7 +1121,9 @@ export default function AdminApp() {
             })
           ),
         () => setBugReports([])
-      )
+      ),
+      subscribeShopSettings(setShop),
+      subscribeAllProxyOrders(setProxyOrders)
     ];
     return () => unsubs.forEach((u) => u());
   }, [admin]);
@@ -1126,6 +1135,7 @@ export default function AdminApp() {
 
   const openFlagCount = useMemo(() => flags.filter((f) => f.status === 'open').length, [flags]);
   const openBugCount = useMemo(() => bugReports.filter((r) => r.status === 'open').length, [bugReports]);
+  const pendingProxyCount = useMemo(() => proxyOrders.filter((o) => o.status === 'pending').length, [proxyOrders]);
   const eventLive = isLiveEventActive(activeEvent, now);
   const selectedPlayer = useMemo(() => players.find((p) => p.id === selectedUid) ?? null, [players, selectedUid]);
 
@@ -1139,6 +1149,7 @@ export default function AdminApp() {
 
   const TABS = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard, badge: openFlagCount },
+    { id: 'shop', label: 'Proxy Shop', icon: Store, badge: pendingProxyCount },
     { id: 'players', label: 'Players', icon: Users },
     { id: 'events', label: 'Events & Push', icon: Sparkles, dot: eventLive },
     { id: 'bugs', label: 'Bug Reports', icon: Bug, badge: openBugCount },
@@ -1219,6 +1230,10 @@ export default function AdminApp() {
               onSelectUid={inspectPlayer}
               onGoTab={setTab}
             />
+          )}
+
+          {tab === 'shop' && (
+            <ProxyShopTab shop={shop} orders={proxyOrders} index={index} adminUid={user.uid} onSelectUid={inspectPlayer} />
           )}
 
           {tab === 'players' &&

@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
-import { Search, Layers, Swords, Coins, Archive, Bell, Camera, Megaphone, Sparkles, X, Zap } from 'lucide-react';
+import { Search, Layers, Swords, Coins, Archive, Bell, Camera, Megaphone, Sparkles, Store, X, Zap } from 'lucide-react';
 import { useCardDb } from './hooks/useCardDb';
 import { useInfiniteScroll } from './hooks/useInfiniteScroll';
 import { useMediaQuery } from './hooks/useMediaQuery';
@@ -25,6 +25,7 @@ import SharedInventoryView from './screens/SharedInventoryView';
 import SharedDeckView from './screens/SharedDeckView';
 import RequestsSheet from './components/share/RequestsSheet';
 import ShareSheet from './components/share/ShareSheet';
+import ShopSheet from './components/shop/ShopSheet';
 import AddFriendModal from './components/friends/AddFriendModal';
 import { useShareRequests } from './hooks/useShareRequests';
 import { useNotifications } from './hooks/useNotifications';
@@ -120,6 +121,7 @@ export default function App() {
   const [showAccount, setShowAccount] = useState(false);
   const [showRequests, setShowRequests] = useState(false);
   const [showQuickShare, setShowQuickShare] = useState(false);
+  const [showShop, setShowShop] = useState(false);
   const shareRequests = useShareRequests();
   const notifications = useNotifications();
   const friends = useFriends();
@@ -177,6 +179,7 @@ export default function App() {
     !inspectCard &&
     !addCard &&
     !showCardScanner &&
+    !showShop &&
     !showAccount &&
     !showRequests &&
     !showQuickShare &&
@@ -269,6 +272,16 @@ export default function App() {
                   <span className="text-blood-400">฿</span>
                   <span className="tabular-nums">{(profile?.berries ?? 0).toLocaleString()}</span>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setShowShop(true)}
+                  aria-label="Proxy Shop"
+                  title="Proxy Shop"
+                  className="grid h-9 w-9 place-items-center rounded-full bg-ink-800 text-zinc-300 ring-1 ring-white/10 transition hover:bg-ink-700 hover:text-white active:scale-90 lg:flex lg:w-auto lg:items-center lg:gap-1.5 lg:px-3"
+                >
+                  <Store className="h-[18px] w-[18px] lg:h-4 lg:w-4" />
+                  <span className="hidden lg:inline text-xs font-bold">Shop</span>
+                </button>
                 <button
                   onClick={() => setShowRequests(true)}
                   aria-label={totalUnread ? `Notifications (${totalUnread} new)` : 'Notifications'}
@@ -522,6 +535,8 @@ export default function App() {
           onClose={() => setShowCardScanner(false)}
         />
       )}
+
+      {showShop && !isGuest && <ShopSheet onClose={() => setShowShop(false)} />}
 
       {showAccount && <AccountSheet onClose={() => setShowAccount(false)} />}
 

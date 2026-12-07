@@ -739,5 +739,101 @@ service cloud.firestore {
         && request.resource.data.read == false
         && request.resource.data.createdAt == request.time;
     }
+
+    // shop/proxy → proxy shop materials (paper, pouches, ink) and per-sheet pricing.
+    // Non-admins can only decrement paper & pouches atomically when creating a valid proxyOrder.
+    match /shop/proxy {
+      function validOrderDeduction() {
+        let oid = request.resource.data.lastOrderId;
+        let orderPath = /databases/$(database)/documents/proxyOrders/$(oid);
+        let orderAfter = getAfter(orderPath).data;
+        return signedIn()
+          && notBanned()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paper', 'pouches', 'lastOrderId', 'updatedAt'])
+          && oid is string
+          && !exists(orderPath)
+          && existsAfter(orderPath)
+          && orderAfter.uid == request.auth.uid
+          && orderAfter.sheets is int
+          && orderAfter.sheets >= 1
+          && request.resource.data.paper == resource.data.paper - orderAfter.sheets
+          && request.resource.data.pouches == resource.data.pouches - orderAfter.sheets
+          && request.resource.data.paper >= 0
+          && request.resource.data.pouches >= 0
+          && request.resource.data.updatedAt == request.time;
+      }
+      allow read: if signedIn();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || validOrderDeduction();
+    }
+
+    // proxyOrders/{orderId} → customer proxy requests (no upfront payment) sent to the admin shop panel.
+    match /proxyOrders/{orderId} {
+      function shopPath() {
+        return /databases/$(database)/documents/shop/proxy;
+      }
+      function validOrderCreate() {
+        let d = request.resource.data;
+        let shopBefore = get(shopPath()).data;
+        let shopAfter = getAfter(shopPath()).data;
+        return signedIn()
+          && notBanned()
+          && exists(shopPath())
+          && d.keys().hasOnly([
+            'uid', 'username', 'items', 'totalCards', 'sheets', 'pricePerSheet',
+            'totalPrice', 'note', 'status', 'materialsDeducted', 'materialsRestocked',
+            'adminNote', 'createdAt'
+          ])
+          && d.uid == request.auth.uid
+          && d.username == myUsername()
+          && d.items is list
+          && d.items.size() > 0
+          && d.items.size() <= 100
+          && d.totalCards is int
+          && d.totalCards >= 1
+          && d.totalCards <= 900
+          && d.sheets is int
+          && d.sheets == math.floor((d.totalCards + 8) / 9)
+          && d.sheets >= 1
+          && shopBefore.paper >= d.sheets
+          && shopBefore.pouches >= d.sheets
+          && shopAfter.paper == shopBefore.paper - d.sheets
+          && shopAfter.pouches == shopBefore.pouches - d.sheets
+          && d.pricePerSheet == shopBefore.pricePerSheet
+          && d.totalPrice is number
+          && d.totalPrice >= 0
+          && d.note is string
+          && d.note.size() <= 300
+          && d.status == 'pending'
+          && d.materialsDeducted == true
+          && d.materialsRestocked == false
+          && d.adminNote == ''
+          && d.createdAt == request.time;
+      }
+      allow read: if signedIn() && (isAdmin() || resource.data.uid == request.auth.uid);
+      allow create: if validOrderCreate();
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'adminNote', 'materialsRestocked', 'updatedAt', 'updatedBy'
+        ])
+        && request.resource.data.status in ['pending', 'printing', 'ready', 'completed', 'cancelled'];
+      allow delete: if isAdmin();
+
+      // proxyOrders/{orderId}/images/{itemId} → compressed custom artwork uploaded for proxy printing.
+      match /images/{itemId} {
+        allow read: if signedIn()
+          && (isAdmin() || get(/databases/$(database)/documents/proxyOrders/$(orderId)).data.uid == request.auth.uid);
+        allow create: if signedIn()
+          && notBanned()
+          && get(/databases/$(database)/documents/proxyOrders/$(orderId)).data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['dataUrl', 'name'])
+          && request.resource.data.dataUrl is string
+          && request.resource.data.dataUrl.size() <= 700000
+          && request.resource.data.name is string
+          && request.resource.data.name.size() <= 80;
+        allow update: if false;
+        allow delete: if isAdmin();
+      }
+    }
   }
 }

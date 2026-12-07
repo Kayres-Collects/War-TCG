@@ -1,0 +1,339 @@
+import {
+  collection,
+  doc,
+  getDocs,
+  onSnapshot,
+  orderBy,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  where,
+  writeBatch
+} from 'firebase/firestore';
+import { db } from './firebase';
+import { tsToMs } from './bounty';
+
+export const CARDS_PER_SHEET = 9;
+export const DEFAULT_SHOP_SETTINGS = {
+  paper: 0,
+  pouches: 0,
+  ink: 'high', // 'high' | 'medium' | 'low' (informational only; does not block orders)
+  pricePerSheet: 3
+};
+
+export const INK_LEVELS = [
+  { id: 'high', label: 'High', cls: 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/35' },
+  { id: 'medium', label: 'Medium', cls: 'bg-amber-400/15 text-amber-300 ring-amber-400/35' },
+  { id: 'low', label: 'Low', cls: 'bg-blood-500/15 text-blood-300 ring-blood-500/35' }
+];
+
+export const ORDER_STATUS = {
+  pending: { label: 'Pending', cls: 'bg-amber-400/15 text-amber-300 ring-amber-400/35' },
+  printing: { label: 'Printing', cls: 'bg-sky-500/15 text-sky-300 ring-sky-500/35' },
+  ready: { label: 'Ready', cls: 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/35' },
+  completed: { label: 'Completed', cls: 'bg-zinc-500/20 text-zinc-200 ring-white/15' },
+  cancelled: { label: 'Cancelled', cls: 'bg-blood-500/15 text-blood-300 ring-blood-500/35' }
+};
+
+export const shopDocRef = () => doc(db, 'shop', 'proxy');
+export const proxyOrdersRef = () => collection(db, 'proxyOrders');
+
+export function sheetsForCards(totalCards) {
+  const n = Math.max(0, Math.floor(Number(totalCards) || 0));
+  return n > 0 ? Math.ceil(n / CARDS_PER_SHEET) : 0;
+}
+
+export function availableSheetsFrom(settings) {
+  const paper = Math.max(0, Math.floor(Number(settings?.paper) || 0));
+  const pouches = Math.max(0, Math.floor(Number(settings?.pouches) || 0));
+  return Math.min(paper, pouches);
+}
+
+export function normalizeShopSettings(raw) {
+  const paper = Math.max(0, Math.floor(Number(raw?.paper) || 0));
+  const pouches = Math.max(0, Math.floor(Number(raw?.pouches) || 0));
+  const ink = ['high', 'medium', 'low'].includes(raw?.ink) ? raw.ink : 'high';
+  const rawPrice = Number(raw?.pricePerSheet);
+  const pricePerSheet = Number.isFinite(rawPrice) && rawPrice >= 0 ? Number(rawPrice.toFixed(2)) : 3;
+  return { paper, pouches, ink, pricePerSheet };
+}
+
+export function formatMoney(n) {
+  const val = Number(n) || 0;
+  return Number.isInteger(val) ? `$${val}` : `$${val.toFixed(2)}`;
+}
+
+// Compress a custom uploaded proxy image into a crisp print-ready JPEG data URL (< 350 KB)
+// so each image fits comfortably in its own Firestore subcollection document (Spark free plan).
+export async function compressProxyImage(file) {
+  if (!file || !file.type?.startsWith('image/')) {
+    throw new Error('Please pick a valid image file (PNG, JPG, or WEBP).');
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Couldn’t read that image file.'));
+      el.src = url;
+    });
+    const maxW = 750;
+    const maxH = 1050;
+    const scale = Math.min(1, maxW / (img.naturalWidth || maxW), maxH / (img.naturalHeight || maxH));
+    const w = Math.max(1, Math.round(img.naturalWidth * scale));
+    const h = Math.max(1, Math.round(img.naturalHeight * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, w, h);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, w, h);
+
+    let dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+    if (dataUrl.length > 360_000) dataUrl = canvas.toDataURL('image/jpeg', 0.74);
+    if (dataUrl.length > 520_000) dataUrl = canvas.toDataURL('image/jpeg', 0.6);
+    if (dataUrl.length > 650_000) {
+      throw new Error('That image is still too large after compression. Try a smaller file.');
+    }
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export function subscribeShopSettings(cb) {
+  return onSnapshot(
+    shopDocRef(),
+    (snap) => cb({ exists: snap.exists(), ...normalizeShopSettings(snap.exists() ? snap.data() : DEFAULT_SHOP_SETTINGS) }),
+    () => cb({ exists: false, ...DEFAULT_SHOP_SETTINGS })
+  );
+}
+
+export function subscribeMyProxyOrders(uid, cb) {
+  if (!uid) {
+    cb([]);
+    return () => {};
+  }
+  return onSnapshot(
+    query(proxyOrdersRef(), where('uid', '==', uid)),
+    (snap) => {
+      const list = snap.docs
+        .map((d) => {
+          const data = d.data({ serverTimestamps: 'estimate' });
+          return { id: d.id, ...data, createdMs: tsToMs(data.createdAt) };
+        })
+        .sort((a, b) => b.createdMs - a.createdMs);
+      cb(list);
+    },
+    () => cb([])
+  );
+}
+
+export function subscribeAllProxyOrders(cb) {
+  return onSnapshot(
+    query(proxyOrdersRef(), orderBy('createdAt', 'desc')),
+    (snap) =>
+      cb(
+        snap.docs.map((d) => {
+          const data = d.data({ serverTimestamps: 'estimate' });
+          return { id: d.id, ...data, createdMs: tsToMs(data.createdAt) };
+        })
+      ),
+    () => cb([])
+  );
+}
+
+export async function fetchOrderImages(orderId) {
+  const snap = await getDocs(collection(db, 'proxyOrders', orderId, 'images'));
+  return Object.fromEntries(snap.docs.map((d) => [d.id, d.data().dataUrl]));
+}
+
+// Atomically validate stock, decrement paper & pouches, and create the proxy order + custom image docs.
+export async function submitProxyOrder({ uid, username, items, note = '' }) {
+  if (!uid) throw new Error('Sign in to place a proxy order.');
+  if (!items?.length) throw new Error('Add at least one card to your order.');
+
+  const cleanItems = items.map((it, idx) => ({
+    itemId: it.itemId || `item_${idx + 1}`,
+    kind: it.kind === 'custom' ? 'custom' : 'db',
+    cardId: it.kind === 'db' ? String(it.cardId || '').slice(0, 40) : '',
+    name: String(it.name || 'Custom proxy').trim().slice(0, 80) || 'Custom proxy',
+    qty: Math.max(1, Math.min(99, Math.floor(Number(it.qty) || 1)))
+  }));
+
+  const totalCards = cleanItems.reduce((n, it) => n + it.qty, 0);
+  const sheets = sheetsForCards(totalCards);
+  if (sheets <= 0) throw new Error('Add at least one card to your order.');
+
+  const orderRef = doc(proxyOrdersRef());
+
+  // 1. Atomically check live stock, deduct paper & pouches, and write the order doc.
+  const summary = await runTransaction(db, async (tx) => {
+    const shopSnap = await tx.get(shopDocRef());
+    const settings = normalizeShopSettings(shopSnap.exists() ? shopSnap.data() : DEFAULT_SHOP_SETTINGS);
+    const avail = availableSheetsFrom(settings);
+    if (avail <= 0) {
+      throw new Error('The proxy shop is currently out of stock. Check back soon!');
+    }
+    if (sheets > avail) {
+      throw new Error(
+        `Not enough materials in stock for ${sheets} ${sheets === 1 ? 'sheet' : 'sheets'}. Only ${avail} ${avail === 1 ? 'sheet' : 'sheets'} (up to ${avail * CARDS_PER_SHEET} cards) available right now.`
+      );
+    }
+
+    const totalPrice = Number((sheets * settings.pricePerSheet).toFixed(2));
+    tx.update(shopDocRef(), {
+      paper: settings.paper - sheets,
+      pouches: settings.pouches - sheets,
+      lastOrderId: orderRef.id,
+      updatedAt: serverTimestamp()
+    });
+
+    tx.set(orderRef, {
+      uid,
+      username: String(username || 'Player').slice(0, 40),
+      items: cleanItems,
+      totalCards,
+      sheets,
+      pricePerSheet: settings.pricePerSheet,
+      totalPrice,
+      note: String(note || '').trim().slice(0, 300),
+      status: 'pending',
+      materialsDeducted: true,
+      materialsRestocked: false,
+      adminNote: '',
+      createdAt: serverTimestamp()
+    });
+
+    return { orderId: orderRef.id, sheets, totalCards, totalPrice };
+  });
+
+  // 2. Upload any custom proxy images to proxyOrders/{orderId}/images/{itemId}.
+  const customUploads = items.filter((it) => it.kind === 'custom' && it.dataUrl);
+  if (customUploads.length) {
+    const batch = writeBatch(db);
+    for (let i = 0; i < customUploads.length; i++) {
+      const it = customUploads[i];
+      const match = cleanItems.find((c) => c.itemId === it.itemId);
+      if (!match) continue;
+      batch.set(doc(db, 'proxyOrders', orderRef.id, 'images', match.itemId), {
+        dataUrl: it.dataUrl,
+        name: match.name
+      });
+    }
+    await batch.commit();
+  }
+
+  return summary;
+}
+
+export async function adminSaveShopSettings({ paper, pouches, ink, pricePerSheet, adminUid }) {
+  const clean = normalizeShopSettings({ paper, pouches, ink, pricePerSheet });
+  const batch = writeBatch(db);
+  batch.set(
+    shopDocRef(),
+    {
+      ...clean,
+      updatedAt: serverTimestamp(),
+      updatedBy: adminUid || ''
+    },
+    { merge: true }
+  );
+  batch.set(doc(collection(db, 'adminLogs')), {
+    adminUid: adminUid || '',
+    action: 'shop_inventory',
+    targetUid: null,
+    targetName: 'Proxy Shop',
+    detail: `Paper ${clean.paper}, Pouches ${clean.pouches}, Ink ${clean.ink}, ${formatMoney(clean.pricePerSheet)}/sheet`,
+    at: serverTimestamp()
+  });
+  await batch.commit();
+}
+
+export async function adminUpdateProxyOrder({
+  order,
+  status,
+  adminNote,
+  restock = false,
+  notifyCustomer = false,
+  adminUid
+}) {
+  const cleanNote = String(adminNote || '').trim().slice(0, 300);
+  const shouldRestock = restock && order.materialsDeducted && !order.materialsRestocked && (order.sheets || 0) > 0;
+
+  await runTransaction(db, async (tx) => {
+    const orderRef = doc(db, 'proxyOrders', order.id);
+    let shopData = null;
+    if (shouldRestock) {
+      const shopSnap = await tx.get(shopDocRef());
+      shopData = normalizeShopSettings(shopSnap.exists() ? shopSnap.data() : DEFAULT_SHOP_SETTINGS);
+    }
+
+    tx.update(orderRef, {
+      status,
+      adminNote: cleanNote,
+      materialsRestocked: order.materialsRestocked || shouldRestock,
+      updatedAt: serverTimestamp(),
+      updatedBy: adminUid || ''
+    });
+
+    if (shouldRestock && shopData) {
+      tx.set(
+        shopDocRef(),
+        {
+          paper: shopData.paper + order.sheets,
+          pouches: shopData.pouches + order.sheets,
+          updatedAt: serverTimestamp(),
+          updatedBy: adminUid || ''
+        },
+        { merge: true }
+      );
+    }
+  });
+
+  const batch = writeBatch(db);
+  if (notifyCustomer && order.uid) {
+    const label = ORDER_STATUS[status]?.label ?? status;
+    batch.set(doc(collection(db, 'users', order.uid, 'notifications')), {
+      title: `Proxy order: ${label}`,
+      body: cleanNote || `Your ${order.totalCards}-card proxy order (${formatMoney(order.totalPrice)}) is now ${label.toLowerCase()}.`,
+      kind: 'announcement',
+      read: false,
+      createdAt: serverTimestamp()
+    });
+  }
+  batch.set(doc(collection(db, 'adminLogs')), {
+    adminUid: adminUid || '',
+    action: 'proxy_order',
+    targetUid: order.uid || null,
+    targetName: order.username || 'Player',
+    detail: `Proxy order (${order.totalCards} cards, ${order.sheets} sh) → ${ORDER_STATUS[status]?.label ?? status}${shouldRestock ? ' + restocked' : ''}`,
+    at: serverTimestamp()
+  });
+  await batch.commit();
+}
+
+export async function adminDeleteProxyOrder(orderId) {
+  const imgs = await getDocs(collection(db, 'proxyOrders', orderId, 'images')).catch(() => null);
+  const batch = writeBatch(db);
+  imgs?.docs.forEach((d) => batch.delete(d.ref));
+  batch.delete(doc(db, 'proxyOrders', orderId));
+  await batch.commit();
+}
+
+export async function adminEnsureShopDoc(adminUid) {
+  await setDoc(
+    shopDocRef(),
+    {
+      ...DEFAULT_SHOP_SETTINGS,
+      updatedAt: serverTimestamp(),
+      updatedBy: adminUid || ''
+    },
+    { merge: true }
+  );
+}

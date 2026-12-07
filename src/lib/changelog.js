@@ -1,9 +1,28 @@
 // Release changelog displayed under Account → Changelog.
 // Add new releases to the top of CHANGELOG and bump APP_VERSION.
 
-export const APP_VERSION = '1.8';
+export const APP_VERSION = '1.9';
 
 export const CHANGELOG = [
+  {
+    version: '1.9',
+    date: 'Dec 7, 2026',
+    title: 'Proxy Shop, Mobile Gestures & Inventory Polish',
+    items: [
+      {
+        tag: 'New',
+        text: 'Proxy Shop: tap the Shop button between your Bounty and Notifications to order custom or database-card proxies (9 cards per sheet, live material stock check, no payment upfront) and track order status.'
+      },
+      {
+        tag: 'Improved',
+        text: 'Cleaner Inventory layout (Bulk Scan inside Add Cards, combined Import/Export and Share & Friends) plus tap any card in Inventory to inspect the full database view.'
+      },
+      {
+        tag: 'Improved',
+        text: 'Swipe down to dismiss cards and sheets, phone Back button closes cards/scanners/decks cleanly, movable & resizable bulk scan box, and subtle leader-color deck backgrounds.'
+      }
+    ]
+  },
   {
     version: '1.8',
     date: 'Dec 6, 2026',
