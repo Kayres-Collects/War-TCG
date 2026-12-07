@@ -3,14 +3,50 @@ import { subscribePriceOverrides } from '../lib/priceOverrides';
 
 const BASE = import.meta.env.BASE_URL;
 
-// One shared request for prices.json and one shared live listener for admin overrides.
-let pricesPromise;
-const loadPrices = () => {
-  pricesPromise ??= fetch(`${BASE}data/prices.json`)
+// One shared request for prices.json (with live refresh support) and one shared listener for admin overrides.
+let currentBase = { rawPrices: {}, updatedAt: null, loaded: false };
+let pricesPromise = null;
+const baseListeners = new Set();
+
+function notifyBase(next) {
+  currentBase = next;
+  baseListeners.forEach((fn) => fn(currentBase));
+}
+
+function fetchPricesJson(bustCache = false) {
+  const url = bustCache ? `${BASE}data/prices.json?t=${Date.now()}` : `${BASE}data/prices.json`;
+  return fetch(url, { cache: bustCache ? 'no-store' : 'no-cache' })
     .then((res) => (res.ok ? res.json() : { updatedAt: null, prices: {} }))
     .catch(() => ({ updatedAt: null, prices: {} }));
+}
+
+function loadPrices() {
+  if (!pricesPromise) {
+    pricesPromise = fetchPricesJson(false).then((data) => {
+      const next = {
+        rawPrices: data?.prices ?? {},
+        updatedAt: data?.updatedAt ?? null,
+        loaded: true
+      };
+      notifyBase(next);
+      return next;
+    });
+  }
   return pricesPromise;
-};
+}
+
+export function reloadPrices() {
+  pricesPromise = fetchPricesJson(true).then((data) => {
+    const next = {
+      rawPrices: data?.prices ?? {},
+      updatedAt: data?.updatedAt ?? null,
+      loaded: true
+    };
+    notifyBase(next);
+    return next;
+  });
+  return pricesPromise;
+}
 
 let currentOverrides = {};
 let overrideUnsub = null;
@@ -59,25 +95,21 @@ function mergePricesWithOverrides(rawPrices, overrides) {
 }
 
 export function usePrices() {
-  const [base, setBase] = useState({ rawPrices: {}, updatedAt: null, loaded: false });
+  const [base, setBase] = useState(currentBase);
   const [overrides, setOverrides] = useState(currentOverrides);
 
   useEffect(() => {
     let active = true;
-    loadPrices().then((data) => {
-      if (!active) return;
-      setBase({
-        rawPrices: data?.prices ?? {},
-        updatedAt: data?.updatedAt ?? null,
-        loaded: true
-      });
-    });
+    const onBase = (next) => active && setBase(next);
+    baseListeners.add(onBase);
+    loadPrices().then((next) => active && setBase(next));
 
     ensureOverrideSub();
     const onUpdate = (map) => active && setOverrides(map);
     overrideListeners.add(onUpdate);
     return () => {
       active = false;
+      baseListeners.delete(onBase);
       overrideListeners.delete(onUpdate);
     };
   }, []);
@@ -92,7 +124,8 @@ export function usePrices() {
     rawPrices: base.rawPrices,
     overrides,
     updatedAt: base.updatedAt,
-    loaded: base.loaded
+    loaded: base.loaded,
+    reload: reloadPrices
   };
 }
 

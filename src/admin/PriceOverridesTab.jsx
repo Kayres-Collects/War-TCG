@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ExternalLink,
@@ -27,11 +27,12 @@ function tcgSearchUrl(card) {
 }
 
 export default function PriceOverridesTab({ cards, index, adminUid }) {
-  const { prices, rawPrices, overrides, updatedAt } = usePrices();
+  const { prices, rawPrices, overrides, updatedAt, reload } = usePrices();
 
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query.trim().toLowerCase());
   const [altsOnly, setAltsOnly] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   const [selectedCard, setSelectedCard] = useState(null);
   const [urlInput, setUrlInput] = useState('');
@@ -41,6 +42,19 @@ export default function PriceOverridesTab({ cards, index, adminUid }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+
+  useEffect(() => {
+    reload().catch(() => {});
+  }, [reload]);
+
+  const handleRefreshPrices = async () => {
+    setRefreshing(true);
+    try {
+      await reload();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const openEditor = (card) => {
     const existing = overrides[card.id];
@@ -146,16 +160,27 @@ export default function PriceOverridesTab({ cards, index, adminUid }) {
             </div>
           </div>
 
-          <a
-            href={SYNC_WORKFLOW_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-ink-800 px-3 py-2 text-xs font-bold text-zinc-200 ring-1 ring-white/10 hover:bg-ink-700"
-          >
-            <RefreshCw className="h-3.5 w-3.5 text-emerald-300" />
-            Run price sync now
-            <ExternalLink className="h-3 w-3 text-zinc-400" />
-          </a>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={handleRefreshPrices}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-ink-800 px-3 py-2 text-xs font-bold text-zinc-200 ring-1 ring-white/10 hover:bg-ink-700 active:scale-95 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 text-sky-300 ${refreshing ? 'animate-spin' : ''}`} />
+              {refreshing ? 'Refreshing…' : 'Refresh prices'}
+            </button>
+            <a
+              href={SYNC_WORKFLOW_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-ink-800 px-3 py-2 text-xs font-bold text-zinc-200 ring-1 ring-white/10 hover:bg-ink-700"
+            >
+              <RefreshCw className="h-3.5 w-3.5 text-emerald-300" />
+              Run price sync now
+              <ExternalLink className="h-3 w-3 text-zinc-400" />
+            </a>
+          </div>
         </div>
 
         {/* ---- Card Search ---- */}

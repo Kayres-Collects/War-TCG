@@ -39,6 +39,15 @@ export default defineConfig(({ command, isPreview }) => ({
             }
           },
           {
+            urlPattern: /\/data\/prices\.json(\?.*)?$/,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'optcg-prices',
+              networkTimeoutSeconds: 4,
+              expiration: { maxEntries: 4, maxAgeSeconds: 60 * 60 * 24 * 7 }
+            }
+          },
+          {
             urlPattern: /\/data\/.*\.json$/,
             handler: 'StaleWhileRevalidate',
             options: {
