@@ -185,12 +185,12 @@ function DeckList({ stats, cards, index, ownedByBase, onSet, onInfo }) {
                           {e.card && <CardImage card={e.card} className="absolute inset-0" />}
                         </span>
                         <span className="min-w-0">
-                          <span className="block truncate text-sm font-bold">{e.card?.name ?? e.id}</span>
+                          <span className="block truncate text-sm font-bold">{e.card?.name ?? e.id.split('_')[0]}</span>
                           <span className="flex items-center gap-1.5 text-[11px] text-zinc-500">
                             <span className="grid h-4 w-4 place-items-center rounded-full bg-ink-700 text-[9px] font-black text-white">
                               {e.card?.cost ?? '?'}
                             </span>
-                            <span className="font-bold text-blood-400">{e.id}</span>
+                            <span className="font-bold text-blood-400">{e.card?.baseId ?? e.id.split('_')[0]}</span>
                             {e.card?.isAlt && <Sparkles className="h-3 w-3 text-amber-300" />}
                             <span className={owned >= needForBase ? 'text-zinc-500' : 'text-amber-300'}>· own {owned}</span>
                           </span>

@@ -220,7 +220,7 @@ function RequestCard({ request, index, ownedByCard, onDismiss }) {
   const total = items.reduce((n, i) => n + i.qty, 0);
 
   const copy = async () => {
-    const lines = items.map((i) => `${i.qty}x ${i.name} (${i.card || i.num}${i.variant === 'Foil' ? ', Foil' : ''}, ${conditionShort(i.cond)})`);
+    const lines = items.map((i) => `${i.qty}x ${i.name} (${(i.card || i.num || '').split('_')[0]}${i.variant === 'Foil' ? ', Foil' : ''}, ${conditionShort(i.cond)})`);
     await navigator.clipboard?.writeText(`${request.fromName} wants:\n${lines.join('\n')}`).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
@@ -252,7 +252,7 @@ function RequestCard({ request, index, ownedByCard, onDismiss }) {
               <div className="min-w-0 flex-1">
                 <p className="truncate text-xs font-bold">{card?.name ?? it.name}</p>
                 <p className="flex flex-wrap items-center gap-x-1.5 text-[10px] text-zinc-500">
-                  <span className="font-bold text-blood-400">{it.card || it.num}</span>
+                  <span className="font-bold text-blood-400">{(it.card || it.num || '').split('_')[0]}</span>
                   {it.variant === 'Foil' && <span className="font-bold text-amber-300">Foil</span>}
                   <span>{conditionShort(it.cond)}</span>
                   {it.section && <span className="truncate">· {it.section}</span>}

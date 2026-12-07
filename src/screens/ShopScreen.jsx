@@ -449,7 +449,7 @@ export default function ShopScreen({ onBack }) {
                       <div className="flex items-center gap-4">
                         <ItemThumb card={selectedDbCard} className="aspect-[63/88] w-20 shrink-0 shadow-xl" />
                         <div className="min-w-0 flex-1">
-                          <p className="text-xs font-bold text-blood-400">{selectedDbCard.id}</p>
+                          <p className="text-xs font-bold text-blood-400">{selectedDbCard.baseId}</p>
                           <h4 className="truncate text-lg font-black text-white">{selectedDbCard.name}</h4>
                           <p className="text-xs text-zinc-500">{selectedDbCard.rarity}</p>
                           <button
@@ -534,7 +534,7 @@ export default function ShopScreen({ onBack }) {
                                 <span className="min-w-0 flex-1">
                                   <span className="block truncate text-xs font-bold text-white">{c.name}</span>
                                   <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-500">
-                                    <span className="font-bold text-blood-400">{c.id}</span>
+                                    <span className="font-bold text-blood-400">{c.baseId}</span>
                                     {c.rarity}
                                     {c.isAlt && (
                                       <span className="inline-flex items-center gap-0.5 text-amber-300">
@@ -717,7 +717,9 @@ export default function ShopScreen({ onBack }) {
                               className="inline-flex items-center gap-1 rounded-lg bg-ink-800 px-2 py-1 text-[11px] ring-1 ring-white/10"
                             >
                               <span className="font-black text-blood-400 tabular-nums">{entry.qty}×</span>
-                              <span className="font-mono font-bold text-white">{entry.cardId || entry.name}</span>
+                              <span className="font-mono font-bold text-white">
+                                {entry.cardId ? entry.cardId.split('_')[0] : entry.name}
+                              </span>
                               {entry.cardId && entry.name !== entry.cardId && (
                                 <span className="max-w-28 truncate text-zinc-400">{entry.name}</span>
                               )}
@@ -819,11 +821,11 @@ export default function ShopScreen({ onBack }) {
                               <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-bold text-sky-300">Custom</span>
                             ) : it.kind === 'list' ? (
                               <>
-                                {it.cardId && <span className="font-mono font-bold text-blood-400">{it.cardId}</span>}
+                                {it.cardId && <span className="font-mono font-bold text-blood-400">{it.cardId.split('_')[0]}</span>}
                                 <span className="rounded bg-amber-400/15 px-1.5 py-0.5 font-bold text-amber-300">List</span>
                               </>
                             ) : (
-                              <span className="font-bold text-blood-400">{it.cardId}</span>
+                              <span className="font-bold text-blood-400">{it.cardId?.split('_')[0]}</span>
                             )}
                           </p>
                         </div>
@@ -967,7 +969,7 @@ export default function ShopScreen({ onBack }) {
                               {it.kind === 'custom' ? (
                                 <span className="ml-1 text-[10px] font-bold text-sky-300">(Custom)</span>
                               ) : it.cardId && (dbCard?.name || it.name) !== it.cardId ? (
-                                <span className="ml-1 font-mono text-[11px] text-zinc-500">{it.cardId}</span>
+                                <span className="ml-1 font-mono text-[11px] text-zinc-500">{it.cardId.split('_')[0]}</span>
                               ) : null}
                             </span>
                           </li>

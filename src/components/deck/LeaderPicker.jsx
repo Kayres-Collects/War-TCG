@@ -154,7 +154,7 @@ export default function LeaderPicker({ title = 'Pick a leader', allowPaste = tru
                       {l.colors.map((c) => (
                         <span key={c} className={`h-2 w-2 rounded-full ${COLOR_DOT[c]}`} />
                       ))}
-                      {l.id}
+                      {l.baseId}
                     </p>
                   </button>
                 );

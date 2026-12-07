@@ -62,6 +62,7 @@ import {
   adminUnfreezeBounty
 } from '../lib/admin';
 import { DEFAULT_SHOP_SETTINGS, subscribeAllProxyOrders, subscribeShopSettings } from '../lib/shop';
+import { isPriceReport } from '../lib/priceOverrides';
 import { describeSettings, modeLabel } from '../lib/play';
 import Avatar from '../components/auth/Avatar';
 import CardImage from '../components/CardImage';
@@ -1137,7 +1138,10 @@ export default function AdminApp() {
   }, [players]);
 
   const openFlagCount = useMemo(() => flags.filter((f) => f.status === 'open').length, [flags]);
-  const openBugCount = useMemo(() => bugReports.filter((r) => r.status === 'open').length, [bugReports]);
+  const priceReports = useMemo(() => bugReports.filter(isPriceReport), [bugReports]);
+  const generalBugReports = useMemo(() => bugReports.filter((r) => !isPriceReport(r)), [bugReports]);
+  const openPriceReportCount = useMemo(() => priceReports.filter((r) => r.status === 'open').length, [priceReports]);
+  const openBugCount = useMemo(() => generalBugReports.filter((r) => r.status === 'open').length, [generalBugReports]);
   const pendingProxyCount = useMemo(() => proxyOrders.filter((o) => o.status === 'pending').length, [proxyOrders]);
   const eventLive = isLiveEventActive(activeEvent, now);
   const selectedPlayer = useMemo(() => players.find((p) => p.id === selectedUid) ?? null, [players, selectedUid]);
@@ -1153,7 +1157,7 @@ export default function AdminApp() {
   const TABS = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard, badge: openFlagCount },
     { id: 'shop', label: 'Proxy Shop', icon: Store, badge: pendingProxyCount },
-    { id: 'prices', label: 'Prices', icon: Tag },
+    { id: 'prices', label: 'Prices', icon: Tag, badge: openPriceReportCount },
     { id: 'players', label: 'Players', icon: Users },
     { id: 'events', label: 'Events & Push', icon: Sparkles, dot: eventLive },
     { id: 'bugs', label: 'Bug Reports', icon: Bug, badge: openBugCount },
@@ -1240,7 +1244,7 @@ export default function AdminApp() {
             <ProxyShopTab shop={shop} orders={proxyOrders} index={index} adminUid={user.uid} onSelectUid={inspectPlayer} />
           )}
 
-          {tab === 'prices' && <PriceOverridesTab cards={cards} index={index} adminUid={user.uid} />}
+          {tab === 'prices' && <PriceOverridesTab cards={cards} index={index} reports={priceReports} adminUid={user.uid} />}
 
           {tab === 'players' &&
             (selectedPlayer ? (
@@ -1271,7 +1275,7 @@ export default function AdminApp() {
             />
           )}
 
-          {tab === 'bugs' && <BugReportsTab reports={bugReports} adminUid={user.uid} onSelectUid={inspectPlayer} />}
+          {tab === 'bugs' && <BugReportsTab reports={generalBugReports} adminUid={user.uid} onSelectUid={inspectPlayer} />}
 
           {tab === 'feed' && <BountyFeedTab events={events} now={now} onSelectUid={inspectPlayer} />}
 

@@ -1219,7 +1219,7 @@ export default function CardScanner({
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] font-black text-blood-400">{lookupMatch.card.id}</span>
+                    <span className="text-[11px] font-black text-blood-400">{lookupMatch.card.baseId}</span>
                     {lookupMatch.card.rarity && <span className="text-[11px] text-zinc-500">· {lookupMatch.card.rarity}</span>}
                     <span className="ml-auto rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-black text-emerald-300">
                       {Math.round(lookupMatch.score * 100)}% match
@@ -1254,7 +1254,7 @@ export default function CardScanner({
                           <CardImage card={alt} className="absolute inset-0" />
                         </span>
                         <span className="max-w-[7rem]">
-                          <span className="block truncate text-[10px] font-black text-white">{alt.id}</span>
+                          <span className="block truncate text-[10px] font-black text-white">{alt.baseId}</span>
                           <span className="block text-[9px] font-bold text-amber-300">{tag}</span>
                         </span>
                       </button>
@@ -1390,7 +1390,7 @@ export default function CardScanner({
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-xs font-black text-white">{it.card.name}</p>
                           <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px]">
-                            <span className="font-bold text-blood-400">{it.card.id}</span>
+                            <span className="font-bold text-blood-400">{it.card.baseId}</span>
                             <button
                               type="button"
                               onClick={() =>
@@ -1445,7 +1445,7 @@ export default function CardScanner({
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-black text-white">{lastScanned.card.name}</p>
                     <p className="flex items-center gap-1.5 text-[10px]">
-                      <span className="font-bold text-blood-400">{lastScanned.card.id}</span>
+                      <span className="font-bold text-blood-400">{lastScanned.card.baseId}</span>
                       <button
                         type="button"
                         onClick={() => {
@@ -1501,7 +1501,7 @@ export default function CardScanner({
                         <span className="relative aspect-[63/88] w-5 overflow-hidden rounded">
                           <CardImage card={alt} className="absolute inset-0" />
                         </span>
-                        <span>{alt.id}</span>
+                        <span>{alt.baseId}</span>
                         {alt.isAlt && <Sparkles className="h-2.5 w-2.5 text-amber-300" />}
                         {!alt.isAlt && tag !== 'Base' && <span className="text-zinc-500">{tag}</span>}
                       </button>

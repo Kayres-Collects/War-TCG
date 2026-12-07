@@ -1,5 +1,57 @@
 import { collection, deleteField, doc, onSnapshot, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { db } from './firebase';
+import { adminUpdateBugReport, submitBugReport } from './bugReports';
+
+const PRICE_REPORT_PREFIX = '[Price] ';
+
+export function isPriceReport(report) {
+  return Boolean(
+    report &&
+      report.category === 'cards' &&
+      typeof report.title === 'string' &&
+      report.title.startsWith(PRICE_REPORT_PREFIX)
+  );
+}
+
+export function parsePriceReportCardId(report) {
+  if (!isPriceReport(report)) return '';
+  return report.title.match(/^\[Price\]\s+([^\s·]+)/)?.[1] ?? '';
+}
+
+export async function submitPriceReport({ uid, username, card, priceInfo }) {
+  if (!uid || !card?.id) throw new Error('Sign in to report a price issue.');
+  const title = `${PRICE_REPORT_PREFIX}${card.id} · ${card.name || card.baseId || ''}`.trim().slice(0, 100);
+  const parts = [
+    `Card: ${card.name || 'Unknown'} (${card.id})`,
+    priceInfo?.productId
+      ? `Current TCGplayer link: https://www.tcgplayer.com/product/${priceInfo.productId}`
+      : 'Current TCGplayer link: None matched',
+    priceInfo
+      ? `Current prices: Market ${priceInfo.market ?? '—'} / Low ${priceInfo.low ?? '—'}`
+      : 'Current prices: Missing'
+  ];
+  return submitBugReport({
+    uid,
+    username: username || 'Player',
+    category: 'cards',
+    title,
+    description: parts.join('\n')
+  });
+}
+
+export async function adminResolvePriceReports({ reports, status = 'resolved', adminNote = '', adminUid }) {
+  for (const r of reports || []) {
+    await adminUpdateBugReport({
+      id: r.id,
+      status,
+      adminNote,
+      notifyReporter: false,
+      reporterUid: r.uid,
+      title: r.title || 'Price report',
+      adminUid
+    });
+  }
+}
 
 export const priceOverridesDocRef = () => (db ? doc(db, 'config', 'priceOverrides') : null);
 

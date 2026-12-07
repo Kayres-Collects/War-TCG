@@ -2,6 +2,7 @@ import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ExternalLink,
+  Flag,
   Link2,
   RefreshCw,
   Search,
@@ -15,7 +16,9 @@ import { formatPrice, formatPriceDate, getCardPrice, usePrices } from '../hooks/
 import { matchesSearch } from '../lib/cardFilter';
 import {
   adminRemovePriceOverride,
+  adminResolvePriceReports,
   adminSavePriceOverride,
+  parsePriceReportCardId,
   parseTcgplayerProductId
 } from '../lib/priceOverrides';
 
@@ -26,7 +29,7 @@ function tcgSearchUrl(card) {
   return `https://www.tcgplayer.com/search/one-piece-card-game/product?q=${q}`;
 }
 
-export default function PriceOverridesTab({ cards, index, adminUid }) {
+export default function PriceOverridesTab({ cards, index, reports = [], adminUid }) {
   const { prices, rawPrices, overrides, updatedAt, reload } = usePrices();
 
   const [query, setQuery] = useState('');
@@ -40,6 +43,7 @@ export default function PriceOverridesTab({ cards, index, adminUid }) {
   const [tempMarket, setTempMarket] = useState('');
   const [tempLow, setTempLow] = useState('');
   const [busy, setBusy] = useState(false);
+  const [resolvingId, setResolvingId] = useState('');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
@@ -55,6 +59,31 @@ export default function PriceOverridesTab({ cards, index, adminUid }) {
       setRefreshing(false);
     }
   };
+
+  // Group open player price reports by exact cardId (so duplicate flags collapse into 1 row).
+  const openReportGroups = useMemo(() => {
+    const byCard = new Map();
+    for (const r of reports) {
+      if (r.status !== 'open') continue;
+      const cid = parsePriceReportCardId(r);
+      if (!cid) continue;
+      const existing = byCard.get(cid);
+      if (existing) {
+        existing.items.push(r);
+        if (r.username && !existing.reporters.includes(r.username)) existing.reporters.push(r.username);
+        if ((r.createdMs || 0) > existing.latestMs) existing.latestMs = r.createdMs || 0;
+      } else {
+        byCard.set(cid, {
+          cardId: cid,
+          card: index.byId.get(cid) ?? null,
+          items: [r],
+          reporters: r.username ? [r.username] : [],
+          latestMs: r.createdMs || 0
+        });
+      }
+    }
+    return [...byCard.values()].sort((a, b) => b.latestMs - a.latestMs);
+  }, [reports, index]);
 
   const openEditor = (card) => {
     const existing = overrides[card.id];
@@ -113,11 +142,35 @@ export default function PriceOverridesTab({ cards, index, adminUid }) {
         note: noteInput,
         adminUid
       });
+      // Automatically resolve any open player price reports for this card.
+      const matchingGroup = openReportGroups.find((g) => g.cardId === selectedCard.id);
+      if (matchingGroup?.items.length) {
+        await adminResolvePriceReports({
+          reports: matchingGroup.items,
+          status: 'resolved',
+          adminNote: `Pinned to TCGplayer #${parsedPid}`,
+          adminUid
+        }).catch(() => {});
+      }
       setMsg(`Pinned ${selectedCard.id} to TCGplayer #${parsedPid}. Link updated live; prices auto-sync nightly.`);
     } catch (e2) {
       setErr(e2?.message || 'Could not save override. Check Firestore rules are published.');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const dismissReportGroup = async (group) => {
+    setResolvingId(group.cardId);
+    try {
+      await adminResolvePriceReports({
+        reports: group.items,
+        status: 'dismissed',
+        adminNote: 'Dismissed from Prices tab',
+        adminUid
+      });
+    } finally {
+      setResolvingId('');
     }
   };
 
@@ -144,6 +197,77 @@ export default function PriceOverridesTab({ cards, index, adminUid }) {
 
   return (
     <div className="space-y-6">
+      {/* ---- Player-Reported Price / Link Issues ---- */}
+      {openReportGroups.length > 0 && (
+        <section className="space-y-3 rounded-3xl bg-amber-400/10 p-4 sm:p-5 ring-1 ring-amber-400/35">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-base font-black text-amber-100">
+              <Flag className="h-4 w-4 text-amber-300" />
+              Reported Price / Link Issues{' '}
+              <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[11px] font-black text-ink-950">
+                {openReportGroups.length}
+              </span>
+            </h2>
+          </div>
+          <ul className="grid gap-2 sm:grid-cols-2">
+            {openReportGroups.map((g) => {
+              const info = getCardPrice(prices, g.cardId);
+              const busyDismiss = resolvingId === g.cardId;
+              return (
+                <li
+                  key={g.cardId}
+                  className="flex items-center gap-3 rounded-2xl bg-ink-900/90 p-2.5 ring-1 ring-white/10"
+                >
+                  {g.card ? (
+                    <div className="relative aspect-[63/88] w-11 shrink-0 overflow-hidden rounded-lg ring-1 ring-white/15">
+                      <CardImage card={g.card} className="absolute inset-0" />
+                    </div>
+                  ) : (
+                    <div className="grid aspect-[63/88] w-11 shrink-0 place-items-center rounded-lg bg-ink-800 text-[10px] font-bold text-zinc-500">
+                      ?
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-xs font-black text-blood-400">{g.cardId}</span>
+                      {g.items.length > 1 && (
+                        <span className="rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-black text-amber-300">
+                          {g.items.length} flags
+                        </span>
+                      )}
+                    </div>
+                    <p className="truncate text-xs font-bold text-white">{g.card?.name || g.cardId}</p>
+                    <p className="truncate text-[11px] text-zinc-400">
+                      {info?.productId ? `#${info.productId} · ${formatPrice(info.market)}` : 'No current price'}
+                      {g.reporters.length > 0 && ` · by ${g.reporters.slice(0, 2).join(', ')}`}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-col gap-1">
+                    {g.card && (
+                      <button
+                        type="button"
+                        onClick={() => openEditor(g.card)}
+                        className="rounded-xl bg-gradient-to-b from-blood-500 to-blood-600 px-3 py-1.5 text-[11px] font-black text-white ring-1 ring-white/15 active:scale-95"
+                      >
+                        Fix
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busyDismiss}
+                      onClick={() => dismissReportGroup(g)}
+                      className="rounded-xl bg-ink-800 px-2.5 py-1 text-[11px] font-bold text-zinc-400 ring-1 ring-white/10 hover:text-white disabled:opacity-40"
+                    >
+                      {busyDismiss ? '…' : 'Dismiss'}
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
       {/* ---- Header & Sync Info ---- */}
       <section className="space-y-4 rounded-3xl bg-ink-850 p-4 sm:p-5 ring-1 ring-white/10">
         <div className="flex flex-wrap items-start justify-between gap-3">

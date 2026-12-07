@@ -64,7 +64,7 @@ function CardPicker({ onPick, onBulkScan }) {
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-bold">{c.name}</span>
                   <span className="flex items-center gap-1.5 text-xs text-zinc-500">
-                    <span className="font-bold text-blood-400">{c.id}</span>
+                    <span className="font-bold text-blood-400">{c.baseId}</span>
                     {c.rarity}
                     {c.isAlt && (
                       <span className="flex items-center gap-0.5 text-amber-300">
@@ -161,7 +161,7 @@ export default function AddCardSheet({ initialCard = null, defaultSectionId = ''
                     <ChevronLeft className="h-3.5 w-3.5" /> Pick a different card
                   </button>
                 )}
-                <p className="text-xs font-bold text-blood-400">{card.id}</p>
+                <p className="text-xs font-bold text-blood-400">{card.baseId}</p>
                 <h2 className="truncate text-xl font-black tracking-tight">{card.name}</h2>
                 <p className="text-xs text-zinc-500">
                   {card.rarity}

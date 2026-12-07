@@ -98,7 +98,7 @@ function CardGrid({ cards, prices, onSelect }) {
               </span>
             )}
             <div className="pointer-events-none absolute inset-x-0 bottom-0 rounded-b-xl bg-gradient-to-t from-black via-black/70 to-transparent px-1.5 pb-1.5 pt-6">
-              <p className="text-[9px] font-black tracking-wider text-blood-400">{card.id}</p>
+              <p className="text-[9px] font-black tracking-wider text-blood-400">{card.baseId}</p>
               <p className="truncate text-[11px] font-semibold text-white">{card.name}</p>
             </div>
           </button>

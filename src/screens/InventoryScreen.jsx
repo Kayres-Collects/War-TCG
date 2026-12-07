@@ -320,7 +320,7 @@ function InventoryBody({ inv, index, prices, setSheet, selected, onSelect, searc
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-bold">{card?.name ?? it.name}</p>
                         <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-zinc-500">
-                          <span className="font-bold text-blood-400">{it.card || it.num}</span>
+                          <span className="font-bold text-blood-400">{(it.card || it.num || '').split('_')[0]}</span>
                           {it.variant === 'Foil' && <span className="rounded bg-amber-400/15 px-1 font-bold text-amber-300">Foil</span>}
                           <span className="rounded bg-ink-700 px-1 font-bold text-zinc-300">{conditionShort(it.cond)}</span>
                           {it.grade && <span className="rounded bg-sky-500/15 px-1 font-bold text-sky-300">{it.grade}</span>}

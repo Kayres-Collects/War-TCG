@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { Archive, ExternalLink, Zap } from 'lucide-react';
+import { Archive, Check, ExternalLink, Flag, Zap } from 'lucide-react';
 import CardImage from './CardImage';
 import Sheet from './Sheet';
 import { proxyUrl } from '../lib/images';
+import { useAuth } from '../auth/context';
 import { useInventory } from '../inventory/context';
 import { formatPrice, formatPriceDate, getCardPrice, tcgplayerUrl, usePrices } from '../hooks/usePrices';
+import { submitPriceReport } from '../lib/priceOverrides';
 
 const COLOR_BG = {
   Red: 'bg-red-500',
@@ -24,12 +26,51 @@ function Stat({ label, value }) {
   );
 }
 
+const reportStorageKey = (id) => `war-tcg:price-reported:${id}`;
+
+function hasReportedRecently(id) {
+  try {
+    const raw = localStorage.getItem(reportStorageKey(id));
+    return raw ? Date.now() - Number(raw) < 24 * 60 * 60 * 1000 : false;
+  } catch {
+    return false;
+  }
+}
+
+function markReportedRecently(id) {
+  try {
+    localStorage.setItem(reportStorageKey(id), String(Date.now()));
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
 export default function CardSheet({ card, onClose, onAddToInventory }) {
   const [hiResLoaded, setHiResLoaded] = useState(false);
+  const { status, user, profile } = useAuth();
   const owned = useInventory()?.ownedByCard.get(card.id) ?? 0;
   const { prices, updatedAt } = usePrices();
   const priceInfo = getCardPrice(prices, card.id);
   const dateLabel = formatPriceDate(updatedAt);
+  const canReportPrice = status === 'signedIn' && Boolean(user?.uid);
+  const [reportState, setReportState] = useState(() => (hasReportedRecently(card.id) ? 'done' : 'idle')); // 'idle' | 'sending' | 'done' | 'error'
+
+  const handleReportPrice = async () => {
+    if (!canReportPrice || reportState === 'sending' || reportState === 'done') return;
+    setReportState('sending');
+    try {
+      await submitPriceReport({
+        uid: user.uid,
+        username: profile?.username || 'Player',
+        card,
+        priceInfo
+      });
+      markReportedRecently(card.id);
+      setReportState('done');
+    } catch {
+      setReportState('error');
+    }
+  };
 
   return (
     <Sheet label={card.name} size="lg" onClose={onClose}>
@@ -67,7 +108,7 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
           <div className="text-center lg:text-left">
             <div className="flex items-center justify-center lg:justify-start gap-2 text-xs">
               <span className="rounded-full bg-blood-500/15 px-2.5 py-0.5 font-bold text-blood-300 ring-1 ring-blood-500/30">
-                {card.id}
+                {card.baseId}
               </span>
               <span className="text-zinc-400">
                 {card.category}
@@ -93,7 +134,7 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
             <Stat label="Counter" value={card.counter ? `+${card.counter}` : null} />
           </div>
 
-          {priceInfo && (
+          {priceInfo ? (
             <div className="rounded-2xl bg-ink-850 p-3.5 ring-1 ring-white/10">
               <div className="grid grid-cols-2 divide-x divide-white/5 text-center">
                 <div className="px-2">
@@ -128,8 +169,67 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
                   View listing <ExternalLink className="h-3 w-3" />
                 </a>
               </div>
+              {canReportPrice && (
+                <div className="mt-2 flex justify-end border-t border-white/5 pt-2">
+                  <button
+                    type="button"
+                    disabled={reportState === 'sending' || reportState === 'done'}
+                    onClick={handleReportPrice}
+                    className={`inline-flex items-center gap-1 text-[11px] font-semibold transition ${
+                      reportState === 'done'
+                        ? 'text-emerald-400'
+                        : reportState === 'error'
+                          ? 'text-blood-300 hover:text-blood-200'
+                          : 'text-zinc-500 hover:text-zinc-200 active:scale-95'
+                    }`}
+                  >
+                    {reportState === 'done' ? (
+                      <>
+                        <Check className="h-3 w-3" /> Reported — thanks!
+                      </>
+                    ) : reportState === 'sending' ? (
+                      'Reporting…'
+                    ) : reportState === 'error' ? (
+                      <>
+                        <Flag className="h-3 w-3" /> Couldn’t send · tap to retry
+                      </>
+                    ) : (
+                      <>
+                        <Flag className="h-3 w-3" /> Wrong price or link?
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
             </div>
-          )}
+          ) : canReportPrice ? (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={reportState === 'sending' || reportState === 'done'}
+                onClick={handleReportPrice}
+                className={`inline-flex items-center gap-1 rounded-xl bg-ink-850 px-3 py-1.5 text-[11px] font-semibold ring-1 ring-white/10 transition ${
+                  reportState === 'done'
+                    ? 'text-emerald-400'
+                    : reportState === 'error'
+                      ? 'text-blood-300'
+                      : 'text-zinc-400 hover:text-white active:scale-95'
+                }`}
+              >
+                {reportState === 'done' ? (
+                  <>
+                    <Check className="h-3 w-3" /> Missing price reported — thanks!
+                  </>
+                ) : reportState === 'sending' ? (
+                  'Reporting…'
+                ) : (
+                  <>
+                    <Flag className="h-3 w-3" /> Report missing price / link
+                  </>
+                )}
+              </button>
+            </div>
+          ) : null}
 
           {onAddToInventory && (
             <button

@@ -76,7 +76,7 @@ export default function ItemSheet({ sectionId, item, index, onClose }) {
               <ItemThumb card={card} item={item} className="aspect-[63/88] w-20 shrink-0 shadow-xl shadow-black/60" />
             )}
             <div className="min-w-0">
-              <p className="text-xs font-bold text-blood-400">{cardId || item.num}</p>
+              <p className="text-xs font-bold text-blood-400">{(cardId || item.num || '').split('_')[0]}</p>
               <h2 className="truncate text-xl font-black tracking-tight">{card?.name ?? item.name}</h2>
               <p className="text-xs text-zinc-500">
                 {effectiveUnit > 0
