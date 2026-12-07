@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { useBackClose } from '../hooks/useBackClose';
 
 // Open sheets, newest last: Escape closes only the top one, and page scroll stays locked until all are closed.
 const openSheets = [];
@@ -18,6 +19,8 @@ export default function Sheet({ label, onClose, children, glow = true, accent = 
   const closing = closingSelf || closeNow;
   const id = useId();
   const blue = accent === 'blue';
+
+  useBackClose(() => setClosing(true));
 
   useEffect(() => {
     if (!closing) return;
