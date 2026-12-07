@@ -20,7 +20,8 @@ let indexPromise = null;
 export function loadScanIndex() {
   if (!indexPromise) {
     indexPromise = (async () => {
-      const res = await fetch(`${import.meta.env.BASE_URL}data/scan-index.bin`);
+      const scanV = import.meta.env.VITE_SCAN_INDEX_HASH ? `?v=${import.meta.env.VITE_SCAN_INDEX_HASH}` : '';
+      const res = await fetch(`${import.meta.env.BASE_URL}data/scan-index.bin${scanV}`);
       if (!res.ok) throw new Error('Couldn’t load card scanner index.');
       const buf = await res.arrayBuffer();
       const header = new DataView(buf, 0, 16);

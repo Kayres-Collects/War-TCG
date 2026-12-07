@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -5,8 +7,21 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 const REPO_NAME = 'War-TCG';
 
+function fileHash(path) {
+  try {
+    return createHash('sha256').update(readFileSync(path)).digest('hex').slice(0, 8);
+  } catch {
+    return 'dev';
+  }
+}
+
 export default defineConfig(({ command, isPreview }) => ({
   base: command === 'build' || isPreview ? `/${REPO_NAME}/` : '/',
+  define: {
+    'import.meta.env.VITE_CARDS_HASH': JSON.stringify(fileHash('public/data/cards.json')),
+    'import.meta.env.VITE_PACKS_HASH': JSON.stringify(fileHash('public/data/packs.json')),
+    'import.meta.env.VITE_SCAN_INDEX_HASH': JSON.stringify(fileHash('public/data/scan-index.bin'))
+  },
   plugins: [
     react(),
     tailwindcss(),
@@ -48,11 +63,20 @@ export default defineConfig(({ command, isPreview }) => ({
             }
           },
           {
-            urlPattern: /\/data\/.*\.json$/,
-            handler: 'StaleWhileRevalidate',
+            urlPattern: /\/data\/.*\.json(\?.*)?$/,
+            handler: 'NetworkFirst',
             options: {
-              cacheName: 'optcg-card-db',
-              expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 14 }
+              cacheName: 'optcg-card-db-v2',
+              networkTimeoutSeconds: 5,
+              expiration: { maxEntries: 6, maxAgeSeconds: 60 * 60 * 24 * 14 }
+            }
+          },
+          {
+            urlPattern: /\/data\/scan-index\.bin(\?.*)?$/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'optcg-scan-index',
+              expiration: { maxEntries: 2, maxAgeSeconds: 60 * 60 * 24 * 30 }
             }
           },
           {
