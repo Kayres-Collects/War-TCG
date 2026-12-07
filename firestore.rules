@@ -844,5 +844,12 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
+
+    // config/customCards → admin-added missing/promo/alt-art/DON!! cards merged live into the database.
+    // Publicly readable so guests, signed-in users, and the nightly price sync can include them.
+    match /config/customCards {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
   }
 }

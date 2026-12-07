@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { subscribePriceOverrides } from '../lib/priceOverrides';
+import { subscribeCustomCards } from '../lib/customCards';
 
 const BASE = import.meta.env.BASE_URL;
 
-// One shared request for prices.json (with live refresh support) and one shared listener for admin overrides.
+// One shared request for prices.json (with live refresh support) and shared listeners for admin overrides & custom cards.
 let currentBase = { rawPrices: {}, updatedAt: null, loaded: false };
 let pricesPromise = null;
 const baseListeners = new Set();
@@ -60,8 +61,34 @@ function ensureOverrideSub() {
   });
 }
 
-function mergePricesWithOverrides(rawPrices, overrides) {
-  const keys = Object.keys(overrides || {});
+let currentCustomCards = [];
+let customUnsub = null;
+const customListeners = new Set();
+
+function ensureCustomCardSub() {
+  if (customUnsub) return;
+  customUnsub = subscribeCustomCards((list) => {
+    currentCustomCards = list || [];
+    customListeners.forEach((fn) => fn(currentCustomCards));
+  });
+}
+
+function mergePricesWithOverrides(rawPrices, overrides, customCards) {
+  const combined = {};
+  for (const c of customCards || []) {
+    if (c?.id && (c.productId || c.market != null || c.low != null)) {
+      combined[c.id] = {
+        productId: c.productId || null,
+        market: c.market ?? null,
+        low: c.low ?? null
+      };
+    }
+  }
+  for (const [cardId, ov] of Object.entries(overrides || {})) {
+    combined[cardId] = ov;
+  }
+
+  const keys = Object.keys(combined);
   if (!keys.length) return rawPrices;
 
   const byProdId = new Map();
@@ -71,25 +98,24 @@ function mergePricesWithOverrides(rawPrices, overrides) {
 
   const merged = { ...(rawPrices || {}) };
   for (const cardId of keys) {
-    const ov = overrides[cardId];
-    if (!ov?.productId) continue;
+    const ov = combined[cardId];
+    if (!ov) continue;
     const synced = rawPrices?.[cardId];
     // Once the nightly sync has already pulled this exact productId, keep its fresh TCGCSV prices.
-    if (synced?.id === ov.productId) {
+    if (ov.productId && synced?.id === ov.productId) {
       merged[cardId] = synced;
       continue;
     }
-    // Otherwise apply the pinned productId immediately (reusing live prices if another entry already had it,
-    // or any optional temporary market/low entered by the admin until the next nightly sync).
-    const reused = byProdId.get(ov.productId);
-    const next = { id: ov.productId };
+    const reused = ov.productId ? byProdId.get(ov.productId) : null;
+    const next = {};
+    if (ov.productId) next.id = ov.productId;
     const m = reused?.m ?? ov.market ?? null;
     const l = reused?.l ?? ov.low ?? null;
     if (m != null) next.m = m;
     if (l != null) next.l = l;
     if (reused?.f != null) next.f = reused.f;
     if (reused?.fl != null) next.fl = reused.fl;
-    merged[cardId] = next;
+    if (Object.keys(next).length) merged[cardId] = next;
   }
   return merged;
 }
@@ -97,6 +123,7 @@ function mergePricesWithOverrides(rawPrices, overrides) {
 export function usePrices() {
   const [base, setBase] = useState(currentBase);
   const [overrides, setOverrides] = useState(currentOverrides);
+  const [customCards, setCustomCards] = useState(currentCustomCards);
 
   useEffect(() => {
     let active = true;
@@ -107,16 +134,21 @@ export function usePrices() {
     ensureOverrideSub();
     const onUpdate = (map) => active && setOverrides(map);
     overrideListeners.add(onUpdate);
+
+    ensureCustomCardSub();
+    const onCustom = (list) => active && setCustomCards(list);
+    customListeners.add(onCustom);
     return () => {
       active = false;
       baseListeners.delete(onBase);
       overrideListeners.delete(onUpdate);
+      customListeners.delete(onCustom);
     };
   }, []);
 
   const prices = useMemo(
-    () => mergePricesWithOverrides(base.rawPrices, overrides),
-    [base.rawPrices, overrides]
+    () => mergePricesWithOverrides(base.rawPrices, overrides, customCards),
+    [base.rawPrices, overrides, customCards]
   );
 
   return {

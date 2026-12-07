@@ -20,6 +20,7 @@ import {
   RotateCcw,
   ScanLine,
   Sparkles,
+  SunDim,
   SwitchCamera,
   Trash2,
   Volume2,
@@ -31,17 +32,91 @@ import { useCardDb } from '../hooks/useCardDb';
 import { formatPrice, getCardPrice, usePrices } from '../hooks/usePrices';
 import { useInventory } from '../inventory/context';
 import { CONDITIONS, buildCardIndex, conditionShort, money, today } from '../lib/inventory';
-import { computeVideoGuideRect, descriptorDiff, extractDescriptor, loadScanIndex, matchRegion } from '../lib/cardScanner';
+import {
+  computeVideoGuideRect,
+  descriptorDiff,
+  extendScanIndexWithCustomCards,
+  extractDescriptor,
+  loadScanIndex,
+  matchRegion
+} from '../lib/cardScanner';
 import CardImage from './CardImage';
 
-const AUTO_LOCK_SCORE = 0.78;
-const AUTO_LOCK_STRONG = 0.85;
-const AUTO_LOCK_MARGIN = 0.03;
-const BULK_LOCK_SCORE = 0.74;
-const BULK_INSTANT_SCORE = 0.83;
-const STABILITY_DIFF = 0.075;
-const SLIDE_DETECT_DIFF = 0.14;
+// WCS2 thresholds: 200-dim glare-masked + Root-HOG descriptors keep random non-card scores <0.30,
+// so strong separation over #2 lets foil/glared SRs lock reliably without false positives.
+const AUTO_LOCK_SCORE = 0.72;
+const AUTO_LOCK_STRONG = 0.82;
+const AUTO_LOCK_MARGIN = 0.035;
+const MARGIN_LOCK_SCORE = 0.63;
+const MARGIN_LOCK_GAP = 0.075;
+const BULK_LOCK_SCORE = 0.7;
+const BULK_INSTANT_SCORE = 0.8;
+const STABILITY_DIFF = 0.095;
+const SLIDE_DETECT_DIFF = 0.16;
 const SLIDE_SETTLE_MS = 180;
+const VOTE_RESET_DIFF = 0.22;
+const VOTE_DECAY = 0.78;
+
+function isConfidentFrame(res, minScore) {
+  if (!res?.best) return false;
+  const s = res.best.score;
+  const m = res.margin;
+  return (s >= minScore && (m >= AUTO_LOCK_MARGIN || s >= AUTO_LOCK_STRONG)) || (s >= MARGIN_LOCK_SCORE && m >= MARGIN_LOCK_GAP);
+}
+
+// Rolling multi-frame candidate accumulator so foil glare shifting slightly across frames helps lock instead of resetting.
+function updateVotePool(pool, res) {
+  if (pool.prevDesc && descriptorDiff(pool.prevDesc, res.desc) > VOTE_RESET_DIFF) {
+    pool.map.clear();
+  }
+  pool.prevDesc = res.desc;
+
+  for (const [id, entry] of pool.map) {
+    entry.sum *= VOTE_DECAY;
+    if (entry.sum < 0.18) pool.map.delete(id);
+  }
+
+  const hits = res.top ?? [];
+  for (let i = 0; i < Math.min(3, hits.length); i++) {
+    const h = hits[i];
+    if (h.score < 0.54) continue;
+    const weight = i === 0 ? 1 : i === 1 ? 0.55 : 0.3;
+    const prev = pool.map.get(h.id);
+    if (prev) {
+      prev.sum += h.score * weight;
+      prev.frames = Math.min(8, prev.frames + (i === 0 ? 1 : 0));
+      if (h.score > prev.bestScore) prev.bestScore = h.score;
+      if (i === 0) prev.lastTop = hits;
+    } else {
+      pool.map.set(h.id, {
+        id: h.id,
+        sum: h.score * weight,
+        frames: i === 0 ? 1 : 0,
+        bestScore: h.score,
+        lastTop: hits
+      });
+    }
+  }
+
+  let v1 = null;
+  let v2 = null;
+  for (const entry of pool.map.values()) {
+    if (!v1 || entry.sum > v1.sum) {
+      v2 = v1;
+      v1 = entry;
+    } else if (!v2 || entry.sum > v2.sum) {
+      v2 = entry;
+    }
+  }
+
+  const voteLock =
+    Boolean(v1) &&
+    v1.frames >= 3 &&
+    v1.bestScore >= 0.61 &&
+    v1.sum >= (v2?.sum ?? 0) * 1.28 + 0.16;
+
+  return { v1, v2, voteLock };
+}
 
 const BULK_BOX_KEY = 'war-tcg:bulk-box:v1';
 const DEFAULT_BOX = { dx: 0, dy: 0, scale: 1 };
@@ -172,7 +247,7 @@ export default function CardScanner({
   onClose
 }) {
   const isBulk = mode === 'bulk';
-  const { cards } = useCardDb();
+  const { cards, customCards } = useCardDb();
   const { prices } = usePrices();
   const inv = useInventory();
   const cardIndex = useMemo(() => buildCardIndex(cards), [cards]);
@@ -181,6 +256,7 @@ export default function CardScanner({
   const guideRef = useRef(null);
   const fileRef = useRef(null);
   const trackRef = useRef(null);
+  const baseScanIndexRef = useRef(null);
   const scanIndexRef = useRef(null);
   const focusTimerRef = useRef(null);
   const focusRingTimerRef = useRef(null);
@@ -191,6 +267,8 @@ export default function CardScanner({
   const [cameraError, setCameraError] = useState('');
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
+  const [evConfig, setEvConfig] = useState(null); // { target, neutral }
+  const [antiGlareEv, setAntiGlareEv] = useState(false);
   const [rearCameras, setRearCameras] = useState([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState('');
   const [activeDeviceId, setActiveDeviceId] = useState('');
@@ -317,7 +395,9 @@ export default function CardScanner({
     muted: false,
     defaultVariant: 'Normal',
     defaultCond: 'Near Mint',
-    reviewOpen: false
+    reviewOpen: false,
+    evAvailable: false,
+    antiGlareEv: false
   });
   useEffect(() => {
     loopStateRef.current = {
@@ -326,9 +406,11 @@ export default function CardScanner({
       muted,
       defaultVariant,
       defaultCond,
-      reviewOpen
+      reviewOpen,
+      evAvailable: Boolean(evConfig),
+      antiGlareEv
     };
-  }, [paused, adjustingBox, confirmDiscard, isBulk, lookupMatch, muted, defaultVariant, defaultCond, reviewOpen]);
+  }, [paused, adjustingBox, confirmDiscard, isBulk, lookupMatch, muted, defaultVariant, defaultCond, reviewOpen, evConfig, antiGlareEv]);
 
   // Keep the screen awake during hands-free stand scanning.
   useEffect(() => {
@@ -356,6 +438,7 @@ export default function CardScanner({
   }, []);
 
   const streakRef = useRef({ id: null, count: 0, prevDesc: null });
+  const votePoolRef = useRef({ map: new Map(), prevDesc: null });
   const bulkPhaseRef = useRef({ phase: 'ready', lockedDesc: null, armAt: 0 });
   const lastFrameDescRef = useRef(null);
   const latestResultRef = useRef(null);
@@ -387,6 +470,9 @@ export default function CardScanner({
     if (!res?.best) return;
     const card = cardIndex.byId.get(res.best.id);
     if (!card) return;
+    streakRef.current = { id: null, count: 0, prevDesc: null };
+    votePoolRef.current.map.clear();
+    votePoolRef.current.prevDesc = null;
     triggerFeedback();
     if (isBulk) {
       addCardToQueue(card, res.top);
@@ -403,6 +489,20 @@ export default function CardScanner({
     lockOnResultRef.current = lockOnResult;
   });
 
+  // Append any admin-added custom cards not yet baked into scan-index.bin so they are scannable immediately.
+  useEffect(() => {
+    if (!indexReady || !baseScanIndexRef.current) return;
+    let cancelled = false;
+    extendScanIndexWithCustomCards(baseScanIndexRef.current, customCards)
+      .then((merged) => {
+        if (!cancelled && merged) scanIndexRef.current = merged;
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [indexReady, customCards]);
+
   // Load visual index + open rear camera
   useEffect(() => {
     let stream = null;
@@ -413,6 +513,7 @@ export default function CardScanner({
       try {
         const idx = await loadScanIndex();
         if (stopped) return;
+        baseScanIndexRef.current = idx;
         scanIndexRef.current = idx;
         setIndexReady(true);
         setHint('Align a card inside the frame');
@@ -466,6 +567,19 @@ export default function CardScanner({
       setTorchSupported(Boolean(caps.torch));
       setTorchOn(false);
 
+      if (caps.exposureCompensation && caps.exposureCompensation.min < -0.1 && caps.exposureCompensation.max >= 0) {
+        const { min, max, step } = caps.exposureCompensation;
+        const desired = Math.max(min, -0.8);
+        const snapped = step > 0 ? Math.round(desired / step) * step : desired;
+        const target = Number(Math.max(min, Math.min(max, snapped)).toFixed(2));
+        const neutral = Number(Math.max(min, Math.min(max, settings.exposureCompensation ?? 0)).toFixed(2));
+        setEvConfig({ target, neutral });
+        setAntiGlareEv(false);
+      } else {
+        setEvConfig(null);
+        setAntiGlareEv(false);
+      }
+
       if (caps.zoom && caps.zoom.max > caps.zoom.min) {
         const min = caps.zoom.min;
         const max = caps.zoom.max;
@@ -489,19 +603,34 @@ export default function CardScanner({
         await video.play().catch(() => {});
       }
 
+      const clearVoting = () => {
+        streakRef.current = { id: null, count: 0, prevDesc: null };
+        votePoolRef.current.map.clear();
+        votePoolRef.current.prevDesc = null;
+      };
+
+      const glareHint = (st, res, fallback) => {
+        if (res.glareRatio >= 0.18) {
+          return st.evAvailable && !st.antiGlareEv
+            ? 'Heavy glare — tap -EV or tilt slightly'
+            : 'Glare detected — tilt slightly';
+        }
+        return fallback;
+      };
+
       const tick = () => {
         if (stopped) return;
         const st = loopStateRef.current;
         const idx = scanIndexRef.current;
         const v = videoRef.current;
         const g = guideRef.current;
-        let nextDelay = isBulk ? 110 : 160;
+        let nextDelay = isBulk ? 110 : 150;
 
         if (!st.paused && !st.lookupLocked && !st.reviewOpen && idx && v && g && v.readyState >= 2 && v.videoWidth) {
           const rect = computeVideoGuideRect(v, g);
           if (rect && rect.w > 40 && rect.h > 40) {
             if (isBulk) {
-              // Fast ~0.3ms descriptor sample for hands-free slide-out / settle detection.
+              // Fast ~0.4ms WCS2 sample for hands-free slide-out / settle detection.
               const quickDesc = extractDescriptor(
                 v,
                 rect.x + rect.w * 0.05,
@@ -512,11 +641,11 @@ export default function CardScanner({
               const bp = bulkPhaseRef.current;
 
               if (bp.phase === 'awaiting_slide') {
-                const slid = quickDesc.contrast < 15 || descriptorDiff(bp.lockedDesc, quickDesc) > SLIDE_DETECT_DIFF;
+                const slid = quickDesc.contrast < 13 || descriptorDiff(bp.lockedDesc, quickDesc) > SLIDE_DETECT_DIFF;
                 if (slid) {
                   bulkPhaseRef.current = { phase: 'settling', lockedDesc: null, armAt: Date.now() + SLIDE_SETTLE_MS };
                   lastFrameDescRef.current = quickDesc;
-                  streakRef.current = { id: null, count: 0, prevDesc: null };
+                  clearVoting();
                   setLiveScore(0);
                   setHint('Next card…');
                 }
@@ -533,9 +662,9 @@ export default function CardScanner({
                 return;
               }
 
-              if (quickDesc.contrast < 15) {
+              if (quickDesc.contrast < 13) {
                 lastFrameDescRef.current = null;
-                streakRef.current = { id: null, count: 0, prevDesc: null };
+                clearVoting();
                 setLiveScore(0);
                 setHint('Slide a card under the frame');
                 timer = setTimeout(tick, 85);
@@ -545,40 +674,51 @@ export default function CardScanner({
               const motion = lastFrameDescRef.current ? descriptorDiff(lastFrameDescRef.current, quickDesc) : 1;
               lastFrameDescRef.current = quickDesc;
               if (motion > STABILITY_DIFF) {
-                streakRef.current = { id: null, count: 0, prevDesc: null };
+                clearVoting();
                 setLiveScore(0);
                 setHint('Settling…');
                 timer = setTimeout(tick, 80);
                 return;
               }
 
-              // Card has stopped moving under the camera — run full visual match.
+              // Card has stopped moving under the camera — run full glare-masked WCS2 match.
               const res = matchRegion(idx, v, rect);
               latestResultRef.current = res;
 
               if (res.isBlank || !res.best) {
                 setLiveScore(0);
-                streakRef.current = { id: null, count: 0, prevDesc: null };
+                clearVoting();
                 setHint('Slide a card under the frame');
               } else {
                 setLiveScore(res.best.score);
                 const strongMargin = res.margin >= AUTO_LOCK_MARGIN || res.best.score >= AUTO_LOCK_STRONG;
+                const { v1, voteLock } = updateVotePool(votePoolRef.current, res);
+
                 if (res.best.score >= BULK_INSTANT_SCORE && strongMargin) {
-                  streakRef.current = { id: null, count: 0, prevDesc: null };
+                  clearVoting();
                   lockOnResultRef.current(res);
-                } else if (res.best.score >= BULK_LOCK_SCORE && strongMargin) {
+                } else if (isConfidentFrame(res, BULK_LOCK_SCORE)) {
                   const prev = streakRef.current;
                   const nextCount = prev.id === res.best.id ? prev.count + 1 : 1;
                   streakRef.current = { id: res.best.id, count: nextCount, prevDesc: res.desc };
-                  if (nextCount >= 2) {
-                    streakRef.current = { id: null, count: 0, prevDesc: null };
-                    lockOnResultRef.current(res);
+                  if (nextCount >= 2 || voteLock) {
+                    const winner = voteLock && v1 ? { ...res, best: { id: v1.id, score: v1.bestScore }, top: v1.lastTop } : res;
+                    clearVoting();
+                    lockOnResultRef.current(winner);
                   } else {
                     setHint('Locking…');
                   }
+                } else if (voteLock && v1) {
+                  const winner = { ...res, best: { id: v1.id, score: v1.bestScore }, top: v1.lastTop };
+                  clearVoting();
+                  lockOnResultRef.current(winner);
                 } else {
                   streakRef.current = { id: null, count: 0, prevDesc: res.desc };
-                  setHint(res.best.score >= 0.62 ? 'Adjust lighting or center card' : 'Slide a card under the frame');
+                  setHint(
+                    v1 && v1.frames >= 2
+                      ? 'Locking through foil…'
+                      : glareHint(st, res, res.best.score >= 0.56 ? 'Adjust lighting or center card' : 'Slide a card under the frame')
+                  );
                 }
               }
             } else {
@@ -587,13 +727,12 @@ export default function CardScanner({
 
               if (res.isBlank || !res.best) {
                 setLiveScore(0);
-                streakRef.current = { id: null, count: 0, prevDesc: null };
+                clearVoting();
                 setHint('Align a card inside the frame');
               } else {
                 setLiveScore(res.best.score);
-                const confident =
-                  res.best.score >= AUTO_LOCK_SCORE &&
-                  (res.margin >= AUTO_LOCK_MARGIN || res.best.score >= AUTO_LOCK_STRONG);
+                const confident = isConfidentFrame(res, AUTO_LOCK_SCORE);
+                const { v1, voteLock } = updateVotePool(votePoolRef.current, res);
 
                 if (confident) {
                   const prev = streakRef.current;
@@ -602,15 +741,24 @@ export default function CardScanner({
                   const nextCount = sameCard && steady ? prev.count + 1 : 1;
                   streakRef.current = { id: res.best.id, count: nextCount, prevDesc: res.desc };
 
-                  if (nextCount >= 2) {
-                    streakRef.current = { id: null, count: 0, prevDesc: null };
-                    lockOnResultRef.current(res);
+                  if (nextCount >= 2 || voteLock) {
+                    const winner = voteLock && v1 ? { ...res, best: { id: v1.id, score: v1.bestScore }, top: v1.lastTop } : res;
+                    clearVoting();
+                    lockOnResultRef.current(winner);
                   } else {
                     setHint('Hold steady…');
                   }
+                } else if (voteLock && v1) {
+                  const winner = { ...res, best: { id: v1.id, score: v1.bestScore }, top: v1.lastTop };
+                  clearVoting();
+                  lockOnResultRef.current(winner);
                 } else {
                   streakRef.current = { id: null, count: 0, prevDesc: res.desc };
-                  setHint(res.best.score >= 0.65 ? 'Move closer or tilt to reduce glare' : 'Align a card inside the frame');
+                  setHint(
+                    v1 && v1.frames >= 2
+                      ? 'Hold steady…'
+                      : glareHint(st, res, res.best.score >= 0.56 ? 'Move closer or tilt to reduce glare' : 'Align a card inside the frame')
+                  );
                 }
               }
             }
@@ -641,6 +789,24 @@ export default function CardScanner({
       setTorchOn(next);
     } catch {
       // torch not controllable on this device
+    }
+  };
+
+  const toggleAntiGlareEv = async () => {
+    const track = trackRef.current;
+    if (!track || !evConfig) return;
+    const next = !antiGlareEv;
+    const val = next ? evConfig.target : evConfig.neutral;
+    try {
+      await track.applyConstraints({ advanced: [{ exposureCompensation: val }] });
+      setAntiGlareEv(next);
+    } catch {
+      try {
+        await track.applyConstraints({ exposureCompensation: val });
+        setAntiGlareEv(next);
+      } catch {
+        // exposure compensation not controllable on this device
+      }
     }
   };
 
@@ -901,7 +1067,7 @@ export default function CardScanner({
 
   const frameBorder = flash
     ? 'border-emerald-400 shadow-[0_0_30px_rgba(52,211,153,0.75)]'
-    : liveScore >= AUTO_LOCK_SCORE
+    : liveScore >= MARGIN_LOCK_SCORE
       ? 'border-amber-300 shadow-[0_0_24px_rgba(252,211,77,0.45)]'
       : 'border-white/80';
 
@@ -942,6 +1108,21 @@ export default function CardScanner({
                 }`}
               >
                 <Move className="h-4 w-4" />
+              </button>
+            )}
+            {evConfig && !cameraError && (
+              <button
+                type="button"
+                onClick={toggleAntiGlareEv}
+                aria-pressed={antiGlareEv}
+                aria-label={antiGlareEv ? 'Turn off anti-glare exposure' : 'Reduce exposure for foil glare'}
+                title="Foil / Anti-Glare exposure (-EV)"
+                className={`flex items-center gap-1 rounded-full px-2.5 py-2 text-[11px] font-black ring-1 backdrop-blur transition ${
+                  antiGlareEv ? 'bg-amber-400 text-ink-950 ring-amber-300' : 'bg-black/60 text-white ring-white/15'
+                }`}
+              >
+                <SunDim className="h-4 w-4" />
+                <span>-EV</span>
               </button>
             )}
             {torchSupported && (

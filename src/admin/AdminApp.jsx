@@ -18,6 +18,7 @@ import {
   Clock,
   Coins,
   Flag,
+  Layers,
   LayoutDashboard,
   LogOut,
   Search,
@@ -74,6 +75,7 @@ import EventsAndNotifyTab from './EventsAndNotifyTab';
 import BugReportsTab from './BugReportsTab';
 import ProxyShopTab from './ProxyShopTab';
 import PriceOverridesTab from './PriceOverridesTab';
+import CustomCardsTab from './CustomCardsTab';
 
 const input =
   'w-full rounded-2xl bg-ink-800/90 px-4 py-3 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70';
@@ -99,6 +101,7 @@ const ACTION_BADGE = {
   shop_inventory: ['Shop Stock', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
   proxy_order: ['Proxy Order', 'bg-sky-500/15 text-sky-300 ring-sky-500/30'],
   price_override: ['Price Fix', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
+  custom_card: ['Card Catalog', 'bg-amber-400/15 text-amber-300 ring-amber-400/30'],
   temp_ban: ['Temp Ban', 'bg-orange-500/15 text-orange-300 ring-orange-500/30'],
   perma_ban: ['Perma Ban', 'bg-blood-500/20 text-blood-300 ring-blood-500/40'],
   unban: ['Unban', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
@@ -1130,7 +1133,7 @@ export default function AdminApp() {
   const [proxyOrders, setProxyOrders] = useState([]);
 
   const now = useNow(30_000);
-  const { cards } = useCardDb();
+  const { cards, customCards } = useCardDb();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
   const leaders = useMemo(() => cards.filter((c) => c.category === 'Leader' && !c.isAlt), [cards]);
 
@@ -1346,6 +1349,14 @@ export default function AdminApp() {
           description: 'Pin alt arts or mismatched cards to exact TCGplayer listings and resolve player flags.',
           icon: Tag,
           badge: openPriceReportCount
+        },
+        {
+          id: 'catalog',
+          label: 'Card Catalog',
+          hint: 'Add promos & missing cards',
+          description: 'Manually add missing promos, Dash Pack, Pirate’s Party, or DON!! cards live into the database and camera scanner.',
+          icon: Layers,
+          meta: customCards.length ? String(customCards.length) : undefined
         }
       ]
     },
@@ -1447,6 +1458,8 @@ export default function AdminApp() {
       )}
 
       {tab === 'prices' && <PriceOverridesTab cards={cards} index={index} reports={priceReports} adminUid={user.uid} />}
+
+      {tab === 'catalog' && <CustomCardsTab cards={cards} customCards={customCards} adminUid={user.uid} />}
 
       {tab === 'players' &&
         (selectedPlayer ? (

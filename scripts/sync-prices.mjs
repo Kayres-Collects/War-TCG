@@ -8,6 +8,7 @@ const BASE_URL = `https://tcgcsv.com/tcgplayer/${CATEGORY_ID}`;
 const USER_AGENT = 'War-TCG/1.0.0 (https://github.com/Kayres-Collects/War-TCG)';
 const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'war-tcg';
 const OVERRIDES_URL = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/config/priceOverrides`;
+const CUSTOM_CARDS_URL = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/config/customCards`;
 const CARDS_FILE = path.resolve('public/data/cards.json');
 const PACKS_FILE = path.resolve('public/data/packs.json');
 const OUT_FILE = path.resolve('public/data/prices.json');
@@ -61,6 +62,42 @@ async function fetchPriceOverrides() {
     console.warn(`Skipping Firestore priceOverrides fetch: ${err.message}`);
   }
   return overrides;
+}
+
+// Load admin-added custom cards from public Firestore config/customCards so daily sync prices them too.
+async function fetchCustomCards() {
+  const custom = [];
+  try {
+    const res = await fetch(CUSTOM_CARDS_URL, { headers: { 'User-Agent': USER_AGENT } });
+    if (res.status === 404) return custom;
+    if (!res.ok) {
+      console.warn(`Could not read Firestore customCards (HTTP ${res.status}); skipping custom card pricing.`);
+      return custom;
+    }
+    const doc = await res.json();
+    const mapFields = doc?.fields?.cards?.mapValue?.fields || {};
+    for (const [cardId, val] of Object.entries(mapFields)) {
+      const f = val?.mapValue?.fields;
+      if (!f) continue;
+      const id = f.id?.stringValue || cardId;
+      const baseId = f.baseId?.stringValue || id.split('_')[0];
+      const rawPid = f.productId?.integerValue ?? f.productId?.doubleValue ?? f.productId?.stringValue;
+      const pid = Number(rawPid);
+      custom.push({
+        id,
+        baseId,
+        name: f.name?.stringValue || id,
+        isAlt: Boolean(f.isAlt?.booleanValue),
+        packId: 'custom',
+        rarity: f.rarity?.stringValue || 'P',
+        productId: Number.isSafeInteger(pid) && pid > 0 ? pid : null
+      });
+    }
+    if (custom.length) console.log(`Loaded ${custom.length} admin custom cards from Firestore.`);
+  } catch (err) {
+    console.warn(`Skipping Firestore customCards fetch: ${err.message}`);
+  }
+  return custom;
 }
 
 // Normalize set codes like "OP-01" / "ST-13" / "OP14-EB04" / "PRB-01" → "OP01" / "ST13" / "OP14" / "PRB01".
@@ -235,11 +272,21 @@ function pickBestCandidate(card, packSetCode, isPromoPack, candidates, packAltIn
 }
 
 async function run() {
-  const [cards, packs, overrides] = await Promise.all([
+  const [baseCards, packs, overrides, customCards] = await Promise.all([
     fs.readFile(CARDS_FILE, 'utf8').then(JSON.parse),
     fs.readFile(PACKS_FILE, 'utf8').then(JSON.parse),
-    fetchPriceOverrides()
+    fetchPriceOverrides(),
+    fetchCustomCards()
   ]);
+
+  const seenCardIds = new Set(baseCards.map((c) => c.id));
+  const cards = [...baseCards];
+  for (const c of customCards) {
+    if (!seenCardIds.has(c.id)) {
+      cards.push(c);
+      seenCardIds.add(c.id);
+    }
+  }
 
   const packMeta = new Map(
     packs.map((p) => [

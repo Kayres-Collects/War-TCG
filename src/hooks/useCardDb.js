@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { subscribeCustomCards } from '../lib/customCards';
 
 const BASE = import.meta.env.BASE_URL;
 const CARDS_V = import.meta.env.VITE_CARDS_HASH ? `?v=${import.meta.env.VITE_CARDS_HASH}` : '';
 const PACKS_V = import.meta.env.VITE_PACKS_HASH ? `?v=${import.meta.env.VITE_PACKS_HASH}` : '';
 
-// One shared request for the whole app (welcome screen + card browser).
+// One shared request for cards.json + packs.json and one shared Firestore listener for admin-added custom cards.
 let dbPromise;
 const loadDb = () => {
   dbPromise ??= Promise.all([
@@ -22,18 +23,73 @@ const loadDb = () => {
   return dbPromise;
 };
 
+let currentCustom = [];
+let customUnsub = null;
+const customListeners = new Set();
+
+function ensureCustomSub() {
+  if (customUnsub) return;
+  customUnsub = subscribeCustomCards((list) => {
+    currentCustom = list || [];
+    customListeners.forEach((fn) => fn(currentCustom));
+  });
+}
+
+function mergeCardsWithCustom(baseCards, customCards) {
+  if (!customCards?.length) return baseCards;
+  const customById = new Map(customCards.map((c) => [c.id, c]));
+  const merged = [];
+  const placed = new Set();
+
+  for (const c of baseCards) {
+    const override = customById.get(c.id);
+    if (override) {
+      if (!placed.has(override.id)) {
+        merged.push(override);
+        placed.add(override.id);
+      }
+    } else {
+      merged.push(c);
+    }
+  }
+
+  // Append newly added custom cards that didn't replace an existing printing.
+  for (const c of customCards) {
+    if (!placed.has(c.id)) {
+      merged.push(c);
+      placed.add(c.id);
+    }
+  }
+  return merged;
+}
+
 export function useCardDb() {
-  const [state, setState] = useState({ cards: [], packs: [], loading: true, error: null });
+  const [base, setBase] = useState({ cards: [], packs: [], loading: true, error: null });
+  const [customCards, setCustomCards] = useState(currentCustom);
 
   useEffect(() => {
     let active = true;
     loadDb()
-      .then(({ cards, packs }) => active && setState({ cards, packs, loading: false, error: null }))
-      .catch((err) => active && setState({ cards: [], packs: [], loading: false, error: err.message }));
+      .then(({ cards, packs }) => active && setBase({ cards, packs, loading: false, error: null }))
+      .catch((err) => active && setBase({ cards: [], packs: [], loading: false, error: err.message }));
+
+    ensureCustomSub();
+    const onCustom = (list) => active && setCustomCards(list);
+    customListeners.add(onCustom);
     return () => {
       active = false;
+      customListeners.delete(onCustom);
     };
   }, []);
 
-  return state;
+  const cards = useMemo(() => mergeCardsWithCustom(base.cards, customCards), [base.cards, customCards]);
+
+  return {
+    cards,
+    baseCards: base.cards,
+    customCards,
+    packs: base.packs,
+    loading: base.loading,
+    error: base.error
+  };
 }

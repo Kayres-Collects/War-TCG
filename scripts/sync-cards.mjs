@@ -147,6 +147,14 @@ async function run() {
     label: p.title_parts?.label || ''
   }));
 
+  let promoCards = [];
+  try {
+    const { fetchMissingPromos } = await import('./sync-promos.mjs');
+    promoCards = await fetchMissingPromos(allCards);
+  } catch (err) {
+    console.warn(`\nSkipping promo import: ${err.message}`);
+  }
+
   let donCards = [];
   try {
     const { fetchDonCards } = await import('./sync-don.mjs');
@@ -155,13 +163,13 @@ async function run() {
     console.warn(`\nSkipping DON!! import: ${err.message}`);
   }
 
-  const finalCards = [...allCards, ...donCards];
+  const finalCards = [...allCards, ...promoCards, ...donCards];
   await fs.writeFile(path.join(OUT_DIR, 'packs.json'), JSON.stringify(slimPacks));
   await fs.writeFile(path.join(OUT_DIR, 'cards.json'), JSON.stringify(finalCards));
 
   const bytes = Buffer.byteLength(JSON.stringify(finalCards));
   console.log(
-    `\nDone! Saved ${finalCards.length} cards (${allCards.length} standard + ${donCards.length} DON!!, ${(bytes / 1024 / 1024).toFixed(2)} MB) to public/data/cards.json`
+    `\nDone! Saved ${finalCards.length} cards (${allCards.length} standard + ${promoCards.length} promo + ${donCards.length} DON!!, ${(bytes / 1024 / 1024).toFixed(2)} MB) to public/data/cards.json`
   );
 }
 
