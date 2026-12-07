@@ -1,5 +1,5 @@
 import { useDeferredValue, useMemo, useState } from 'react';
-import { ChevronLeft, Search, Sparkles } from 'lucide-react';
+import { ChevronLeft, ScanLine, Search, Sparkles } from 'lucide-react';
 import Sheet from '../Sheet';
 import { useCardDb } from '../../hooks/useCardDb';
 import { useInventory } from '../../inventory/context';
@@ -8,7 +8,7 @@ import { CONDITIONS, VARIANTS, today } from '../../lib/inventory';
 import { ErrorNote, PrimaryButton } from '../auth/fields';
 import { ChoicePills, FieldLabel, ItemThumb, QtyStepper, SectionPicker } from './parts';
 
-function CardPicker({ onPick }) {
+function CardPicker({ onPick, onBulkScan }) {
   const { cards } = useCardDb();
   const [text, setText] = useState('');
   const q = useDeferredValue(text.trim().toLowerCase());
@@ -20,16 +20,38 @@ function CardPicker({ onPick }) {
       <div className="relative">
         <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
         <input
-          autoFocus
+          autoFocus={!onBulkScan}
           type="search"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Card name or number (OP15-029)"
+          placeholder="Search name or number (OP15-029)"
           className="w-full rounded-2xl bg-ink-800/90 py-3 pl-11 pr-4 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
         />
       </div>
+
+      {onBulkScan && q.length < 2 && (
+        <>
+          <div className="flex items-center gap-3 pt-1 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
+            <span className="h-px flex-1 bg-white/10" /> or <span className="h-px flex-1 bg-white/10" />
+          </div>
+          <button
+            type="button"
+            onClick={onBulkScan}
+            className="flex w-full items-center gap-3.5 rounded-2xl bg-gradient-to-r from-blood-600/20 via-ink-850 to-ink-850 p-3.5 text-left ring-1 ring-blood-500/35 transition hover:ring-blood-400/60 active:scale-[0.98]"
+          >
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-gradient-to-b from-blood-500 to-blood-600 text-white shadow-lg shadow-blood-600/35">
+              <ScanLine className="h-5 w-5" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-black text-white">Bulk scan with camera</span>
+              <span className="block text-xs text-zinc-400">Continuously scan a stack of cards into your inventory</span>
+            </span>
+          </button>
+        </>
+      )}
+
       {q.length < 2 ? (
-        <p className="py-6 text-center text-sm text-zinc-500">Start typing to find a card.</p>
+        <p className="py-4 text-center text-xs text-zinc-500">Type at least 2 characters to search the card database.</p>
       ) : results.length === 0 ? (
         <p className="py-6 text-center text-sm text-zinc-500">No cards match “{text}”.</p>
       ) : (
@@ -59,7 +81,7 @@ function CardPicker({ onPick }) {
   );
 }
 
-export default function AddCardSheet({ initialCard = null, defaultSectionId = '', onClose }) {
+export default function AddCardSheet({ initialCard = null, defaultSectionId = '', onBulkScan = null, onClose }) {
   const inv = useInventory();
   const [card, setCard] = useState(initialCard);
   const [qty, setQty] = useState(1);
@@ -115,7 +137,7 @@ export default function AddCardSheet({ initialCard = null, defaultSectionId = ''
         </p>
       )}
       {!card ? (
-        <CardPicker onPick={(c) => { setCard(c); setAdded(''); }} />
+        <CardPicker onPick={(c) => { setCard(c); setAdded(''); }} onBulkScan={onBulkScan} />
       ) : (
         <form onSubmit={submit} className="space-y-5 pt-2">
           <div className="flex items-center gap-4">

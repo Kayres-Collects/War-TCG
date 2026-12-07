@@ -1,13 +1,25 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Link2, Share2, StopCircle } from 'lucide-react';
+import { Check, Copy, KeyRound, Link2, QrCode, Share2, StopCircle } from 'lucide-react';
 import { renderSVG } from 'uqr';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import Sheet from '../Sheet';
+import QrScanner from '../QrScanner';
 import { db } from '../../lib/firebase';
 import { useAuth } from '../../auth/context';
 import { useInventory } from '../../inventory/context';
 import { useNow } from '../../hooks/useNow';
-import { SHARE_HOURS, createShare, shareLink, stopShare, timeLeft } from '../../lib/share';
+import {
+  CODE_LENGTH,
+  SHARE_HOURS,
+  codeFromScan,
+  createShare,
+  isValidCode,
+  normalizeCode,
+  shareLink,
+  stopShare,
+  timeLeft
+} from '../../lib/share';
+import { setPendingShare } from '../../share/pendingShare';
 import { sendFriendInvites } from '../../lib/friends';
 import FriendPicker from '../friends/FriendPicker';
 import { ErrorNote, PrimaryButton } from '../auth/fields';
@@ -107,9 +119,11 @@ function ShareResult({ code, expiresAt, sectionCount, uid, username }) {
   );
 }
 
-export default function ShareSheet({ onClose }) {
+export default function ShareSheet({ initialTab = 'share', onClose }) {
   const { user, profile } = useAuth();
   const inv = useInventory();
+  const hasSections = inv.sections.length > 0;
+  const [tab, setTab] = useState(hasSections ? initialTab : 'friend');
   const shares = useMyShares(user.uid);
   const now = useNow(15_000);
   const [picked, setPicked] = useState(() => inv.sections.map((s) => s.id));
@@ -117,6 +131,30 @@ export default function ShareSheet({ onClose }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [created, setCreated] = useState(null);
+
+  // Friend's code tab state
+  const [friendCode, setFriendCode] = useState('');
+  const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState('');
+  const validFriendCode = isValidCode(friendCode);
+
+  const onScan = (text) => {
+    const scanned = codeFromScan(text, 's');
+    setScanning(false);
+    if (isValidCode(scanned)) {
+      setPendingShare(scanned);
+      onClose();
+    } else {
+      setScanError('That QR code isn’t a War TCG share. Try again or type the code.');
+    }
+  };
+
+  const openFriendCode = (e) => {
+    e.preventDefault();
+    if (!validFriendCode) return;
+    setPendingShare(friendCode);
+    onClose();
+  };
 
   const active = shares
     .filter((s) => s.expiresAt.toMillis() > now)
@@ -140,24 +178,88 @@ export default function ShareSheet({ onClose }) {
   };
 
   return (
-    <Sheet label="Share inventory" onClose={onClose}>
+    <Sheet label="Share & Friends" onClose={onClose}>
+      {scanning && <QrScanner onResult={onScan} onClose={() => setScanning(false)} />}
       <div className="space-y-5 pt-2">
         <div className="text-center">
-          <h2 className="text-2xl font-black tracking-tight">Share inventory</h2>
-          <p className="mt-1 text-sm text-zinc-400">A friend can browse these cards and tell you which ones they want.</p>
+          <h2 className="text-2xl font-black tracking-tight">
+            {tab === 'friend' ? 'Friend’s inventory' : 'Share inventory'}
+          </h2>
+          <p className="mt-1 text-sm text-zinc-400">
+            {tab === 'friend'
+              ? `Scan their QR code, or type the ${CODE_LENGTH}-character code they gave you.`
+              : 'A friend can browse these cards and tell you which ones they want.'}
+          </p>
         </div>
 
-        {created ? (
-          <>
-            <ShareResult {...created} uid={user.uid} username={profile.username} />
-            <button type="button" onClick={() => setCreated(null)} className="w-full py-1 text-sm font-bold text-blood-400">
-              Create another share
+        {hasSections && (
+          <div className="grid grid-cols-2 gap-1 rounded-2xl bg-ink-850 p-1 ring-1 ring-white/10">
+            {[
+              { id: 'share', label: 'Share mine', icon: Share2 },
+              { id: 'friend', label: 'Friend’s code', icon: KeyRound }
+            ].map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-black transition ${
+                  tab === id
+                    ? 'bg-gradient-to-b from-blood-500 to-blood-600 text-white shadow'
+                    : 'text-zinc-400 hover:text-zinc-100'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {tab === 'friend' ? (
+          <form onSubmit={openFriendCode} className="space-y-5 text-center animate-fade-in">
+            <button
+              type="button"
+              onClick={() => {
+                setScanError('');
+                setScanning(true);
+              }}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 py-4 text-base font-black text-white shadow-lg shadow-blood-600/40 ring-1 ring-white/15 transition active:scale-[0.98]"
+            >
+              <QrCode className="h-5 w-5" /> Scan QR code
             </button>
-          </>
+            {scanError && <p className="text-sm text-amber-300">{scanError}</p>}
+            <div className="flex items-center gap-3 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
+              <span className="h-px flex-1 bg-white/10" /> or enter code <span className="h-px flex-1 bg-white/10" />
+            </div>
+            <input
+              value={friendCode}
+              onChange={(e) => setFriendCode(normalizeCode(e.target.value))}
+              placeholder="ABC234"
+              autoCapitalize="characters"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="go"
+              aria-label="Share code"
+              className="w-full rounded-2xl bg-ink-800/90 py-4 text-center font-mono text-3xl font-black uppercase tracking-[0.35em] ring-1 ring-white/10 placeholder:text-zinc-700 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
+            />
+            <PrimaryButton type="submit" disabled={!validFriendCode}>
+              View cards
+            </PrimaryButton>
+          </form>
         ) : (
           <>
-            <div>
-              <FieldLabel>Sections to share</FieldLabel>
+            {created ? (
+              <>
+                <ShareResult {...created} uid={user.uid} username={profile.username} />
+                <button type="button" onClick={() => setCreated(null)} className="w-full py-1 text-sm font-bold text-blood-400">
+                  Create another share
+                </button>
+              </>
+            ) : (
+              <>
+                <div>
+                  <FieldLabel>Sections to share</FieldLabel>
               <div className="flex flex-wrap gap-2">
                 {inv.sections.map((s) => {
                   const on = picked.includes(s.id);
@@ -242,6 +344,8 @@ export default function ShareSheet({ onClose }) {
               ))}
             </ul>
           </div>
+        )}
+          </>
         )}
       </div>
     </Sheet>

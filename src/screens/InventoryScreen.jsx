@@ -1,17 +1,16 @@
 import { useDeferredValue, useMemo, useState } from 'react';
-import { Archive, ArrowUpDown, ChevronDown, MapPin, Download, FileUp, FolderPlus, KeyRound, Pencil, Plus, ScanLine, Share2 } from 'lucide-react';
+import { Archive, ArrowLeftRight, ArrowUpDown, ChevronDown, FileUp, FolderPlus, MapPin, Pencil, Plus, Share2 } from 'lucide-react';
 import { useCardDb } from '../hooks/useCardDb';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { inventoryUnitPrice, usePrices } from '../hooks/usePrices';
 import { useInventory } from '../inventory/context';
-import { buildCardIndex, conditionShort, inventoryToCsv, money } from '../lib/inventory';
+import { buildCardIndex, conditionShort, money } from '../lib/inventory';
 import AddCardSheet from '../components/inventory/AddCardSheet';
 import ImportSheet from '../components/inventory/ImportSheet';
 import ItemSheet from '../components/inventory/ItemSheet';
 import SectionSheet from '../components/inventory/SectionSheet';
 import LocationSheet from '../components/inventory/LocationSheet';
 import ShareSheet from '../components/share/ShareSheet';
-import EnterCodeSheet from '../components/share/EnterCodeSheet';
 import { ItemThumb, QtyStepper } from '../components/inventory/parts';
 import SearchFilterBar from '../components/SearchFilterBar';
 import CardScanner from '../components/CardScanner';
@@ -55,13 +54,13 @@ function ActionButton({ icon: Icon, children, primary, className = '', ...props 
           : 'bg-ink-800 text-zinc-200 ring-white/10 hover:bg-ink-700'
       } ${className}`}
     >
-      <Icon className="h-4 w-4" />
+      <Icon className="h-4 w-4 shrink-0" />
       {children}
     </button>
   );
 }
 
-function InventoryBody({ inv, index, packs, prices, setSheet, selected, onSelect, search }) {
+function InventoryBody({ inv, index, prices, setSheet, selected, onSelect, search }) {
   const { text, setText, filter, setFilter, filterOpen, setFilterOpen, packLabels, suggestionIndex, savedFilters } = search;
   const q = useDeferredValue(text.trim().toLowerCase());
   const deferredFilter = useDeferredValue(filter);
@@ -110,25 +109,6 @@ function InventoryBody({ inv, index, packs, prices, setSheet, selected, onSelect
     triggerKey: shown.length
   });
 
-  const exportCsv = async () => {
-    const packTitles = Object.fromEntries(packs.map((p) => [p.id, p.title]));
-    const csv = inventoryToCsv(section ? [section] : inv.sections, index, packTitles);
-    const name = `war-tcg-${section ? section.name.replace(/[^\w-]+/g, '_') : 'inventory'}-${new Date().toISOString().slice(0, 10)}.csv`;
-    const file = new File([csv], name, { type: 'text/csv' });
-    if (navigator.canShare?.({ files: [file] })) {
-      try {
-        await navigator.share({ files: [file], title: name });
-        return;
-      } catch (err) {
-        if (err.name === 'AbortError') return;
-      }
-    }
-    const url = URL.createObjectURL(file);
-    const a = Object.assign(document.createElement('a'), { href: url, download: name });
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
   if (!inv.loaded) {
     return (
       <div className="space-y-3 pt-2">
@@ -153,19 +133,16 @@ function InventoryBody({ inv, index, packs, prices, setSheet, selected, onSelect
             Track every card you own, organized by drawer, binder, or box.
           </p>
           <div className="relative mx-auto mt-6 grid max-w-xs gap-2">
-            <ActionButton icon={ScanLine} primary onClick={() => setSheet({ type: 'scan' })}>
-              Scan cards
+            <ActionButton icon={Plus} primary onClick={() => setSheet({ type: 'add' })}>
+              Add or scan cards
             </ActionButton>
             <ActionButton icon={FileUp} onClick={() => setSheet({ type: 'import' })}>
               Import a CSV
             </ActionButton>
-            <ActionButton icon={Plus} onClick={() => setSheet({ type: 'add' })}>
-              Add cards by hand
-            </ActionButton>
             <ActionButton icon={FolderPlus} onClick={() => setSheet({ type: 'section', section: null })}>
               Create a section
             </ActionButton>
-            <ActionButton icon={KeyRound} onClick={() => setSheet({ type: 'code' })}>
+            <ActionButton icon={Share2} onClick={() => setSheet({ type: 'share', tab: 'friend' })}>
               View a friend’s inventory
             </ActionButton>
           </div>
@@ -238,25 +215,12 @@ function InventoryBody({ inv, index, packs, prices, setSheet, selected, onSelect
           <ActionButton icon={Plus} primary onClick={() => setSheet({ type: 'add' })} className="w-full">
             Add cards
           </ActionButton>
-          <ActionButton icon={ScanLine} onClick={() => setSheet({ type: 'scan' })} className="w-full">
-            Bulk scan
+          <ActionButton icon={ArrowLeftRight} onClick={() => setSheet({ type: 'import' })} className="w-full">
+            Import / Export
           </ActionButton>
-          <div className="grid grid-cols-2 gap-2">
-            <ActionButton icon={FileUp} onClick={() => setSheet({ type: 'import' })}>
-              Import
-            </ActionButton>
-            <ActionButton icon={Download} onClick={exportCsv} disabled={!scoped.length}>
-              Export
-            </ActionButton>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <ActionButton icon={Share2} onClick={() => setSheet({ type: 'share' })}>
-              Share
-            </ActionButton>
-            <ActionButton icon={KeyRound} onClick={() => setSheet({ type: 'code' })}>
-              Friend
-            </ActionButton>
-          </div>
+          <ActionButton icon={Share2} onClick={() => setSheet({ type: 'share' })} className="w-full">
+            Share & Friends
+          </ActionButton>
         </div>
       </aside>
 
@@ -281,51 +245,18 @@ function InventoryBody({ inv, index, packs, prices, setSheet, selected, onSelect
           <ChevronDown className="h-5 w-5 shrink-0 text-zinc-400" />
         </button>
 
-        <div className="grid lg:hidden grid-cols-2 gap-2">
-          <ActionButton icon={Plus} primary onClick={() => setSheet({ type: 'add' })}>
+        <div className="space-y-2 lg:hidden">
+          <ActionButton icon={Plus} primary onClick={() => setSheet({ type: 'add' })} className="w-full">
             Add cards
           </ActionButton>
-          <ActionButton icon={ScanLine} onClick={() => setSheet({ type: 'scan' })}>
-            Bulk scan
-          </ActionButton>
-        </div>
-
-        <div className="grid lg:hidden grid-cols-4 gap-1.5">
-          <button
-            type="button"
-            onClick={() => setSheet({ type: 'import' })}
-            aria-label="Import CSV"
-            className="flex flex-col items-center justify-center gap-1 rounded-2xl bg-ink-800 px-2 py-2.5 text-[11px] font-bold text-zinc-200 ring-1 ring-white/10 transition hover:bg-ink-700 active:scale-[0.97]"
-          >
-            <FileUp className="h-4 w-4 text-zinc-300" />
-            Import
-          </button>
-          <button
-            type="button"
-            onClick={exportCsv}
-            aria-label="Export CSV"
-            disabled={!scoped.length}
-            className="flex flex-col items-center justify-center gap-1 rounded-2xl bg-ink-800 px-2 py-2.5 text-[11px] font-bold text-zinc-200 ring-1 ring-white/10 transition hover:bg-ink-700 active:scale-[0.97] disabled:opacity-40"
-          >
-            <Download className="h-4 w-4 text-zinc-300" />
-            Export
-          </button>
-          <button
-            type="button"
-            onClick={() => setSheet({ type: 'share' })}
-            className="flex flex-col items-center justify-center gap-1 rounded-2xl bg-ink-800 px-2 py-2.5 text-[11px] font-bold text-zinc-200 ring-1 ring-white/10 transition hover:bg-ink-700 active:scale-[0.97]"
-          >
-            <Share2 className="h-4 w-4 text-zinc-300" />
-            Share
-          </button>
-          <button
-            type="button"
-            onClick={() => setSheet({ type: 'code' })}
-            className="flex flex-col items-center justify-center gap-1 rounded-2xl bg-ink-800 px-2 py-2.5 text-[11px] font-bold text-zinc-200 ring-1 ring-white/10 transition hover:bg-ink-700 active:scale-[0.97]"
-          >
-            <KeyRound className="h-4 w-4 text-zinc-300" />
-            Friend
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <ActionButton icon={ArrowLeftRight} onClick={() => setSheet({ type: 'import' })}>
+              Import / Export
+            </ActionButton>
+            <ActionButton icon={Share2} onClick={() => setSheet({ type: 'share' })}>
+              Share & Friends
+            </ActionButton>
+          </div>
         </div>
 
         <div className="-mx-3 lg:mx-0">
@@ -437,12 +368,20 @@ export default function InventoryScreen() {
 
   const sheets = (
     <>
-      {sheet?.type === 'add' && <AddCardSheet defaultSectionId={selectedSection?.id} onClose={() => setSheet(null)} />}
+      {sheet?.type === 'add' && (
+        <AddCardSheet
+          defaultSectionId={selectedSection?.id}
+          onBulkScan={() => setSheet({ type: 'scan' })}
+          onClose={() => setSheet(null)}
+        />
+      )}
       {sheet?.type === 'scan' && (
         <CardScanner mode="bulk" defaultSectionId={selectedSection?.id} onClose={() => setSheet(null)} />
       )}
-      {sheet?.type === 'import' && <ImportSheet index={index} onClose={() => setSheet(null)} />}
-      {sheet?.type === 'share' && <ShareSheet onClose={() => setSheet(null)} />}
+      {sheet?.type === 'import' && (
+        <ImportSheet index={index} packs={packs} selectedSection={selectedSection} onClose={() => setSheet(null)} />
+      )}
+      {sheet?.type === 'share' && <ShareSheet initialTab={sheet.tab || 'share'} onClose={() => setSheet(null)} />}
       {sheet?.type === 'location' && (
         <LocationSheet
           sections={inv.sections}
@@ -453,7 +392,6 @@ export default function InventoryScreen() {
           onClose={() => setSheet(null)}
         />
       )}
-      {sheet?.type === 'code' && <EnterCodeSheet onClose={() => setSheet(null)} />}
       {sheet?.type === 'section' && (
         <SectionSheet section={sheet.section} onClose={() => setSheet(null)} onCreated={onCreated} />
       )}
@@ -469,9 +407,7 @@ export default function InventoryScreen() {
         key={selected}
         inv={inv}
         index={index}
-        packs={packs}
         prices={prices}
-        sheet={sheet}
         setSheet={setSheet}
         selected={selected}
         onSelect={setSelected}

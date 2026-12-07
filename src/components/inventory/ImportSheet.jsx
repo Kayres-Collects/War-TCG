@@ -1,15 +1,18 @@
 import { useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, FileUp } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, FileUp } from 'lucide-react';
 import Sheet from '../Sheet';
 import { useInventory } from '../../inventory/context';
-import { money, parseInventoryCsv } from '../../lib/inventory';
+import { inventoryToCsv, money, parseInventoryCsv } from '../../lib/inventory';
 import { ErrorNote, PrimaryButton } from '../auth/fields';
 import { ChoicePills, FieldLabel } from './parts';
 
 const NEW = 'new:';
 
-export default function ImportSheet({ index, onClose }) {
+export default function ImportSheet({ index, packs = [], selectedSection = null, initialTab = 'import', onClose }) {
   const inv = useInventory();
+  const canExport = inv.sections.some((s) => s.items.length > 0);
+  const [tab, setTab] = useState(initialTab);
+  const [exportScope, setExportScope] = useState(selectedSection?.id || 'all');
   const fileRef = useRef(null);
   const [fileName, setFileName] = useState('');
   const [parsed, setParsed] = useState(null);
@@ -18,6 +21,41 @@ export default function ImportSheet({ index, onClose }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(null);
+
+  const exportSections = useMemo(() => {
+    if (exportScope === 'all') return inv.sections;
+    const match = inv.sections.find((s) => s.id === exportScope);
+    return match ? [match] : inv.sections;
+  }, [exportScope, inv.sections]);
+
+  const exportCounts = useMemo(
+    () => ({
+      qty: exportSections.reduce((n, s) => n + s.items.reduce((m, it) => m + it.qty, 0), 0),
+      entries: exportSections.reduce((n, s) => n + s.items.length, 0)
+    }),
+    [exportSections]
+  );
+
+  const runExport = async () => {
+    if (!exportCounts.entries) return;
+    const packTitles = Object.fromEntries(packs.map((p) => [p.id, p.title]));
+    const csv = inventoryToCsv(exportSections, index, packTitles);
+    const label = exportScope === 'all' ? 'inventory' : exportSections[0]?.name.replace(/[^\w-]+/g, '_') || 'inventory';
+    const name = `war-tcg-${label}-${new Date().toISOString().slice(0, 10)}.csv`;
+    const file = new File([csv], name, { type: 'text/csv' });
+    if (navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: name });
+        return;
+      } catch (err) {
+        if (err.name === 'AbortError') return;
+      }
+    }
+    const url = URL.createObjectURL(file);
+    const a = Object.assign(document.createElement('a'), { href: url, download: name });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
 
   const readFile = async (file) => {
     if (!file) return;
@@ -76,14 +114,74 @@ export default function ImportSheet({ index, onClose }) {
   };
 
   return (
-    <Sheet label="Import cards" onClose={onClose}>
+    <Sheet label="Import or export CSV" onClose={onClose}>
       <div className="space-y-5 pt-2">
         <div className="text-center">
-          <h2 className="text-2xl font-black tracking-tight">Import cards</h2>
-          <p className="mt-1 text-sm text-zinc-400">Upload a CSV export from Collectr or any app with card numbers and quantities.</p>
+          <h2 className="text-2xl font-black tracking-tight">{tab === 'export' ? 'Export CSV' : 'Import / Export'}</h2>
+          <p className="mt-1 text-sm text-zinc-400">
+            {tab === 'export'
+              ? 'Download or share a CSV backup of your inventory.'
+              : 'Upload a CSV export from Collectr or any app with card numbers and quantities.'}
+          </p>
         </div>
 
-        {done ? (
+        {canExport && (
+          <div className="grid grid-cols-2 gap-1 rounded-2xl bg-ink-850 p-1 ring-1 ring-white/10">
+            {[
+              { id: 'import', label: 'Import CSV', icon: FileUp },
+              { id: 'export', label: 'Export CSV', icon: Download }
+            ].map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`flex items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-black transition ${
+                  tab === id
+                    ? 'bg-gradient-to-b from-blood-500 to-blood-600 text-white shadow'
+                    : 'text-zinc-400 hover:text-zinc-100'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {tab === 'export' ? (
+          <div className="space-y-4 animate-fade-in">
+            <div>
+              <FieldLabel>Location to export</FieldLabel>
+              <select
+                value={exportScope}
+                onChange={(e) => setExportScope(e.target.value)}
+                className="w-full appearance-none rounded-2xl bg-ink-800 px-4 py-3 text-sm font-bold text-white ring-1 ring-white/10 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
+              >
+                <option value="all">All locations ({inv.sections.length})</option>
+                {inv.sections.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.items.reduce((n, it) => n + it.qty, 0).toLocaleString()} cards)
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-center">
+              <div className="rounded-2xl bg-ink-850 px-3 py-3 ring-1 ring-white/10">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">Cards</p>
+                <p className="mt-0.5 text-lg font-black tabular-nums">{exportCounts.qty.toLocaleString()}</p>
+              </div>
+              <div className="rounded-2xl bg-ink-850 px-3 py-3 ring-1 ring-white/10">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">Unique entries</p>
+                <p className="mt-0.5 text-lg font-black tabular-nums">{exportCounts.entries.toLocaleString()}</p>
+              </div>
+            </div>
+            <PrimaryButton type="button" disabled={!exportCounts.entries} onClick={runExport}>
+              <span className="inline-flex items-center justify-center gap-2">
+                <Download className="h-4 w-4" /> Export CSV
+              </span>
+            </PrimaryButton>
+          </div>
+        ) : done ? (
           <div className="space-y-4 text-center animate-fade-in">
             <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-400" />
             <p className="text-lg font-black">
