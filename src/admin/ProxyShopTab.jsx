@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   Download,
   Droplets,
   FileText,
@@ -27,7 +28,9 @@ import {
   adminUpdateProxyOrder,
   availableSheetsFrom,
   fetchOrderImages,
-  formatMoney
+  formatMoney,
+  formatOrderListTxt,
+  orderHasTxtList
 } from '../lib/shop';
 
 function fmtTime(ms) {
@@ -38,6 +41,14 @@ function fmtTime(ms) {
 function downloadDataUrl(dataUrl, filename) {
   const a = Object.assign(document.createElement('a'), { href: dataUrl, download: filename });
   a.click();
+}
+
+function downloadTextFile(text, filename) {
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function MaterialCounter({ icon: Icon, label, sublabel, value, onChange }) {
@@ -94,12 +105,30 @@ function ProxyOrderCard({ order, index, adminUid, onSelectUid }) {
   const [notify, setNotify] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [copiedTxt, setCopiedTxt] = useState(false);
 
   const hasCustom = useMemo(() => (order.items ?? []).some((it) => it.kind === 'custom'), [order.items]);
+  const hasPastedList = useMemo(() => (order.items ?? []).some((it) => it.kind === 'list'), [order.items]);
+  const hasTxtList = useMemo(() => orderHasTxtList(order), [order]);
   const loadingImgs = expanded && hasCustom && images === null;
   const badge = ORDER_STATUS[order.status] ?? ORDER_STATUS.pending;
   const canRestock = Boolean(order.materialsDeducted && !order.materialsRestocked && (order.sheets || 0) > 0);
   const dirty = status !== (order.status || 'pending') || adminNote.trim() !== (order.adminNote || '') || restock;
+
+  const downloadOrderTxt = () => {
+    const safeName = (order.username || 'player').replace(/[^\w-]+/g, '_').toLowerCase();
+    downloadTextFile(formatOrderListTxt(order), `${safeName}_proxy_list_${order.totalCards || 0}cards.txt`);
+  };
+
+  const copyOrderTxt = async () => {
+    try {
+      await navigator.clipboard?.writeText?.(formatOrderListTxt(order));
+      setCopiedTxt(true);
+      setTimeout(() => setCopiedTxt(false), 1800);
+    } catch {
+      // Clipboard write unavailable; admin can use Download .txt instead.
+    }
+  };
 
   useEffect(() => {
     if (!expanded || !hasCustom || images !== null) return;
@@ -148,6 +177,11 @@ function ProxyOrderCard({ order, index, adminUid, onSelectUid }) {
             <span className="rounded-full bg-ink-800 px-2 py-0.5 text-[10px] font-bold text-zinc-300 ring-1 ring-white/10 tabular-nums">
               {order.sheets} {order.sheets === 1 ? 'sheet' : 'sheets'} · {order.totalCards} cards
             </span>
+            {hasPastedList && (
+              <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-300 ring-1 ring-amber-400/30">
+                List
+              </span>
+            )}
             {order.materialsRestocked && (
               <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-300 ring-1 ring-sky-500/30">
                 Restocked
@@ -167,7 +201,18 @@ function ProxyOrderCard({ order, index, adminUid, onSelectUid }) {
           {order.note && <p className="text-xs text-zinc-300">Note: {order.note}</p>}
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
+          {hasTxtList && (
+            <button
+              type="button"
+              onClick={downloadOrderTxt}
+              title="Download card list as .txt"
+              className="inline-flex items-center gap-1 rounded-xl bg-amber-400/15 px-2.5 py-1.5 text-xs font-black text-amber-200 ring-1 ring-amber-400/35 hover:bg-amber-400/25 active:scale-95"
+            >
+              <Download className="h-3.5 w-3.5" />
+              .txt
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setExpanded((e) => !e)}
@@ -191,7 +236,34 @@ function ProxyOrderCard({ order, index, adminUid, onSelectUid }) {
 
       {/* Expandable Card & Custom Art List */}
       {expanded && (
-        <div className="space-y-2 border-t border-white/5 pt-3">
+        <div className="space-y-2.5 border-t border-white/5 pt-3">
+          {hasTxtList && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-ink-900/90 px-3 py-2 ring-1 ring-white/10">
+              <span className="flex items-center gap-1.5 text-xs font-bold text-zinc-300">
+                <FileText className="h-3.5 w-3.5 text-amber-300" />
+                Card list ready to export
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={copyOrderTxt}
+                  className="inline-flex items-center gap-1 rounded-xl bg-ink-800 px-2.5 py-1 text-[11px] font-bold text-zinc-200 ring-1 ring-white/10 hover:bg-ink-700 active:scale-95"
+                >
+                  {copiedTxt ? <Check className="h-3 w-3 text-emerald-300" /> : <Copy className="h-3 w-3" />}
+                  {copiedTxt ? 'Copied' : 'Copy'}
+                </button>
+                <button
+                  type="button"
+                  onClick={downloadOrderTxt}
+                  className="inline-flex items-center gap-1 rounded-xl bg-amber-400/15 px-2.5 py-1 text-[11px] font-black text-amber-200 ring-1 ring-amber-400/35 hover:bg-amber-400/25 active:scale-95"
+                >
+                  <Download className="h-3 w-3" />
+                  Download .txt
+                </button>
+              </div>
+            </div>
+          )}
+
           {loadingImgs && (
             <p className="flex items-center gap-1.5 text-xs text-zinc-400">
               <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading custom images…
@@ -199,7 +271,10 @@ function ProxyOrderCard({ order, index, adminUid, onSelectUid }) {
           )}
           <ul className="grid gap-2 sm:grid-cols-2">
             {(order.items ?? []).map((it) => {
-              const dbCard = it.kind === 'db' && it.cardId ? index.byId.get(it.cardId) : null;
+              const dbCard =
+                it.kind !== 'custom' && it.cardId
+                  ? index.byId.get(it.cardId) ?? index.byBase.get(it.cardId.split('_')[0])?.find((c) => !c.isAlt) ?? null
+                  : null;
               const customUrl = it.kind === 'custom' ? images?.[it.itemId] : null;
               return (
                 <li
@@ -223,21 +298,28 @@ function ProxyOrderCard({ order, index, adminUid, onSelectUid }) {
                       <CardImage card={dbCard} className="absolute inset-0" />
                     </div>
                   ) : (
-                    <div className="grid aspect-[63/88] w-12 shrink-0 place-items-center rounded-lg bg-ink-800 text-[10px] font-bold text-zinc-500">
-                      ?
+                    <div className="grid aspect-[63/88] w-12 shrink-0 place-items-center rounded-lg bg-ink-800 text-amber-300 ring-1 ring-white/10">
+                      <FileText className="h-4 w-4" />
                     </div>
                   )}
 
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-xs font-black text-white">{dbCard?.name || it.name}</p>
-                    <p className="mt-0.5 flex items-center gap-1.5 text-[11px]">
+                    <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px]">
                       <span className="rounded bg-blood-500/20 px-1.5 py-0.5 font-black text-blood-300 tabular-nums">
                         ×{it.qty}
                       </span>
                       {it.kind === 'custom' ? (
                         <span className="font-bold text-sky-300">Custom art</span>
                       ) : (
-                        <span className="font-bold text-zinc-400">{it.cardId}</span>
+                        <>
+                          {it.cardId && <span className="font-mono font-bold text-zinc-400">{it.cardId}</span>}
+                          {it.kind === 'list' && (
+                            <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                              List
+                            </span>
+                          )}
+                        </>
                       )}
                     </p>
                   </div>
@@ -357,6 +439,7 @@ export default function ProxyShopTab({ shop, orders, index, adminUid, onSelectUi
   const pouches = draft?.pouches ?? shop.pouches;
   const ink = draft?.ink ?? shop.ink;
   const priceStr = draft?.priceStr ?? String(shop.pricePerSheet);
+  const ordersClosed = draft?.ordersClosed ?? Boolean(shop.ordersClosed);
 
   const patchDraft = (patch) =>
     setDraft((prev) => ({
@@ -364,6 +447,7 @@ export default function ProxyShopTab({ shop, orders, index, adminUid, onSelectUi
       pouches: prev?.pouches ?? shop.pouches,
       ink: prev?.ink ?? shop.ink,
       priceStr: prev?.priceStr ?? String(shop.pricePerSheet),
+      ordersClosed: prev?.ordersClosed ?? Boolean(shop.ordersClosed),
       ...patch
     }));
 
@@ -371,6 +455,7 @@ export default function ProxyShopTab({ shop, orders, index, adminUid, onSelectUi
   const setPouches = (v) => patchDraft({ pouches: v });
   const setInk = (v) => patchDraft({ ink: v });
   const setPriceStr = (v) => patchDraft({ priceStr: v });
+  const setOrdersClosed = (v) => patchDraft({ ordersClosed: Boolean(v) });
 
   const parsedPrice = Math.max(0, Number.isFinite(parseFloat(priceStr)) ? parseFloat(priceStr) : 0);
   const invDirty =
@@ -378,6 +463,7 @@ export default function ProxyShopTab({ shop, orders, index, adminUid, onSelectUi
     paper !== shop.paper ||
     pouches !== shop.pouches ||
     ink !== shop.ink ||
+    ordersClosed !== Boolean(shop.ordersClosed) ||
     Number(parsedPrice.toFixed(2)) !== shop.pricePerSheet;
 
   const availSheets = availableSheetsFrom({ paper, pouches });
@@ -391,10 +477,11 @@ export default function ProxyShopTab({ shop, orders, index, adminUid, onSelectUi
         pouches,
         ink,
         pricePerSheet: parsedPrice,
+        ordersClosed,
         adminUid
       });
       setDraft(null);
-      setInvMsg('Saved shop inventory & pricing.');
+      setInvMsg(ordersClosed ? 'Saved — proxy orders are now paused.' : 'Saved shop inventory & pricing.');
     } catch (err) {
       setInvMsg(err?.message || 'Couldn’t save. Check Firestore rules are published.');
     } finally {
@@ -427,18 +514,22 @@ export default function ProxyShopTab({ shop, orders, index, adminUid, onSelectUi
 
           <div
             className={`rounded-full px-3 py-1 text-xs font-black ring-1 ${
-              availSheets > 0
-                ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/35'
-                : 'bg-blood-500/15 text-blood-300 ring-blood-500/35'
+              ordersClosed
+                ? 'bg-amber-400/15 text-amber-200 ring-amber-400/40'
+                : availSheets > 0
+                  ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/35'
+                  : 'bg-blood-500/15 text-blood-300 ring-blood-500/35'
             }`}
           >
-            {availSheets > 0
-              ? `In stock: ${availSheets} ${availSheets === 1 ? 'sheet' : 'sheets'} (${availSheets * CARDS_PER_SHEET} cards)`
-              : 'Out of stock'}
+            {ordersClosed
+              ? `Orders paused · ${availSheets} ${availSheets === 1 ? 'sheet' : 'sheets'} in stock`
+              : availSheets > 0
+                ? `In stock: ${availSheets} ${availSheets === 1 ? 'sheet' : 'sheets'} (${availSheets * CARDS_PER_SHEET} cards)`
+                : 'Out of stock'}
           </div>
         </div>
 
-        {availSheets === 0 && (
+        {availSheets === 0 && !ordersClosed && (
           <div className="flex items-start gap-2 rounded-2xl bg-blood-500/10 p-3 text-xs text-blood-300 ring-1 ring-blood-500/30">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
@@ -447,6 +538,29 @@ export default function ProxyShopTab({ shop, orders, index, adminUid, onSelectUi
             </span>
           </div>
         )}
+
+        <label
+          className={`flex cursor-pointer items-start gap-3 rounded-2xl p-3.5 ring-1 transition ${
+            ordersClosed
+              ? 'bg-amber-400/15 ring-amber-400/45'
+              : 'bg-ink-900/90 ring-white/10 hover:ring-white/20'
+          }`}
+        >
+          <input
+            type="checkbox"
+            checked={ordersClosed}
+            onChange={(e) => setOrdersClosed(e.target.checked)}
+            className="mt-0.5 h-4 w-4 shrink-0 accent-amber-400"
+          />
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-black text-white">Not taking proxy orders at this time</span>
+            <span className="mt-0.5 block text-xs text-zinc-400">
+              {ordersClosed
+                ? 'Checked — customers cannot place new proxy orders until you uncheck this and save.'
+                : 'Check this to temporarily pause all new proxy requests without changing your material counts.'}
+            </span>
+          </span>
+        </label>
 
         <div className="grid gap-3 md:grid-cols-2">
           <MaterialCounter

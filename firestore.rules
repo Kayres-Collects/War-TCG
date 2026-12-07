@@ -795,6 +795,7 @@ service cloud.firestore {
           && d.sheets is int
           && d.sheets == math.floor((d.totalCards + 8) / 9)
           && d.sheets >= 1
+          && (!('ordersClosed' in shopBefore) || shopBefore.ordersClosed != true)
           && shopBefore.paper >= d.sheets
           && shopBefore.pouches >= d.sheets
           && shopAfter.paper == shopBefore.paper - d.sheets

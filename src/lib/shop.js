@@ -19,7 +19,8 @@ export const DEFAULT_SHOP_SETTINGS = {
   paper: 0,
   pouches: 0,
   ink: 'high', // 'high' | 'medium' | 'low' (informational only; does not block orders)
-  pricePerSheet: 3
+  pricePerSheet: 3,
+  ordersClosed: false
 };
 
 export const INK_LEVELS = [
@@ -56,7 +57,8 @@ export function normalizeShopSettings(raw) {
   const ink = ['high', 'medium', 'low'].includes(raw?.ink) ? raw.ink : 'high';
   const rawPrice = Number(raw?.pricePerSheet);
   const pricePerSheet = Number.isFinite(rawPrice) && rawPrice >= 0 ? Number(rawPrice.toFixed(2)) : 3;
-  return { paper, pouches, ink, pricePerSheet };
+  const ordersClosed = Boolean(raw?.ordersClosed);
+  return { paper, pouches, ink, pricePerSheet, ordersClosed };
 }
 
 export function formatMoney(n) {
@@ -153,20 +155,139 @@ export async function fetchOrderImages(orderId) {
   return Object.fromEntries(snap.docs.map((d) => [d.id, d.data().dataUrl]));
 }
 
+const CARD_ID_SRC = '[A-Z]{1,4}\\d{0,2}-\\d{2,4}(?:_[A-Za-z0-9]+)?';
+const INLINE_PAIR_RE = new RegExp(`(\\d+)\\s*[x×]\\s*(${CARD_ID_SRC})`, 'gi');
+const QTY_X_ANY_RE = /^\s*(\d+)\s*[x×]\s*(.+?)\s*$/i;
+const QTY_SPACE_ID_RE = new RegExp(`^\\s*(\\d+)\\s+(${CARD_ID_SRC})(?:\\s+(.*))?$`, 'i');
+const ID_THEN_QTY_RE = new RegExp(`^\\s*(${CARD_ID_SRC})(?:\\s*[x×]\\s*(\\d+)|\\s+(\\d+))\\s*$`, 'i');
+const BARE_ID_RE = new RegExp(`^\\s*(${CARD_ID_SRC})\\s*$`, 'i');
+const LEADING_ID_RE = new RegExp(`^(${CARD_ID_SRC})(?:\\s+(.*))?$`, 'i');
+
+function normalizeCardId(raw) {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/_P(\d+)$/, '_p$1')
+    .replace(/_R(\d+)$/, '_r$1');
+}
+
+function lookupCard(cardIndex, cardId) {
+  if (!cardIndex || !cardId) return null;
+  return cardIndex.byId?.get(cardId) ?? cardIndex.byBase?.get(cardId.split('_')[0])?.find((c) => !c.isAlt) ?? null;
+}
+
+// Parse pasted deck/proxy lists like "4xOP01-001", "4Xop01-001", "4 OP01-001", "OP01-001 x4",
+// or freeform "2x Custom Don" and return merged entries + total card count for pricing.
+export function parseProxyList(text, cardIndex = null) {
+  const merged = new Map();
+  const ignoredLines = [];
+
+  const pushEntry = (rawQty, rawId, rawName) => {
+    const qty = Math.max(0, Math.floor(Number(rawQty) || 0));
+    if (qty <= 0) return;
+    const cardId = rawId ? normalizeCardId(rawId) : '';
+    const card = cardId ? lookupCard(cardIndex, cardId) : null;
+    const cleanName = (card?.name || String(rawName || '').trim() || cardId || 'Proxy card').slice(0, 80);
+    const key = cardId ? `id:${cardId}` : `name:${cleanName.toLowerCase()}`;
+    const existing = merged.get(key);
+    if (existing) {
+      existing.qty = Math.min(99, existing.qty + qty);
+    } else {
+      merged.set(key, {
+        cardId,
+        card,
+        name: cleanName,
+        qty: Math.min(99, qty)
+      });
+    }
+  };
+
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('//') || line.startsWith('#')) continue;
+
+    // Handle one or multiple "#xOP01-001" tokens on the same line (e.g. OPTCGSim pastes).
+    const inlineMatches = [...line.matchAll(INLINE_PAIR_RE)];
+    if (inlineMatches.length >= 2) {
+      for (const m of inlineMatches) pushEntry(m[1], m[2], '');
+      continue;
+    }
+
+    const mQtyX = line.match(QTY_X_ANY_RE);
+    if (mQtyX) {
+      const rest = mQtyX[2].trim();
+      const mId = rest.match(LEADING_ID_RE);
+      if (mId) pushEntry(mQtyX[1], mId[1], mId[2] || '');
+      else pushEntry(mQtyX[1], '', rest);
+      continue;
+    }
+
+    const mQtySpace = line.match(QTY_SPACE_ID_RE);
+    if (mQtySpace) {
+      pushEntry(mQtySpace[1], mQtySpace[2], mQtySpace[3] || '');
+      continue;
+    }
+
+    const mIdQty = line.match(ID_THEN_QTY_RE);
+    if (mIdQty) {
+      pushEntry(mIdQty[2] || mIdQty[3], mIdQty[1], '');
+      continue;
+    }
+
+    const mBare = line.match(BARE_ID_RE);
+    if (mBare) {
+      pushEntry(1, mBare[1], '');
+      continue;
+    }
+
+    ignoredLines.push(line);
+  }
+
+  const entries = [...merged.values()];
+  const totalCards = entries.reduce((sum, e) => sum + e.qty, 0);
+  return { entries, totalCards, ignoredLines };
+}
+
+export function orderHasTxtList(order) {
+  return (order?.items ?? []).some((it) => it.kind !== 'custom');
+}
+
+export function formatOrderListTxt(order) {
+  const listItems = (order?.items ?? []).filter((it) => it.kind !== 'custom');
+  const customItems = (order?.items ?? []).filter((it) => it.kind === 'custom');
+  const lines = listItems.map((it) => `${it.qty}x${it.cardId || it.name}`);
+  if (customItems.length) {
+    if (lines.length) lines.push('');
+    lines.push('# Custom art images (download separately in Admin Panel):');
+    customItems.forEach((it) => lines.push(`# ${it.qty}x ${it.name}`));
+  }
+  return `${lines.join('\n')}\n`;
+}
+
 // Atomically validate stock, decrement paper & pouches, and create the proxy order + custom image docs.
 export async function submitProxyOrder({ uid, username, items, note = '' }) {
   if (!uid) throw new Error('Sign in to place a proxy order.');
   if (!items?.length) throw new Error('Add at least one card to your order.');
 
-  const cleanItems = items.map((it, idx) => ({
-    itemId: it.itemId || `item_${idx + 1}`,
-    kind: it.kind === 'custom' ? 'custom' : 'db',
-    cardId: it.kind === 'db' ? String(it.cardId || '').slice(0, 40) : '',
-    name: String(it.name || 'Custom proxy').trim().slice(0, 80) || 'Custom proxy',
-    qty: Math.max(1, Math.min(99, Math.floor(Number(it.qty) || 1)))
-  }));
+  const cleanItems = items.map((it, idx) => {
+    const kind = it.kind === 'custom' ? 'custom' : it.kind === 'list' ? 'list' : 'db';
+    return {
+      itemId: it.itemId || `item_${idx + 1}`,
+      kind,
+      cardId: kind !== 'custom' ? String(it.cardId || '').slice(0, 40) : '',
+      name: String(it.name || it.cardId || 'Custom proxy').trim().slice(0, 80) || 'Custom proxy',
+      qty: Math.max(1, Math.min(99, Math.floor(Number(it.qty) || 1)))
+    };
+  });
+
+  if (cleanItems.length > 100) {
+    throw new Error('Orders can have at most 100 unique card lines. Please split into two orders.');
+  }
 
   const totalCards = cleanItems.reduce((n, it) => n + it.qty, 0);
+  if (totalCards > 900) {
+    throw new Error('Orders are limited to 900 total cards (100 sheets) at a time.');
+  }
   const sheets = sheetsForCards(totalCards);
   if (sheets <= 0) throw new Error('Add at least one card to your order.');
 
@@ -176,6 +297,9 @@ export async function submitProxyOrder({ uid, username, items, note = '' }) {
   const summary = await runTransaction(db, async (tx) => {
     const shopSnap = await tx.get(shopDocRef());
     const settings = normalizeShopSettings(shopSnap.exists() ? shopSnap.data() : DEFAULT_SHOP_SETTINGS);
+    if (settings.ordersClosed) {
+      throw new Error('Not taking proxy orders at this time. Please check back later!');
+    }
     const avail = availableSheetsFrom(settings);
     if (avail <= 0) {
       throw new Error('The proxy shop is currently out of stock. Check back soon!');
@@ -232,8 +356,8 @@ export async function submitProxyOrder({ uid, username, items, note = '' }) {
   return summary;
 }
 
-export async function adminSaveShopSettings({ paper, pouches, ink, pricePerSheet, adminUid }) {
-  const clean = normalizeShopSettings({ paper, pouches, ink, pricePerSheet });
+export async function adminSaveShopSettings({ paper, pouches, ink, pricePerSheet, ordersClosed = false, adminUid }) {
+  const clean = normalizeShopSettings({ paper, pouches, ink, pricePerSheet, ordersClosed });
   const batch = writeBatch(db);
   batch.set(
     shopDocRef(),
@@ -249,7 +373,7 @@ export async function adminSaveShopSettings({ paper, pouches, ink, pricePerSheet
     action: 'shop_inventory',
     targetUid: null,
     targetName: 'Proxy Shop',
-    detail: `Paper ${clean.paper}, Pouches ${clean.pouches}, Ink ${clean.ink}, ${formatMoney(clean.pricePerSheet)}/sheet`,
+    detail: `Paper ${clean.paper}, Pouches ${clean.pouches}, Ink ${clean.ink}, ${formatMoney(clean.pricePerSheet)}/sheet${clean.ordersClosed ? ', Orders PAUSED' : ''}`,
     at: serverTimestamp()
   });
   await batch.commit();
