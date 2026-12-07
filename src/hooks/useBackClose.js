@@ -20,8 +20,12 @@ export function useBackClose(onClose) {
     const onPopState = () => {
       if (!active) return;
       if (window.history.state?.__warBackId === id) return;
+      if (onCloseRef.current?.() === false) {
+        // Handler intercepted Back (e.g. unsaved-cards confirmation); re-arm the guard entry.
+        window.history.pushState({ ...(window.history.state || {}), __warBackId: id }, '');
+        return;
+      }
       closedByBack = true;
-      onCloseRef.current?.();
     };
 
     window.addEventListener('popstate', onPopState);

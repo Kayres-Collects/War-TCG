@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   Camera,
   CameraOff,
   Check,
@@ -12,6 +13,7 @@ import {
   Layers,
   Loader2,
   Minus,
+  Move,
   Pause,
   Play,
   Plus,
@@ -40,6 +42,37 @@ const BULK_INSTANT_SCORE = 0.83;
 const STABILITY_DIFF = 0.075;
 const SLIDE_DETECT_DIFF = 0.14;
 const SLIDE_SETTLE_MS = 180;
+
+const BULK_BOX_KEY = 'war-tcg:bulk-box:v1';
+const DEFAULT_BOX = { dx: 0, dy: 0, scale: 1 };
+
+function clampBox(b) {
+  const maxX = Math.max(80, Math.round((window.innerWidth || 390) * 0.42));
+  const maxY = Math.max(100, Math.round((window.innerHeight || 760) * 0.34));
+  return {
+    dx: Math.round(Math.max(-maxX, Math.min(maxX, Number(b?.dx) || 0))),
+    dy: Math.round(Math.max(-maxY, Math.min(maxY, Number(b?.dy) || 0))),
+    scale: Number(Math.max(0.55, Math.min(1.45, Number(b?.scale) || 1)).toFixed(2))
+  };
+}
+
+function loadSavedBox() {
+  try {
+    const raw = localStorage.getItem(BULK_BOX_KEY);
+    if (!raw) return DEFAULT_BOX;
+    return clampBox(JSON.parse(raw));
+  } catch {
+    return DEFAULT_BOX;
+  }
+}
+
+function saveBox(box) {
+  try {
+    localStorage.setItem(BULK_BOX_KEY, JSON.stringify(box));
+  } catch {
+    // ignore storage quota/privacy mode errors
+  }
+}
 
 function buildZoomPresets(min, max) {
   if (!(max > min)) return [];
@@ -126,7 +159,6 @@ export default function CardScanner({
   onSavedBulk = null,
   onClose
 }) {
-  useBackClose(onClose);
   const isBulk = mode === 'bulk';
   const { cards } = useCardDb();
   const { prices } = usePrices();
@@ -141,6 +173,7 @@ export default function CardScanner({
   const focusTimerRef = useRef(null);
   const focusRingTimerRef = useRef(null);
   const pinchRef = useRef(null);
+  const boxDragRef = useRef(null);
 
   const [indexReady, setIndexReady] = useState(false);
   const [cameraError, setCameraError] = useState('');
@@ -171,6 +204,99 @@ export default function CardScanner({
   const [reviewOpen, setReviewOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [boxLayout, setBoxLayout] = useState(() => (isBulk ? loadSavedBox() : DEFAULT_BOX));
+  const [adjustingBox, setAdjustingBox] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
+  const updateBox = (nextOrFn) => {
+    setBoxLayout((prev) => {
+      const next = clampBox(typeof nextOrFn === 'function' ? nextOrFn(prev) : nextOrFn);
+      saveBox(next);
+      return next;
+    });
+  };
+
+  const startBoxMove = (e) => {
+    if (!adjustingBox) return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    boxDragRef.current = {
+      kind: 'move',
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startBox: boxLayout
+    };
+  };
+
+  const startBoxResize = (sx, sy) => (e) => {
+    if (!adjustingBox) return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    boxDragRef.current = {
+      kind: 'resize',
+      sx,
+      sy,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startBox: boxLayout
+    };
+  };
+
+  const onBoxPointerMove = (e) => {
+    const drag = boxDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (drag.kind === 'move') {
+      updateBox({ ...drag.startBox, dx: drag.startBox.dx + dx, dy: drag.startBox.dy + dy });
+    } else {
+      // Corner pull outward grows scale, inward shrinks scale while keeping the 63:88 card aspect ratio.
+      const delta = (dx * drag.sx + dy * drag.sy) / 210;
+      updateBox({ ...drag.startBox, scale: drag.startBox.scale + delta });
+    }
+  };
+
+  const endBoxDrag = (e) => {
+    if (boxDragRef.current?.pointerId === e.pointerId) {
+      e.stopPropagation();
+      boxDragRef.current = null;
+    }
+  };
+
+  // Guard closing when bulk queue has uncommitted scanned cards (used by both X and Back button).
+  const requestClose = () => {
+    if (saving) return false;
+    if (isBulk && queue.length > 0) {
+      setAdjustingBox(false);
+      setReviewOpen(false);
+      setConfirmDiscard(true);
+      return false;
+    }
+    onClose();
+    return true;
+  };
+
+  const handleBack = () => {
+    if (saving) return false;
+    if (confirmDiscard) {
+      setConfirmDiscard(false);
+      return false;
+    }
+    if (adjustingBox) {
+      setAdjustingBox(false);
+      return false;
+    }
+    if (reviewOpen) {
+      setReviewOpen(false);
+      return false;
+    }
+    return requestClose();
+  };
+
+  useBackClose(handleBack);
 
   // Refs synced for the scanning loop without restarting camera stream
   const loopStateRef = useRef({
@@ -183,14 +309,14 @@ export default function CardScanner({
   });
   useEffect(() => {
     loopStateRef.current = {
-      paused,
+      paused: paused || adjustingBox || confirmDiscard,
       lookupLocked: !isBulk && Boolean(lookupMatch),
       muted,
       defaultVariant,
       defaultCond,
       reviewOpen
     };
-  }, [paused, isBulk, lookupMatch, muted, defaultVariant, defaultCond, reviewOpen]);
+  }, [paused, adjustingBox, confirmDiscard, isBulk, lookupMatch, muted, defaultVariant, defaultCond, reviewOpen]);
 
   // Keep the screen awake during hands-free stand scanning.
   useEffect(() => {
@@ -222,49 +348,48 @@ export default function CardScanner({
   const lastFrameDescRef = useRef(null);
   const latestResultRef = useRef(null);
 
-  const triggerFeedback = useCallback(() => {
+  const triggerFeedback = () => {
     navigator.vibrate?.(35);
     if (!loopStateRef.current.muted) playScanTick();
     setFlash(true);
     setTimeout(() => setFlash(false), 260);
-  }, []);
+  };
 
-  const addCardToQueue = useCallback(
-    (card, topHits) => {
-      const variant = loopStateRef.current.defaultVariant;
-      const cond = loopStateRef.current.defaultCond;
-      const key = `${card.id}|${variant}|${cond}`;
-      setQueue((prev) => {
-        const idx = prev.findIndex((item) => item.key === key);
-        if (idx >= 0) {
-          const next = [...prev];
-          next[idx] = { ...next[idx], qty: next[idx].qty + 1, top: topHits ?? next[idx].top };
-          return next;
-        }
-        return [{ key, card, variant, cond, qty: 1, top: topHits ?? [] }, ...prev];
-      });
-      setLastScannedKey(key);
-    },
-    []
-  );
-
-  const lockOnResult = useCallback(
-    (res) => {
-      if (!res?.best) return;
-      const card = cardIndex.byId.get(res.best.id);
-      if (!card) return;
-      triggerFeedback();
-      if (isBulk) {
-        addCardToQueue(card, res.top);
-        bulkPhaseRef.current = { phase: 'awaiting_slide', lockedDesc: res.desc, armAt: 0 };
-        lastFrameDescRef.current = res.desc;
-        setHint('Added! Slide next card under');
-      } else {
-        setLookupMatch({ card, score: res.best.score, top: res.top });
+  const addCardToQueue = (card, topHits) => {
+    const variant = loopStateRef.current.defaultVariant;
+    const cond = loopStateRef.current.defaultCond;
+    const key = `${card.id}|${variant}|${cond}`;
+    setQueue((prev) => {
+      const idx = prev.findIndex((item) => item.key === key);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], qty: next[idx].qty + 1, top: topHits ?? next[idx].top };
+        return next;
       }
-    },
-    [cardIndex, isBulk, addCardToQueue, triggerFeedback]
-  );
+      return [{ key, card, variant, cond, qty: 1, top: topHits ?? [] }, ...prev];
+    });
+    setLastScannedKey(key);
+  };
+
+  const lockOnResult = (res) => {
+    if (!res?.best) return;
+    const card = cardIndex.byId.get(res.best.id);
+    if (!card) return;
+    triggerFeedback();
+    if (isBulk) {
+      addCardToQueue(card, res.top);
+      bulkPhaseRef.current = { phase: 'awaiting_slide', lockedDesc: res.desc, armAt: 0 };
+      lastFrameDescRef.current = res.desc;
+      setHint('Added! Slide next card under');
+    } else {
+      setLookupMatch({ card, score: res.best.score, top: res.top });
+    }
+  };
+
+  const lockOnResultRef = useRef(lockOnResult);
+  useEffect(() => {
+    lockOnResultRef.current = lockOnResult;
+  });
 
   // Load visual index + open rear camera
   useEffect(() => {
@@ -428,14 +553,14 @@ export default function CardScanner({
                 const strongMargin = res.margin >= AUTO_LOCK_MARGIN || res.best.score >= AUTO_LOCK_STRONG;
                 if (res.best.score >= BULK_INSTANT_SCORE && strongMargin) {
                   streakRef.current = { id: null, count: 0, prevDesc: null };
-                  lockOnResult(res);
+                  lockOnResultRef.current(res);
                 } else if (res.best.score >= BULK_LOCK_SCORE && strongMargin) {
                   const prev = streakRef.current;
                   const nextCount = prev.id === res.best.id ? prev.count + 1 : 1;
                   streakRef.current = { id: res.best.id, count: nextCount, prevDesc: res.desc };
                   if (nextCount >= 2) {
                     streakRef.current = { id: null, count: 0, prevDesc: null };
-                    lockOnResult(res);
+                    lockOnResultRef.current(res);
                   } else {
                     setHint('Locking…');
                   }
@@ -467,7 +592,7 @@ export default function CardScanner({
 
                   if (nextCount >= 2) {
                     streakRef.current = { id: null, count: 0, prevDesc: null };
-                    lockOnResult(res);
+                    lockOnResultRef.current(res);
                   } else {
                     setHint('Hold steady…');
                   }
@@ -493,7 +618,7 @@ export default function CardScanner({
       trackRef.current = null;
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [isBulk, lockOnResult, selectedDeviceId]);
+  }, [isBulk, selectedDeviceId]);
 
   const toggleTorch = async () => {
     const track = trackRef.current;
@@ -534,6 +659,7 @@ export default function CardScanner({
 
   // Two-finger pinch-to-zoom (zoom out down to zoomRange.min and zoom in up to zoomRange.max).
   const onTouchStart = (e) => {
+    if (adjustingBox || confirmDiscard) return;
     if (e.touches.length === 2 && zoomRange) {
       const dx = e.touches[0].clientX - e.touches[1].clientX;
       const dy = e.touches[0].clientY - e.touches[1].clientY;
@@ -556,7 +682,7 @@ export default function CardScanner({
 
   // Tap anywhere on the viewfinder to refocus the camera at that point (when hardware supports it).
   const onTapFocus = async (e) => {
-    if (cameraError || pinchRef.current || !e.isPrimary) return;
+    if (cameraError || adjustingBox || confirmDiscard || pinchRef.current || !e.isPrimary) return;
     const container = e.currentTarget.getBoundingClientRect();
     const rx = e.clientX - container.left;
     const ry = e.clientY - container.top;
@@ -783,11 +909,29 @@ export default function CardScanner({
             </span>
             <div>
               <p className="text-sm font-black leading-tight">{isBulk ? 'Bulk Scan to Inventory' : 'Card Lookup Scanner'}</p>
-              <p className="text-[11px] font-semibold text-zinc-300">{hint}</p>
+              <p className="text-[11px] font-semibold text-zinc-300">
+                {adjustingBox ? 'Drag box to move · drag corners or slide to resize' : hint}
+              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5">
+            {isBulk && !cameraError && (
+              <button
+                type="button"
+                onClick={() => {
+                  setReviewOpen(false);
+                  setAdjustingBox((a) => !a);
+                }}
+                aria-label={adjustingBox ? 'Finish adjusting scan box' : 'Move and resize scan box'}
+                title="Move & resize scan box"
+                className={`rounded-full p-2 ring-1 backdrop-blur transition ${
+                  adjustingBox ? 'bg-sky-400 text-ink-950 ring-sky-300' : 'bg-black/60 text-white ring-white/15'
+                }`}
+              >
+                <Move className="h-4 w-4" />
+              </button>
+            )}
             {torchSupported && (
               <button
                 type="button"
@@ -819,7 +963,7 @@ export default function CardScanner({
             </button>
             <button
               type="button"
-              onClick={onClose}
+              onClick={requestClose}
               aria-label="Close scanner"
               className="rounded-full bg-black/60 p-2 text-white ring-1 ring-white/15 backdrop-blur"
             >
@@ -896,7 +1040,7 @@ export default function CardScanner({
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
         className={`absolute inset-0 z-10 flex items-center justify-center px-6 ${isBulk ? 'pt-20 pb-44' : 'pt-14 pb-24'} ${
-          zoomRange ? 'touch-none' : 'touch-manipulation'
+          zoomRange || adjustingBox ? 'touch-none' : 'touch-manipulation'
         }`}
       >
         {cameraError ? (
@@ -914,37 +1058,80 @@ export default function CardScanner({
               >
                 <ImagePlus className="h-4 w-4" /> Pick photo
               </button>
-              <button type="button" onClick={onClose} className="rounded-2xl bg-ink-800 py-3 text-xs font-bold text-zinc-200">
+              <button type="button" onClick={requestClose} className="rounded-2xl bg-ink-800 py-3 text-xs font-bold text-zinc-200">
                 Close
               </button>
             </div>
           </div>
         ) : (
           <>
-            <div className="relative">
+            <div
+              className="relative"
+              style={isBulk ? { transform: `translate3d(${boxLayout.dx}px, ${boxLayout.dy}px, 0)` } : undefined}
+            >
               <div
                 ref={guideRef}
-                className={`pointer-events-none relative aspect-[63/88] w-[58vw] max-w-[250px] ${
-                  isBulk ? 'max-h-[42vh]' : 'max-h-[48vh]'
-                } rounded-2xl border-[3px] transition-all duration-150 ${frameBorder}`}
-                style={{ boxShadow: '0 0 0 100vmax rgba(0, 0, 0, 0.52)' }}
+                onPointerDown={adjustingBox ? startBoxMove : undefined}
+                onPointerMove={adjustingBox ? onBoxPointerMove : undefined}
+                onPointerUp={adjustingBox ? endBoxDrag : undefined}
+                onPointerCancel={adjustingBox ? endBoxDrag : undefined}
+                className={`relative aspect-[63/88] rounded-2xl border-[3px] transition-colors duration-150 ${
+                  adjustingBox
+                    ? 'cursor-move touch-none border-dashed border-sky-400 shadow-[0_0_24px_rgba(56,189,248,0.55)]'
+                    : `pointer-events-none ${frameBorder}`
+                }`}
+                style={{
+                  width: isBulk
+                    ? `min(90vw, calc(min(58vw, 250px, 30vh) * ${boxLayout.scale}))`
+                    : 'min(58vw, 250px, 34vh)',
+                  boxShadow: '0 0 0 100vmax rgba(0, 0, 0, 0.52)'
+                }}
               >
                 {!indexReady && (
                   <div className="absolute inset-0 grid place-items-center rounded-2xl bg-black/40">
                     <Loader2 className="h-7 w-7 animate-spin text-blood-400" />
                   </div>
                 )}
-                {flash && (
+                {flash && !adjustingBox && (
                   <div className="absolute inset-0 grid place-items-center rounded-2xl bg-emerald-400/20">
                     <span className="grid h-14 w-14 place-items-center rounded-full bg-emerald-500 text-white shadow-xl animate-pop-in">
                       <Check className="h-8 w-8" strokeWidth={3} />
                     </span>
                   </div>
                 )}
+                {adjustingBox && (
+                  <>
+                    <div className="pointer-events-none absolute inset-0 grid place-items-center">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-black/75 px-3 py-1 text-[11px] font-black text-sky-300 ring-1 ring-sky-400/50 backdrop-blur">
+                        <Move className="h-3.5 w-3.5" /> Drag to move
+                      </span>
+                    </div>
+                    {[
+                      { pos: '-left-2.5 -top-2.5 cursor-nwse-resize', sx: -1, sy: -1, label: 'Resize top-left' },
+                      { pos: '-right-2.5 -top-2.5 cursor-nesw-resize', sx: 1, sy: -1, label: 'Resize top-right' },
+                      { pos: '-left-2.5 -bottom-2.5 cursor-nesw-resize', sx: -1, sy: 1, label: 'Resize bottom-left' },
+                      { pos: '-right-2.5 -bottom-2.5 cursor-nwse-resize', sx: 1, sy: 1, label: 'Resize bottom-right' }
+                    ].map(({ pos, sx, sy, label }) => (
+                      <div
+                        key={label}
+                        role="slider"
+                        aria-label={label}
+                        aria-valuenow={Math.round(boxLayout.scale * 100)}
+                        onPointerDown={startBoxResize(sx, sy)}
+                        onPointerMove={onBoxPointerMove}
+                        onPointerUp={endBoxDrag}
+                        onPointerCancel={endBoxDrag}
+                        className={`absolute ${pos} grid h-7 w-7 touch-none place-items-center`}
+                      >
+                        <span className="h-4 w-4 rounded-full bg-sky-400 ring-2 ring-white shadow-lg" />
+                      </div>
+                    ))}
+                  </>
+                )}
               </div>
 
               {/* Camera Zoom Out / Zoom In & Multi-Lens Switcher Bar pinned directly below the fixed frame */}
-              {(zoomLevels.length > 1 || rearCameras.length > 1) && !lookupMatch && !reviewOpen && (
+              {(zoomLevels.length > 1 || rearCameras.length > 1) && !lookupMatch && !reviewOpen && !adjustingBox && (
                 <div
                   onPointerDown={(e) => e.stopPropagation()}
                   onTouchStart={(e) => e.stopPropagation()}
@@ -1137,7 +1324,44 @@ export default function CardScanner({
           ))}
 
         {/* ---- BULK SCAN MODE ---- */}
-        {isBulk && (
+        {isBulk && adjustingBox && (
+          <div className="mx-auto max-w-md space-y-2.5 rounded-3xl bg-ink-900/95 p-3.5 ring-1 ring-sky-400/35 backdrop-blur-xl animate-rise">
+            <div className="flex items-center gap-3">
+              <span className="shrink-0 text-[11px] font-bold uppercase tracking-wider text-zinc-400">Size</span>
+              <input
+                type="range"
+                min={0.55}
+                max={1.45}
+                step={0.01}
+                value={boxLayout.scale}
+                onChange={(e) => updateBox((b) => ({ ...b, scale: Number(e.target.value) }))}
+                aria-label="Scan box size"
+                className="flex-1 accent-sky-400"
+              />
+              <span className="w-10 text-right text-xs font-black tabular-nums text-sky-300">
+                {Math.round(boxLayout.scale * 100)}%
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => updateBox(DEFAULT_BOX)}
+                className="flex items-center justify-center gap-1.5 rounded-2xl bg-ink-800 py-2.5 text-xs font-bold text-zinc-200 ring-1 ring-white/10 active:scale-95"
+              >
+                <RotateCcw className="h-3.5 w-3.5" /> Reset
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdjustingBox(false)}
+                className="flex items-center justify-center gap-1.5 rounded-2xl bg-sky-400 py-2.5 text-xs font-black text-ink-950 active:scale-95"
+              >
+                <Check className="h-4 w-4" /> Done
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isBulk && !adjustingBox && (
           <div className="mx-auto max-w-md space-y-2.5">
             {/* Expanded Review Drawer */}
             {reviewOpen && queue.length > 0 && (
@@ -1337,6 +1561,58 @@ export default function CardScanner({
           </div>
         )}
       </div>
+
+      {/* Unsaved Cards Exit Warning Modal */}
+      {confirmDiscard && (
+        <div
+          className="fixed inset-0 z-40 grid place-items-center bg-black/75 p-4 backdrop-blur-sm animate-fade-in"
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Unsaved scanned cards"
+        >
+          <div className="w-full max-w-xs space-y-4 rounded-3xl bg-ink-900 p-5 text-center ring-1 ring-white/15 shadow-2xl animate-rise">
+            <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/30">
+              <AlertTriangle className="h-6 w-6" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-base font-black text-white">Unsaved scanned cards</h3>
+              <p className="text-xs leading-relaxed text-zinc-400">
+                You have <span className="font-bold text-white">{totalQueued}</span> scanned{' '}
+                {totalQueued === 1 ? 'card' : 'cards'} that haven’t been added to{' '}
+                <span className="font-bold text-zinc-200">{targetSectionName}</span> yet. Leave without saving?
+              </p>
+            </div>
+            {saveError && <p className="text-xs font-bold text-blood-300">{saveError}</p>}
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={saveBulkQueue}
+                className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 py-3 text-xs font-black text-white ring-1 ring-white/15 active:scale-[0.98] disabled:opacity-50"
+              >
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+                {saving ? 'Saving…' : `Save ${totalQueued} & Exit`}
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setConfirmDiscard(false)}
+                className="w-full rounded-2xl bg-ink-800 py-3 text-xs font-bold text-zinc-200 ring-1 ring-white/10 active:scale-[0.98]"
+              >
+                Keep scanning
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={onClose}
+                className="w-full rounded-2xl py-2.5 text-xs font-bold text-blood-300 hover:bg-blood-500/10 active:scale-[0.98]"
+              >
+                Discard & exit
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>,
     document.body
   );
