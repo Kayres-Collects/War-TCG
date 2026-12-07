@@ -170,7 +170,7 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
                 </a>
               </div>
               {canReportPrice && (
-                <div className="mt-2 flex justify-end border-t border-white/5 pt-2">
+                <div className="mt-2 flex justify-start border-t border-white/5 pt-2">
                   <button
                     type="button"
                     disabled={reportState === 'sending' || reportState === 'done'}
@@ -203,7 +203,7 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
               )}
             </div>
           ) : canReportPrice ? (
-            <div className="flex justify-end">
+            <div className="flex justify-start">
               <button
                 type="button"
                 disabled={reportState === 'sending' || reportState === 'done'}
