@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, ChevronDown, Clock, Hand, MapPin, X } from
 import { doc, onSnapshot } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from '../auth/context';
+import { useBackClose } from '../hooks/useBackClose';
 import { useCardDb } from '../hooks/useCardDb';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { useNow } from '../hooks/useNow';
@@ -58,6 +59,7 @@ function Message({ icon: Icon, title, body, action }) {
 }
 
 export default function SharedInventoryView({ code, onClose }) {
+  useBackClose(onClose);
   const { user, profile } = useAuth();
   const { cards, packs } = useCardDb();
   const index = useMemo(() => buildCardIndex(cards), [cards]);

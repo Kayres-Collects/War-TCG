@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, Clock, CopyPlus, Layers, Loader2, Sparkles, X } from 'lucide-react';
 import { useAuth } from '../auth/context';
+import { useBackClose } from '../hooks/useBackClose';
 import { useCardDb } from '../hooks/useCardDb';
 import { useNow } from '../hooks/useNow';
 import { formatPrice, getCardPrice, usePrices } from '../hooks/usePrices';
@@ -67,6 +68,10 @@ export default function SharedDeckView({ code, decksApi, onCopied, onClose }) {
     },
     [share, user.uid, code, onClose]
   );
+
+  useBackClose(() => {
+    void finishAndClose();
+  });
 
   const ownedByBase = useMemo(() => {
     const m = new Map();

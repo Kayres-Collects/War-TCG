@@ -17,6 +17,7 @@ import {
   Trash2,
   X
 } from 'lucide-react';
+import { useBackClose } from '../hooks/useBackClose';
 import { useCardDb } from '../hooks/useCardDb';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { formatPrice, getCardPrice, usePrices } from '../hooks/usePrices';
@@ -280,6 +281,7 @@ function LeaderArtSheet({ printings, current, onPick, onInfo, onClose }) {
 }
 
 export default function DeckBuilder({ deck, decksApi, onClose }) {
+  useBackClose(onClose);
   const { cards: allCards } = useCardDb();
   const { prices } = usePrices();
   const { ownedByCard } = useInventory();
