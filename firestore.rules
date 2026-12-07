@@ -836,5 +836,13 @@ service cloud.firestore {
         allow delete: if isAdmin();
       }
     }
+
+    // config/priceOverrides → admin-pinned cardId → TCGplayer productId mappings.
+    // Publicly readable so guests, signed-in users, and the nightly GitHub Action price sync
+    // can apply exact product IDs without credentials.
+    match /config/priceOverrides {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
   }
 }

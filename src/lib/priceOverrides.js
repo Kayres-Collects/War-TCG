@@ -1,0 +1,113 @@
+import { collection, deleteField, doc, onSnapshot, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { db } from './firebase';
+
+export const priceOverridesDocRef = () => (db ? doc(db, 'config', 'priceOverrides') : null);
+
+// Extract a numeric TCGplayer product ID from a full URL ("https://www.tcgplayer.com/product/564821/...")
+// or a plain number ("564821"). Returns a positive integer or null.
+export function parseTcgplayerProductId(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return null;
+  const fromUrl = s.match(/tcgplayer\.com\/product\/(\d+)/i);
+  const digits = fromUrl ? fromUrl[1] : /^\d+$/.test(s) ? s : null;
+  if (!digits) return null;
+  const n = Number(digits);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+export function normalizeOverridesMap(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [cardId, val] of Object.entries(raw)) {
+    const pid = parseTcgplayerProductId(val?.productId ?? val);
+    if (!pid) continue;
+    const market = Number(val?.market);
+    const low = Number(val?.low);
+    out[cardId] = {
+      productId: pid,
+      market: Number.isFinite(market) && market > 0 ? Math.round(market * 100) / 100 : null,
+      low: Number.isFinite(low) && low > 0 ? Math.round(low * 100) / 100 : null,
+      note: typeof val?.note === 'string' ? val.note.slice(0, 120) : '',
+      updatedAtMs: typeof val?.updatedAtMs === 'number' ? val.updatedAtMs : 0
+    };
+  }
+  return out;
+}
+
+export function subscribePriceOverrides(cb) {
+  const ref = priceOverridesDocRef();
+  if (!ref) {
+    cb({});
+    return () => {};
+  }
+  return onSnapshot(
+    ref,
+    (snap) => cb(snap.exists() ? normalizeOverridesMap(snap.data()?.overrides) : {}),
+    () => cb({})
+  );
+}
+
+export async function adminSavePriceOverride({ cardId, cardName = '', productId, market = null, low = null, note = '', adminUid }) {
+  const ref = priceOverridesDocRef();
+  if (!ref) throw new Error('Firebase is not configured.');
+  const cleanId = String(cardId || '').trim();
+  const pid = parseTcgplayerProductId(productId);
+  if (!cleanId) throw new Error('Pick a card first.');
+  if (!pid) throw new Error('Enter a valid TCGplayer product URL or numeric product ID.');
+
+  const m = market !== '' && market !== null && market !== undefined ? Number(market) : null;
+  const l = low !== '' && low !== null && low !== undefined ? Number(low) : null;
+  const entry = {
+    productId: pid,
+    market: Number.isFinite(m) && m > 0 ? Math.round(m * 100) / 100 : null,
+    low: Number.isFinite(l) && l > 0 ? Math.round(l * 100) / 100 : null,
+    note: String(note || '').trim().slice(0, 120),
+    updatedAtMs: Date.now()
+  };
+
+  await setDoc(
+    ref,
+    {
+      overrides: { [cleanId]: entry },
+      updatedAt: serverTimestamp(),
+      updatedBy: adminUid || ''
+    },
+    { merge: true }
+  );
+
+  const batch = writeBatch(db);
+  batch.set(doc(collection(db, 'adminLogs')), {
+    adminUid: adminUid || '',
+    action: 'price_override',
+    targetUid: null,
+    targetName: cardName ? `${cleanId} · ${cardName}` : cleanId,
+    detail: `Pinned to TCGplayer #${pid}${entry.note ? ` (${entry.note})` : ''}`,
+    at: serverTimestamp()
+  });
+  await batch.commit();
+  return entry;
+}
+
+export async function adminRemovePriceOverride({ cardId, cardName = '', adminUid }) {
+  const ref = priceOverridesDocRef();
+  if (!ref) throw new Error('Firebase is not configured.');
+  const cleanId = String(cardId || '').trim();
+  if (!cleanId) return;
+
+  await updateDoc(ref, {
+    [`overrides.${cleanId}`]: deleteField(),
+    updatedAt: serverTimestamp(),
+    updatedBy: adminUid || ''
+  });
+
+  const batch = writeBatch(db);
+  batch.set(doc(collection(db, 'adminLogs')), {
+    adminUid: adminUid || '',
+    action: 'price_override',
+    targetUid: null,
+    targetName: cardName ? `${cleanId} · ${cardName}` : cleanId,
+    detail: 'Removed TCGplayer override (back to auto-match)',
+    at: serverTimestamp()
+  });
+  await batch.commit();
+}

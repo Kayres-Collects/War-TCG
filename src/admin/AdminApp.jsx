@@ -26,6 +26,7 @@ import {
   Sparkles,
   Store,
   Swords,
+  Tag,
   Trash2,
   TrendingUp,
   Users,
@@ -69,6 +70,7 @@ import PlayerInspector from './PlayerInspector';
 import EventsAndNotifyTab from './EventsAndNotifyTab';
 import BugReportsTab from './BugReportsTab';
 import ProxyShopTab from './ProxyShopTab';
+import PriceOverridesTab from './PriceOverridesTab';
 
 const input =
   'w-full rounded-2xl bg-ink-800/90 px-4 py-3 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70';
@@ -93,6 +95,7 @@ const ACTION_BADGE = {
   bug_update: ['Bug', 'bg-amber-400/15 text-amber-300 ring-amber-400/35'],
   shop_inventory: ['Shop Stock', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
   proxy_order: ['Proxy Order', 'bg-sky-500/15 text-sky-300 ring-sky-500/30'],
+  price_override: ['Price Fix', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
   temp_ban: ['Temp Ban', 'bg-orange-500/15 text-orange-300 ring-orange-500/30'],
   perma_ban: ['Perma Ban', 'bg-blood-500/20 text-blood-300 ring-blood-500/40'],
   unban: ['Unban', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
@@ -1150,6 +1153,7 @@ export default function AdminApp() {
   const TABS = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard, badge: openFlagCount },
     { id: 'shop', label: 'Proxy Shop', icon: Store, badge: pendingProxyCount },
+    { id: 'prices', label: 'Prices', icon: Tag },
     { id: 'players', label: 'Players', icon: Users },
     { id: 'events', label: 'Events & Push', icon: Sparkles, dot: eventLive },
     { id: 'bugs', label: 'Bug Reports', icon: Bug, badge: openBugCount },
@@ -1235,6 +1239,8 @@ export default function AdminApp() {
           {tab === 'shop' && (
             <ProxyShopTab shop={shop} orders={proxyOrders} index={index} adminUid={user.uid} onSelectUid={inspectPlayer} />
           )}
+
+          {tab === 'prices' && <PriceOverridesTab cards={cards} index={index} adminUid={user.uid} />}
 
           {tab === 'players' &&
             (selectedPlayer ? (

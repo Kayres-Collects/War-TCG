@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { subscribePriceOverrides } from '../lib/priceOverrides';
 
 const BASE = import.meta.env.BASE_URL;
 
-// One shared request for the whole app (cards grid, card detail, inventory, deck builder).
+// One shared request for prices.json and one shared live listener for admin overrides.
 let pricesPromise;
 const loadPrices = () => {
   pricesPromise ??= fetch(`${BASE}data/prices.json`)
@@ -11,25 +12,88 @@ const loadPrices = () => {
   return pricesPromise;
 };
 
+let currentOverrides = {};
+let overrideUnsub = null;
+const overrideListeners = new Set();
+
+function ensureOverrideSub() {
+  if (overrideUnsub) return;
+  overrideUnsub = subscribePriceOverrides((map) => {
+    currentOverrides = map || {};
+    overrideListeners.forEach((fn) => fn(currentOverrides));
+  });
+}
+
+function mergePricesWithOverrides(rawPrices, overrides) {
+  const keys = Object.keys(overrides || {});
+  if (!keys.length) return rawPrices;
+
+  const byProdId = new Map();
+  for (const entry of Object.values(rawPrices || {})) {
+    if (entry?.id && !byProdId.has(entry.id)) byProdId.set(entry.id, entry);
+  }
+
+  const merged = { ...(rawPrices || {}) };
+  for (const cardId of keys) {
+    const ov = overrides[cardId];
+    if (!ov?.productId) continue;
+    const synced = rawPrices?.[cardId];
+    // Once the nightly sync has already pulled this exact productId, keep its fresh TCGCSV prices.
+    if (synced?.id === ov.productId) {
+      merged[cardId] = synced;
+      continue;
+    }
+    // Otherwise apply the pinned productId immediately (reusing live prices if another entry already had it,
+    // or any optional temporary market/low entered by the admin until the next nightly sync).
+    const reused = byProdId.get(ov.productId);
+    const next = { id: ov.productId };
+    const m = reused?.m ?? ov.market ?? null;
+    const l = reused?.l ?? ov.low ?? null;
+    if (m != null) next.m = m;
+    if (l != null) next.l = l;
+    if (reused?.f != null) next.f = reused.f;
+    if (reused?.fl != null) next.fl = reused.fl;
+    merged[cardId] = next;
+  }
+  return merged;
+}
+
 export function usePrices() {
-  const [state, setState] = useState({ prices: {}, updatedAt: null, loaded: false });
+  const [base, setBase] = useState({ rawPrices: {}, updatedAt: null, loaded: false });
+  const [overrides, setOverrides] = useState(currentOverrides);
 
   useEffect(() => {
     let active = true;
     loadPrices().then((data) => {
       if (!active) return;
-      setState({
-        prices: data?.prices ?? {},
+      setBase({
+        rawPrices: data?.prices ?? {},
         updatedAt: data?.updatedAt ?? null,
         loaded: true
       });
     });
+
+    ensureOverrideSub();
+    const onUpdate = (map) => active && setOverrides(map);
+    overrideListeners.add(onUpdate);
     return () => {
       active = false;
+      overrideListeners.delete(onUpdate);
     };
   }, []);
 
-  return state;
+  const prices = useMemo(
+    () => mergePricesWithOverrides(base.rawPrices, overrides),
+    [base.rawPrices, overrides]
+  );
+
+  return {
+    prices,
+    rawPrices: base.rawPrices,
+    overrides,
+    updatedAt: base.updatedAt,
+    loaded: base.loaded
+  };
 }
 
 export function getCardPrice(prices, cardId, variant = 'Normal') {

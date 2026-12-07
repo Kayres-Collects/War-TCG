@@ -6,6 +6,8 @@ import path from 'node:path';
 const CATEGORY_ID = 68; // One Piece Card Game on TCGplayer / TCGCSV
 const BASE_URL = `https://tcgcsv.com/tcgplayer/${CATEGORY_ID}`;
 const USER_AGENT = 'War-TCG/1.0.0 (https://github.com/Kayres-Collects/War-TCG)';
+const FIREBASE_PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'war-tcg';
+const OVERRIDES_URL = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/config/priceOverrides`;
 const CARDS_FILE = path.resolve('public/data/cards.json');
 const PACKS_FILE = path.resolve('public/data/packs.json');
 const OUT_FILE = path.resolve('public/data/prices.json');
@@ -23,6 +25,42 @@ async function fetchJson(url) {
       await new Promise((r) => setTimeout(r, 400 * attempt));
     }
   }
+}
+
+// Load admin-pinned cardId → TCGplayer productId overrides from public Firestore config/priceOverrides.
+async function fetchPriceOverrides() {
+  const overrides = new Map();
+  try {
+    const res = await fetch(OVERRIDES_URL, { headers: { 'User-Agent': USER_AGENT } });
+    if (res.status === 404) {
+      console.log('No admin price overrides configured yet.');
+      return overrides;
+    }
+    if (!res.ok) {
+      console.warn(`Could not read Firestore priceOverrides (HTTP ${res.status}); continuing with auto-matching.`);
+      return overrides;
+    }
+    const doc = await res.json();
+    const mapFields = doc?.fields?.overrides?.mapValue?.fields || {};
+    for (const [cardId, val] of Object.entries(mapFields)) {
+      const f = val?.mapValue?.fields;
+      const rawPid =
+        f?.productId?.integerValue ??
+        f?.productId?.doubleValue ??
+        f?.productId?.stringValue ??
+        val?.integerValue ??
+        val?.doubleValue ??
+        val?.stringValue;
+      const pid = Number(rawPid);
+      if (Number.isSafeInteger(pid) && pid > 0) {
+        overrides.set(cardId, pid);
+      }
+    }
+    console.log(`Loaded ${overrides.size} admin TCGplayer product overrides from Firestore.`);
+  } catch (err) {
+    console.warn(`Skipping Firestore priceOverrides fetch: ${err.message}`);
+  }
+  return overrides;
 }
 
 // Normalize set codes like "OP-01" / "ST-13" / "OP14-EB04" / "PRB-01" → "OP01" / "ST13" / "OP14" / "PRB01".
@@ -105,11 +143,11 @@ function roundPrice(v) {
   return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : null;
 }
 
-function packEntry(prod) {
+function packEntry(prod, keepIdIfUnpriced = false) {
   if (!prod) return null;
   const m = roundPrice(prod.market);
   const l = roundPrice(prod.low);
-  if (m === null && l === null) return null;
+  if (m === null && l === null) return keepIdIfUnpriced ? { id: prod.productId } : null;
   const out = { id: prod.productId };
   if (m !== null) out.m = m;
   if (l !== null) out.l = l;
@@ -197,9 +235,10 @@ function pickBestCandidate(card, packSetCode, isPromoPack, candidates, packAltIn
 }
 
 async function run() {
-  const [cards, packs] = await Promise.all([
+  const [cards, packs, overrides] = await Promise.all([
     fs.readFile(CARDS_FILE, 'utf8').then(JSON.parse),
-    fs.readFile(PACKS_FILE, 'utf8').then(JSON.parse)
+    fs.readFile(PACKS_FILE, 'utf8').then(JSON.parse),
+    fetchPriceOverrides()
   ]);
 
   const packMeta = new Map(
@@ -219,6 +258,7 @@ async function run() {
   console.log(`Found ${groups.length} TCGCSV groups. Downloading products & prices...`);
 
   const byNumber = new Map();
+  const byProductId = new Map();
   let fetched = 0;
   let next = 0;
 
@@ -238,6 +278,7 @@ async function run() {
         }
         for (const prod of prodData.results || []) {
           const classified = classifyProduct(prod, g, priceByProd.get(prod.productId));
+          byProductId.set(classified.productId, classified);
           if (!classified.number) continue;
           const list = byNumber.get(classified.number) ?? [];
           list.push(classified);
@@ -252,7 +293,7 @@ async function run() {
   }
 
   await Promise.all(Array.from({ length: CONCURRENCY }, worker));
-  console.log(`\nIndexed ${byNumber.size} unique card numbers from TCGCSV.`);
+  console.log(`\nIndexed ${byProductId.size} products (${byNumber.size} unique card numbers) from TCGCSV.`);
 
   // Group alt cards per (packId, baseId) so multiple alts in the same set map in order (_p1, _p2, ...).
   const altBucketOrder = new Map();
@@ -272,16 +313,31 @@ async function run() {
   let totalBase = 0;
   let matchedAlt = 0;
   let totalAlt = 0;
+  let matchedOverrides = 0;
 
   for (const card of cards) {
     if (prices[card.id]) continue;
+    if (card.isAlt) totalAlt++;
+    else totalBase++;
+
+    const overridePid = overrides.get(card.id);
+    if (overridePid) {
+      const pinned = byProductId.get(overridePid);
+      const entry = pinned ? packEntry(pinned, true) : { id: overridePid };
+      if (!pinned) {
+        console.warn(`Override product #${overridePid} for ${card.id} was not found in TCGCSV; keeping pinned link.`);
+      }
+      prices[card.id] = entry;
+      matchedOverrides++;
+      if (card.isAlt) matchedAlt++;
+      else matchedBase++;
+      continue;
+    }
+
     const candidates = byNumber.get(card.baseId.toUpperCase()) ?? [];
     const pm = packMeta.get(card.packId) ?? { setCode: '', isPromo: false };
     const bucketKey = `${card.packId}:${card.baseId}:${/_r\d+$/i.test(card.id) ? 'r' : 'p'}`;
     const altIdx = card.isAlt ? Math.max(0, (altBucketOrder.get(bucketKey) ?? []).indexOf(card.id)) : 0;
-
-    if (card.isAlt) totalAlt++;
-    else totalBase++;
 
     const picked = pickBestCandidate(card, pm.setCode, pm.isPromo, candidates, altIdx);
     const entry = packEntry(picked);
@@ -303,7 +359,7 @@ async function run() {
   const totalMatched = matchedBase + matchedAlt;
   console.log(
     `Matched ${totalMatched}/${totalBase + totalAlt} cards ` +
-      `(base: ${matchedBase}/${totalBase}, alt/reprint: ${matchedAlt}/${totalAlt}).`
+      `(base: ${matchedBase}/${totalBase}, alt/reprint: ${matchedAlt}/${totalAlt}, admin overrides: ${matchedOverrides}).`
   );
   console.log(`Saved ${(stats.size / 1024).toFixed(1)} KB to public/data/prices.json`);
 }
