@@ -8,6 +8,30 @@ import CardImage from '../components/CardImage';
 import LeaderPicker from '../components/deck/LeaderPicker';
 import EnterDeckCodeSheet from '../components/deck/EnterDeckCodeSheet';
 
+const LEADER_TINT_RGB = {
+  Red: '239, 68, 68',
+  Green: '16, 185, 129',
+  Blue: '56, 189, 248',
+  Purple: '168, 85, 247',
+  Black: '161, 161, 170',
+  Yellow: '250, 204, 21'
+};
+
+function leaderTintStyle(colors) {
+  const list = (colors ?? []).filter((c) => LEADER_TINT_RGB[c]);
+  if (!list.length) return undefined;
+  const alpha = (c) => (c === 'Black' ? 0.11 : 0.16);
+  if (list.length === 1) {
+    const c = list[0];
+    return { backgroundColor: `rgba(${LEADER_TINT_RGB[c]}, ${alpha(c)})` };
+  }
+  const stops = list.map((c, i) => {
+    const pct = Math.round((i / (list.length - 1)) * 100);
+    return `rgba(${LEADER_TINT_RGB[c]}, ${alpha(c)}) ${pct}%`;
+  });
+  return { backgroundImage: `linear-gradient(115deg, ${stops.join(', ')})` };
+}
+
 export default function DecksScreen({ decksApi, onOpen }) {
   const { cards } = useCardDb();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
@@ -129,14 +153,16 @@ export default function DecksScreen({ decksApi, onOpen }) {
         {decks.map((d) => {
           const stats = deckStats(d, index);
           const leader = stats.leader && leaderDisplay(index, d.leader, d.leaderArt);
+          const tintStyle = leaderTintStyle(leader?.colors);
           return (
             <li key={d.id}>
               <button
                 onClick={() => onOpen(d.id)}
                 className="group relative flex w-full items-center gap-3.5 overflow-hidden rounded-2xl bg-ink-850 p-3 lg:p-4 text-left ring-1 ring-white/10 transition lg:hover:-translate-y-0.5 lg:hover:ring-white/25 lg:hover:shadow-xl lg:hover:shadow-black/50 active:scale-[0.99]"
               >
+                {tintStyle && <div style={tintStyle} className="pointer-events-none absolute inset-0" />}
                 {leader && (
-                  <div className="pointer-events-none absolute inset-y-0 right-0 w-2/3 opacity-20 transition-opacity lg:group-hover:opacity-30 [mask-image:linear-gradient(to_left,black,transparent)]">
+                  <div className="pointer-events-none absolute inset-y-0 right-0 w-2/3 opacity-35 transition-opacity lg:group-hover:opacity-45 [mask-image:linear-gradient(to_left,rgba(0,0,0,0.95)_0%,rgba(0,0,0,0.55)_55%,transparent_100%)]">
                     <CardImage card={leader} className="h-full w-full [&_img]:object-[50%_25%]" />
                   </div>
                 )}
@@ -144,21 +170,21 @@ export default function DecksScreen({ decksApi, onOpen }) {
                   {leader && <CardImage card={leader} className="absolute inset-0" />}
                 </span>
                 <span className="relative min-w-0 flex-1">
-                  <span className="block truncate text-base font-black">{d.name}</span>
-                  <span className="mt-0.5 flex items-center gap-1.5 text-xs text-zinc-400">
+                  <span className="block truncate text-base font-black drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">{d.name}</span>
+                  <span className="mt-0.5 flex items-center gap-1.5 text-xs text-zinc-300 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">
                     {leader?.colors.map((c) => <span key={c} className={`h-2.5 w-2.5 rounded-full ${COLOR_DOT[c]}`} />)}
                     <span className="truncate">{leader?.name ?? d.leader}</span>
                   </span>
                   <span className="mt-1.5 flex items-center gap-2 text-[11px]">
                     <span
-                      className={`rounded-full px-2 py-0.5 font-black tabular-nums ${
-                        stats.valid ? 'bg-emerald-500/15 text-emerald-300' : 'bg-ink-700 text-zinc-300'
+                      className={`rounded-full px-2 py-0.5 font-black tabular-nums backdrop-blur-xs ${
+                        stats.valid ? 'bg-emerald-500/20 text-emerald-300' : 'bg-ink-900/75 text-zinc-200 ring-1 ring-white/10'
                       }`}
                     >
                       {stats.total}/{DECK_SIZE}
                       {stats.valid && ' ✓'}
                     </span>
-                    <span className="text-zinc-500">{timeAgo(d.updatedAt)}</span>
+                    <span className="text-zinc-400 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">{timeAgo(d.updatedAt)}</span>
                   </span>
                 </span>
               </button>
