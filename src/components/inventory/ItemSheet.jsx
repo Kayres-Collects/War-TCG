@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Maximize2, Trash2 } from 'lucide-react';
+import CardSheet from '../CardSheet';
 import Sheet from '../Sheet';
 import { useInventory } from '../../inventory/context';
 import { formatPrice, inventoryUnitPrice, usePrices } from '../../hooks/usePrices';
@@ -19,6 +20,7 @@ export default function ItemSheet({ sectionId, item, index, onClose }) {
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [inspecting, setInspecting] = useState(false);
 
   const card = cardId ? index.byId.get(cardId) : null;
   const printings = card ? index.byBase.get(card.baseId) ?? [] : [];
@@ -54,31 +56,56 @@ export default function ItemSheet({ sectionId, item, index, onClose }) {
   };
 
   return (
-    <Sheet label={item.name} onClose={onClose}>
-      <form onSubmit={save} className="space-y-5 pt-2">
-        <div className="flex items-center gap-4">
-          <ItemThumb card={card} item={item} className="aspect-[63/88] w-20 shrink-0 shadow-xl shadow-black/60" />
-          <div className="min-w-0">
-            <p className="text-xs font-bold text-blood-400">{cardId || item.num}</p>
-            <h2 className="truncate text-xl font-black tracking-tight">{card?.name ?? item.name}</h2>
-            <p className="text-xs text-zinc-500">
-              {effectiveUnit > 0
-                ? `${money(effectiveUnit)} each · ${money(effectiveUnit * qty)} total${isLive ? ' (live low)' : ''}`
-                : 'No price set'}
-            </p>
-            {liveInfo && (
-              <p className="mt-0.5 text-[11px] text-zinc-400 tabular-nums">
-                Low <span className="font-bold text-white">{formatPrice(liveInfo.low)}</span>
-                {liveInfo.market ? (
-                  <>
-                    {' · '}Market <span className="font-bold text-emerald-400">{formatPrice(liveInfo.market)}</span>
-                  </>
-                ) : null}
-              </p>
+    <>
+      <Sheet label={item.name} onClose={onClose}>
+        <form onSubmit={save} className="space-y-5 pt-2">
+          <div className="flex items-center gap-4">
+            {card ? (
+              <button
+                type="button"
+                onClick={() => setInspecting(true)}
+                aria-label={`Inspect ${card.name} in database`}
+                className="group relative aspect-[63/88] w-20 shrink-0 rounded-lg shadow-xl shadow-black/60 transition hover:scale-[1.03] active:scale-95 focus-visible:outline-2 focus-visible:outline-blood-500"
+              >
+                <ItemThumb card={card} item={item} className="h-full w-full ring-1 ring-white/15 group-hover:ring-white/40" />
+                <span className="pointer-events-none absolute bottom-1 right-1 grid h-5 w-5 place-items-center rounded-md bg-black/75 text-zinc-200 ring-1 ring-white/15 backdrop-blur-xs">
+                  <Maximize2 className="h-3 w-3" />
+                </span>
+              </button>
+            ) : (
+              <ItemThumb card={card} item={item} className="aspect-[63/88] w-20 shrink-0 shadow-xl shadow-black/60" />
             )}
-            {!card && <p className="mt-1 text-xs text-amber-300">Not found in the card database.</p>}
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-blood-400">{cardId || item.num}</p>
+              <h2 className="truncate text-xl font-black tracking-tight">{card?.name ?? item.name}</h2>
+              <p className="text-xs text-zinc-500">
+                {effectiveUnit > 0
+                  ? `${money(effectiveUnit)} each · ${money(effectiveUnit * qty)} total${isLive ? ' (live low)' : ''}`
+                  : 'No price set'}
+              </p>
+              {liveInfo && (
+                <p className="mt-0.5 text-[11px] text-zinc-400 tabular-nums">
+                  Low <span className="font-bold text-white">{formatPrice(liveInfo.low)}</span>
+                  {liveInfo.market ? (
+                    <>
+                      {' · '}Market <span className="font-bold text-emerald-400">{formatPrice(liveInfo.market)}</span>
+                    </>
+                  ) : null}
+                </p>
+              )}
+              {card ? (
+                <button
+                  type="button"
+                  onClick={() => setInspecting(true)}
+                  className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-zinc-400 hover:text-white"
+                >
+                  Tap card to view details
+                </button>
+              ) : (
+                <p className="mt-1 text-xs text-amber-300">Not found in the card database.</p>
+              )}
+            </div>
           </div>
-        </div>
 
         <div className="flex items-center justify-between">
           <FieldLabel>Quantity</FieldLabel>
@@ -148,7 +175,9 @@ export default function ItemSheet({ sectionId, item, index, onClose }) {
           <Trash2 className="h-4 w-4" />
           {confirmDelete ? `Tap again to remove all ${item.qty}` : 'Remove from inventory'}
         </button>
-      </form>
-    </Sheet>
+        </form>
+      </Sheet>
+      {inspecting && card && <CardSheet card={card} onClose={() => setInspecting(false)} />}
+    </>
   );
 }

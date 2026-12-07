@@ -1,5 +1,6 @@
 import { useDeferredValue, useMemo, useState } from 'react';
-import { ChevronLeft, ScanLine, Search, Sparkles } from 'lucide-react';
+import { ChevronLeft, Maximize2, ScanLine, Search, Sparkles } from 'lucide-react';
+import CardSheet from '../CardSheet';
 import Sheet from '../Sheet';
 import { useCardDb } from '../../hooks/useCardDb';
 import { useInventory } from '../../inventory/context';
@@ -94,6 +95,7 @@ export default function AddCardSheet({ initialCard = null, defaultSectionId = ''
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [added, setAdded] = useState('');
+  const [inspecting, setInspecting] = useState(false);
 
   const owned = card ? inv.ownedByCard.get(card.id) ?? 0 : 0;
 
@@ -130,56 +132,76 @@ export default function AddCardSheet({ initialCard = null, defaultSectionId = ''
   };
 
   return (
-    <Sheet label="Add to inventory" onClose={onClose}>
-      {added && (
-        <p className="mb-3 mt-8 rounded-2xl bg-emerald-500/10 px-4 py-2.5 text-center text-sm font-semibold text-emerald-300 ring-1 ring-emerald-500/30 animate-fade-in">
-          ✓ {added}
-        </p>
-      )}
-      {!card ? (
-        <CardPicker onPick={(c) => { setCard(c); setAdded(''); }} onBulkScan={onBulkScan} />
-      ) : (
-        <form onSubmit={submit} className="space-y-5 pt-2">
-          <div className="flex items-center gap-4">
-            <ItemThumb card={card} className="aspect-[63/88] w-20 shrink-0 shadow-xl shadow-black/60" />
-            <div className="min-w-0">
-              {!initialCard && (
-                <button type="button" onClick={() => setCard(null)} className="mb-1 flex items-center gap-0.5 text-xs font-bold text-blood-400">
-                  <ChevronLeft className="h-3.5 w-3.5" /> Pick a different card
+    <>
+      <Sheet label="Add to inventory" onClose={onClose}>
+        {added && (
+          <p className="mb-3 mt-8 rounded-2xl bg-emerald-500/10 px-4 py-2.5 text-center text-sm font-semibold text-emerald-300 ring-1 ring-emerald-500/30 animate-fade-in">
+            ✓ {added}
+          </p>
+        )}
+        {!card ? (
+          <CardPicker onPick={(c) => { setCard(c); setAdded(''); }} onBulkScan={onBulkScan} />
+        ) : (
+          <form onSubmit={submit} className="space-y-5 pt-2">
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={() => setInspecting(true)}
+                aria-label={`Inspect ${card.name} in database`}
+                className="group relative aspect-[63/88] w-20 shrink-0 rounded-lg shadow-xl shadow-black/60 transition hover:scale-[1.03] active:scale-95 focus-visible:outline-2 focus-visible:outline-blood-500"
+              >
+                <ItemThumb card={card} className="h-full w-full ring-1 ring-white/15 group-hover:ring-white/40" />
+                <span className="pointer-events-none absolute bottom-1 right-1 grid h-5 w-5 place-items-center rounded-md bg-black/75 text-zinc-200 ring-1 ring-white/15 backdrop-blur-xs">
+                  <Maximize2 className="h-3 w-3" />
+                </span>
+              </button>
+              <div className="min-w-0">
+                {!initialCard && (
+                  <button type="button" onClick={() => setCard(null)} className="mb-1 flex items-center gap-0.5 text-xs font-bold text-blood-400">
+                    <ChevronLeft className="h-3.5 w-3.5" /> Pick a different card
+                  </button>
+                )}
+                <p className="text-xs font-bold text-blood-400">{card.id}</p>
+                <h2 className="truncate text-xl font-black tracking-tight">{card.name}</h2>
+                <p className="text-xs text-zinc-500">
+                  {card.rarity}
+                  {owned > 0 && <span className="text-zinc-300"> · You own {owned}</span>}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setInspecting(true)}
+                  className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-zinc-400 hover:text-white"
+                >
+                  Tap card to view details
                 </button>
-              )}
-              <p className="text-xs font-bold text-blood-400">{card.id}</p>
-              <h2 className="truncate text-xl font-black tracking-tight">{card.name}</h2>
-              <p className="text-xs text-zinc-500">
-                {card.rarity}
-                {owned > 0 && <span className="text-zinc-300"> · You own {owned}</span>}
-              </p>
+              </div>
             </div>
-          </div>
 
-          <div className="flex items-center justify-between">
-            <FieldLabel>Quantity</FieldLabel>
-            <QtyStepper value={qty} onChange={setQty} />
-          </div>
-          <div>
-            <FieldLabel>Variant</FieldLabel>
-            <ChoicePills options={VARIANTS} value={variant} onChange={setVariant} />
-          </div>
-          <div>
-            <FieldLabel>Condition</FieldLabel>
-            <ChoicePills options={CONDITIONS.map((c) => ({ value: c.name, label: c.short }))} value={cond} onChange={setCond} />
-          </div>
-          <div>
-            <FieldLabel>Section</FieldLabel>
-            <SectionPicker sections={inv.sections} value={target} onChange={setTarget} />
-          </div>
+            <div className="flex items-center justify-between">
+              <FieldLabel>Quantity</FieldLabel>
+              <QtyStepper value={qty} onChange={setQty} />
+            </div>
+            <div>
+              <FieldLabel>Variant</FieldLabel>
+              <ChoicePills options={VARIANTS} value={variant} onChange={setVariant} />
+            </div>
+            <div>
+              <FieldLabel>Condition</FieldLabel>
+              <ChoicePills options={CONDITIONS.map((c) => ({ value: c.name, label: c.short }))} value={cond} onChange={setCond} />
+            </div>
+            <div>
+              <FieldLabel>Section</FieldLabel>
+              <SectionPicker sections={inv.sections} value={target} onChange={setTarget} />
+            </div>
 
-          <ErrorNote>{error}</ErrorNote>
-          <PrimaryButton type="submit" loading={busy}>
-            Add {qty} to inventory
-          </PrimaryButton>
-        </form>
-      )}
-    </Sheet>
+            <ErrorNote>{error}</ErrorNote>
+            <PrimaryButton type="submit" loading={busy}>
+              Add {qty} to inventory
+            </PrimaryButton>
+          </form>
+        )}
+      </Sheet>
+      {inspecting && card && <CardSheet card={card} onClose={() => setInspecting(false)} />}
+    </>
   );
 }
