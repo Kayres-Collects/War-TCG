@@ -17,6 +17,7 @@ import {
   ChevronRight,
   Clock,
   Coins,
+  Flag,
   LayoutDashboard,
   LogOut,
   Search,
@@ -61,12 +62,13 @@ import {
   adminUnbanUser,
   adminUnfreezeBounty
 } from '../lib/admin';
-import { DEFAULT_SHOP_SETTINGS, subscribeAllProxyOrders, subscribeShopSettings } from '../lib/shop';
+import { DEFAULT_SHOP_SETTINGS, availableSheetsFrom, subscribeAllProxyOrders, subscribeShopSettings } from '../lib/shop';
 import { isPriceReport } from '../lib/priceOverrides';
 import { describeSettings, modeLabel } from '../lib/play';
 import Avatar from '../components/auth/Avatar';
 import CardImage from '../components/CardImage';
 import { ErrorNote, GoogleButton, PrimaryButton } from '../components/auth/fields';
+import AdminShell from './AdminShell';
 import PlayerInspector from './PlayerInspector';
 import EventsAndNotifyTab from './EventsAndNotifyTab';
 import BugReportsTab from './BugReportsTab';
@@ -330,7 +332,21 @@ function BountyBoardTab({ bounties, leaders, index, adminUid, onSelectUid }) {
 }
 
 // ---- Overview tab ----
-function OverviewTab({ players, events, games, bounties, flags, now, adminUid, onSelectUid, onGoTab }) {
+function OverviewTab({
+  players,
+  events,
+  games,
+  bounties,
+  flags,
+  shop,
+  pendingProxyCount = 0,
+  openPriceReportCount = 0,
+  openBugCount = 0,
+  now,
+  adminUid,
+  onSelectUid,
+  onGoTab
+}) {
   const DAY = 24 * 3600 * 1000;
   const bannedPlayers = useMemo(() => players.filter((p) => isUserBanned(p, now)), [players, now]);
   const frozenPlayers = useMemo(() => players.filter((p) => isBountyFrozen(p, now)), [players, now]);
@@ -339,6 +355,7 @@ function OverviewTab({ players, events, games, bounties, flags, now, adminUid, o
   const totalBerries = useMemo(() => players.reduce((s, p) => s + Number(p.berries ?? 0), 0), [players]);
   const activeGames = useMemo(() => games.filter((g) => g.status === 'running' || g.status === 'lobby'), [games]);
   const activeBounties = useMemo(() => bounties.filter((b) => b.active), [bounties]);
+  const availSheets = availableSheetsFrom(shop);
 
   const gains24h = useMemo(() => {
     const recent = events.filter((e) => e.delta > 0 && e.atMs && now - e.atMs <= DAY);
@@ -354,8 +371,75 @@ function OverviewTab({ players, events, games, bounties, flags, now, adminUid, o
     return { count: recent.length, total, top };
   }, [events, now, DAY]);
 
+  const queueItems = [
+    pendingProxyCount > 0 && {
+      id: 'shop',
+      icon: Store,
+      label: 'Pending proxy orders',
+      value: pendingProxyCount,
+      hint: 'Review lists, custom art & print queue',
+      tone: 'text-amber-300 bg-amber-400/15 ring-amber-400/35'
+    },
+    openPriceReportCount > 0 && {
+      id: 'prices',
+      icon: Flag,
+      label: 'Reported price issues',
+      value: openPriceReportCount,
+      hint: 'Pin the right TCGplayer product page',
+      tone: 'text-amber-300 bg-amber-400/15 ring-amber-400/35'
+    },
+    openBugCount > 0 && {
+      id: 'bugs',
+      icon: Bug,
+      label: 'Open bug reports',
+      value: openBugCount,
+      hint: 'Check player-submitted issues',
+      tone: 'text-sky-300 bg-sky-500/15 ring-sky-500/30'
+    },
+    (shop?.ordersClosed || availSheets === 0) && {
+      id: 'shop',
+      icon: Store,
+      label: shop?.ordersClosed ? 'Proxy shop paused' : 'Proxy shop out of stock',
+      value: shop?.ordersClosed ? 'Paused' : '0 sheets',
+      hint: shop?.ordersClosed ? 'Orders manually closed in Proxy Shop' : 'Restock paper or pouches to accept orders',
+      tone: 'text-blood-300 bg-blood-500/15 ring-blood-500/35'
+    }
+  ].filter(Boolean);
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
+      {/* Unified Needs Attention Queue */}
+      {queueItems.length > 0 && (
+        <section className="space-y-2.5">
+          <h2 className="text-[11px] font-black uppercase tracking-[0.16em] text-zinc-500">Needs attention</h2>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {queueItems.map((q) => {
+              const Icon = q.icon;
+              return (
+                <button
+                  key={q.label}
+                  type="button"
+                  onClick={() => onGoTab(q.id)}
+                  className="group flex items-start gap-3 rounded-2xl bg-ink-900 p-4 text-left ring-1 ring-white/[0.08] transition hover:bg-ink-850 hover:ring-white/15 active:scale-[0.99]"
+                >
+                  <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ring-1 ${q.tone}`}>
+                    <Icon className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="truncate text-xs font-bold text-zinc-300">{q.label}</p>
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-600 transition group-hover:translate-x-0.5 group-hover:text-zinc-300" />
+                    </div>
+                    <p className="mt-0.5 text-xl font-black tabular-nums text-white">{q.value}</p>
+                    <p className="mt-0.5 truncate text-[11px] text-zinc-500">{q.hint}</p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Live Anti-Farming Flags visible to ALL admins */}
       {openFlags.length > 0 && (
         <section className="space-y-3 rounded-3xl bg-gradient-to-br from-blood-600/20 via-amber-500/10 to-ink-850 p-4 ring-2 ring-amber-400/50">
@@ -1013,12 +1097,25 @@ function GamesAndLogsTab({ games, logs, adminUid, onSelectUid }) {
   );
 }
 
+function initialSidebarOpen() {
+  if (typeof window === 'undefined') return true;
+  try {
+    const saved = localStorage.getItem('war-tcg:admin-sidebar');
+    if (saved === '0') return false;
+    if (saved === '1') return window.innerWidth >= 1024;
+  } catch {
+    /* ignore storage errors */
+  }
+  return window.innerWidth >= 1024;
+}
+
 // Separate admin page (open the app with ?admin). Uses its own login; the account must be listed in admins/{uid}.
 export default function AdminApp() {
   const [user, setUser] = useState(undefined);
   const [admin, setAdmin] = useState(null);
-  const [tab, setTab] = useState('overview'); // 'overview' | 'players' | 'events' | 'feed' | 'board' | 'games'
+  const [tab, setTab] = useState('overview');
   const [selectedUid, setSelectedUid] = useState(null);
+  const [sidebarOpen, setSidebarOpen] = useState(initialSidebarOpen);
 
   const [players, setPlayers] = useState([]);
   const [events, setEvents] = useState([]);
@@ -1151,141 +1248,244 @@ export default function AdminApp() {
     setTab('players');
   };
 
+  const selectTab = (id) => {
+    setTab(id);
+    if (id !== 'players') setSelectedUid(null);
+    window.scrollTo({ top: 0 });
+  };
+
+  const toggleSidebar = () => {
+    setSidebarOpen((prev) => {
+      const next = !prev;
+      try {
+        if (window.innerWidth >= 1024) localStorage.setItem('war-tcg:admin-sidebar', next ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
+
+  const closeSidebar = () => setSidebarOpen(false);
+
   if (user === undefined) return null;
   if (!user) return <Login />;
 
-  const TABS = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard, badge: openFlagCount },
-    { id: 'shop', label: 'Proxy Shop', icon: Store, badge: pendingProxyCount },
-    { id: 'prices', label: 'Prices', icon: Tag, badge: openPriceReportCount },
-    { id: 'players', label: 'Players', icon: Users },
-    { id: 'events', label: 'Events & Push', icon: Sparkles, dot: eventLive },
-    { id: 'bugs', label: 'Bug Reports', icon: Bug, badge: openBugCount },
-    { id: 'feed', label: 'Bounty Feed', icon: Coins },
-    { id: 'board', label: 'Bounty Board', icon: Award },
-    { id: 'games', label: 'Games & Logs', icon: ShieldCheck }
+  if (admin === null || !admin) {
+    return (
+      <div className="mx-auto flex min-h-dvh max-w-lg flex-col justify-center px-4 py-12 text-zinc-100">
+        <div className="space-y-4 rounded-3xl bg-ink-850 p-6 ring-1 ring-white/10">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="grid h-9 w-9 place-items-center rounded-xl bg-blood-500/20 text-blood-400 ring-1 ring-blood-500/35">
+                <Shield className="h-5 w-5" />
+              </span>
+              <div>
+                <h1 className="text-base font-black tracking-tight">War TCG Admin</h1>
+                <p className="text-[11px] text-zinc-500">{user.email}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => signOut(auth)}
+              className="inline-flex items-center gap-1 rounded-xl bg-ink-800 px-3 py-1.5 text-xs font-bold text-zinc-300 ring-1 ring-white/10 hover:text-white"
+            >
+              <LogOut className="h-3.5 w-3.5" /> Sign out
+            </button>
+          </div>
+
+          {admin === null ? (
+            <p className="text-sm text-zinc-400">Checking admin access…</p>
+          ) : (
+            <p className="rounded-2xl bg-blood-500/10 p-4 text-sm text-blood-300 ring-1 ring-blood-500/30">
+              This account isn’t an admin. In the Firebase Console, add a document to the <b>admins</b> collection whose ID
+              is: <code className="break-all select-all">{user.uid}</code>
+            </p>
+          )}
+
+          <a
+            href={import.meta.env.BASE_URL}
+            className="inline-flex rounded-xl bg-ink-800 px-3.5 py-2 text-xs font-bold text-zinc-200 ring-1 ring-white/10 hover:bg-ink-700"
+          >
+            ← Back to War TCG
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  const NAV_GROUPS = [
+    {
+      label: 'Command',
+      items: [
+        {
+          id: 'overview',
+          label: 'Overview',
+          hint: 'Triage queue & live radar',
+          description: 'Live health, pending admin tasks, and anti-farming radar across War TCG.',
+          icon: LayoutDashboard,
+          badge: openFlagCount
+        }
+      ]
+    },
+    {
+      label: 'Shop & Catalog',
+      items: [
+        {
+          id: 'shop',
+          label: 'Proxy Shop',
+          hint: 'Orders, stock & pricing',
+          description: 'Manage paper, pouches, ink, sheet pricing, pause orders, and fulfill proxy requests.',
+          icon: Store,
+          badge: pendingProxyCount
+        },
+        {
+          id: 'prices',
+          label: 'Price Overrides',
+          hint: 'TCGplayer pins & flags',
+          description: 'Pin alt arts or mismatched cards to exact TCGplayer listings and resolve player flags.',
+          icon: Tag,
+          badge: openPriceReportCount
+        }
+      ]
+    },
+    {
+      label: 'Community & Bounties',
+      items: [
+        {
+          id: 'players',
+          label: 'Players',
+          hint: 'Accounts, bans & berries',
+          description: 'Search players, inspect inventories, adjust bounties, and manage freezes or bans.',
+          icon: Users,
+          meta: players.length.toLocaleString()
+        },
+        {
+          id: 'events',
+          label: 'Events & Push',
+          hint: 'Live banners & alerts',
+          description: 'Launch live store events, send push announcements, or start a new bounty era.',
+          icon: Sparkles,
+          dot: eventLive
+        },
+        {
+          id: 'board',
+          label: 'Bounty Board',
+          hint: 'Wanted leaders & claims',
+          description: 'Post wanted leader bounties and approve or deny player claim submissions.',
+          icon: Award
+        },
+        {
+          id: 'feed',
+          label: 'Bounty Feed',
+          hint: 'Match & admin ledger',
+          description: 'Chronological ledger of match payouts, board rewards, and admin adjustments.',
+          icon: Coins
+        }
+      ]
+    },
+    {
+      label: 'System & Support',
+      items: [
+        {
+          id: 'bugs',
+          label: 'Bug Reports',
+          hint: 'Player-submitted issues',
+          description: 'Track, update, and reply to bug reports sent from inside the app.',
+          icon: Bug,
+          badge: openBugCount
+        },
+        {
+          id: 'games',
+          label: 'Games & Logs',
+          hint: 'Active lobbies & audit',
+          description: 'Monitor running lobbies, force-end stuck games, and review admin action logs.',
+          icon: ShieldCheck
+        }
+      ]
+    }
   ];
 
+  const allNavItems = NAV_GROUPS.flatMap((g) => g.items);
+  const activeMeta = allNavItems.find((i) => i.id === tab) ?? allNavItems[0];
+
   return (
-    <div className="mx-auto min-h-dvh max-w-5xl space-y-5 px-4 pb-16 pt-[max(1rem,env(safe-area-inset-top))] text-zinc-100">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
-        <div className="flex items-center gap-2.5">
-          <span className="grid h-9 w-9 place-items-center rounded-xl bg-blood-500/20 text-blood-400 ring-1 ring-blood-500/35">
-            <Shield className="h-5 w-5" />
-          </span>
-          <div>
-            <h1 className="text-lg font-black tracking-tight">War TCG Admin</h1>
-            <p className="text-[11px] text-zinc-500">{user.email}</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <a href={import.meta.env.BASE_URL} className="rounded-xl bg-ink-800 px-3 py-1.5 text-xs font-bold text-zinc-300 ring-1 ring-white/10 hover:bg-ink-700">
-            Back to app
-          </a>
-          <button type="button" onClick={() => signOut(auth)} className="flex items-center gap-1 text-xs font-bold text-zinc-400 hover:text-white">
-            <LogOut className="h-4 w-4" /> Sign out
-          </button>
-        </div>
-      </header>
-
-      {admin === null ? (
-        <p className="text-zinc-400">Checking access…</p>
-      ) : !admin ? (
-        <p className="rounded-2xl bg-blood-500/10 p-4 text-sm text-blood-300 ring-1 ring-blood-500/30">
-          This account isn’t an admin. In the Firebase Console, add a document to the <b>admins</b> collection whose ID is:{' '}
-          <code className="break-all select-all">{user.uid}</code>
-        </p>
-      ) : (
-        <>
-          <nav className="flex gap-1.5 overflow-x-auto no-scrollbar rounded-2xl bg-ink-850 p-1.5 ring-1 ring-white/10">
-            {TABS.map((t) => {
-              const Icon = t.icon;
-              const active = tab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => {
-                    setTab(t.id);
-                    if (t.id !== 'players') setSelectedUid(null);
-                  }}
-                  className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-black transition ${
-                    active ? 'bg-white text-ink-900' : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {t.label}
-                  {t.badge > 0 && (
-                    <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-black leading-none text-ink-950">
-                      {t.badge}
-                    </span>
-                  )}
-                  {t.dot && <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" aria-label="Live" />}
-                </button>
-              );
-            })}
-          </nav>
-
-          {tab === 'overview' && (
-            <OverviewTab
-              players={players}
-              events={events}
-              games={games}
-              bounties={bounties}
-              flags={flags}
-              now={now}
-              adminUid={user.uid}
-              onSelectUid={inspectPlayer}
-              onGoTab={setTab}
-            />
-          )}
-
-          {tab === 'shop' && (
-            <ProxyShopTab shop={shop} orders={proxyOrders} index={index} adminUid={user.uid} onSelectUid={inspectPlayer} />
-          )}
-
-          {tab === 'prices' && <PriceOverridesTab cards={cards} index={index} reports={priceReports} adminUid={user.uid} />}
-
-          {tab === 'players' &&
-            (selectedPlayer ? (
-              <PlayerInspector
-                key={selectedPlayer.id}
-                player={selectedPlayer}
-                rank={rankMap.get(selectedPlayer.id)}
-                flags={flags}
-                adminUid={user.uid}
-                index={index}
-                now={now}
-                onClose={() => setSelectedUid(null)}
-                onSelectUid={inspectPlayer}
-              />
-            ) : (
-              <PlayersTab players={players} rankMap={rankMap} now={now} onSelectUid={inspectPlayer} />
-            ))}
-
-          {tab === 'events' && (
-            <EventsAndNotifyTab
-              activeEvent={activeEvent}
-              broadcasts={broadcasts}
-              players={players}
-              leaders={leaders}
-              index={index}
-              now={now}
-              adminUid={user.uid}
-            />
-          )}
-
-          {tab === 'bugs' && <BugReportsTab reports={generalBugReports} adminUid={user.uid} onSelectUid={inspectPlayer} />}
-
-          {tab === 'feed' && <BountyFeedTab events={events} now={now} onSelectUid={inspectPlayer} />}
-
-          {tab === 'board' && (
-            <BountyBoardTab bounties={bounties} leaders={leaders} index={index} adminUid={user.uid} onSelectUid={inspectPlayer} />
-          )}
-
-          {tab === 'games' && <GamesAndLogsTab games={games} logs={logs} adminUid={user.uid} onSelectUid={inspectPlayer} />}
-        </>
+    <AdminShell
+      user={user}
+      groups={NAV_GROUPS}
+      activeTab={tab}
+      activeMeta={activeMeta}
+      breadcrumbExtra={tab === 'players' && selectedPlayer ? selectedPlayer.username : null}
+      onSelectTab={selectTab}
+      sidebarOpen={sidebarOpen}
+      onToggleSidebar={toggleSidebar}
+      onCloseSidebar={closeSidebar}
+      onSignOut={() => signOut(auth)}
+      shop={shop}
+      attention={{ pendingProxyCount, openPriceReportCount, openBugCount, openFlagCount }}
+    >
+      {tab === 'overview' && (
+        <OverviewTab
+          players={players}
+          events={events}
+          games={games}
+          bounties={bounties}
+          flags={flags}
+          shop={shop}
+          pendingProxyCount={pendingProxyCount}
+          openPriceReportCount={openPriceReportCount}
+          openBugCount={openBugCount}
+          now={now}
+          adminUid={user.uid}
+          onSelectUid={inspectPlayer}
+          onGoTab={selectTab}
+        />
       )}
-    </div>
+
+      {tab === 'shop' && (
+        <ProxyShopTab shop={shop} orders={proxyOrders} index={index} adminUid={user.uid} onSelectUid={inspectPlayer} />
+      )}
+
+      {tab === 'prices' && <PriceOverridesTab cards={cards} index={index} reports={priceReports} adminUid={user.uid} />}
+
+      {tab === 'players' &&
+        (selectedPlayer ? (
+          <PlayerInspector
+            key={selectedPlayer.id}
+            player={selectedPlayer}
+            rank={rankMap.get(selectedPlayer.id)}
+            flags={flags}
+            adminUid={user.uid}
+            index={index}
+            now={now}
+            onClose={() => setSelectedUid(null)}
+            onSelectUid={inspectPlayer}
+          />
+        ) : (
+          <PlayersTab players={players} rankMap={rankMap} now={now} onSelectUid={inspectPlayer} />
+        ))}
+
+      {tab === 'events' && (
+        <EventsAndNotifyTab
+          activeEvent={activeEvent}
+          broadcasts={broadcasts}
+          players={players}
+          leaders={leaders}
+          index={index}
+          now={now}
+          adminUid={user.uid}
+        />
+      )}
+
+      {tab === 'bugs' && <BugReportsTab reports={generalBugReports} adminUid={user.uid} onSelectUid={inspectPlayer} />}
+
+      {tab === 'feed' && <BountyFeedTab events={events} now={now} onSelectUid={inspectPlayer} />}
+
+      {tab === 'board' && (
+        <BountyBoardTab bounties={bounties} leaders={leaders} index={index} adminUid={user.uid} onSelectUid={inspectPlayer} />
+      )}
+
+      {tab === 'games' && <GamesAndLogsTab games={games} logs={logs} adminUid={user.uid} onSelectUid={inspectPlayer} />}
+    </AdminShell>
   );
 }
