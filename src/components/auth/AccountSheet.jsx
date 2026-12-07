@@ -525,7 +525,7 @@ export default function AccountSheet({ onClose }) {
 
         <div className="grid grid-cols-2 gap-2">
           <div className="rounded-2xl bg-ink-800/80 px-3 py-3 ring-1 ring-white/5">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">Berries</p>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">Bounty</p>
             <p className="mt-0.5 text-lg font-black tabular-nums">
               <span className="text-blood-400">฿</span> {(profile?.berries ?? 0).toLocaleString()}
             </p>
