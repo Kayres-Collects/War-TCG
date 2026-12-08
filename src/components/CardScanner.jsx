@@ -625,7 +625,7 @@ export default function CardScanner({
       const glareHint = (st, res, fallback) => {
         if (res.glareRatio >= 0.18) {
           return st.evAvailable && !st.antiGlareEv
-            ? 'Heavy glare — tap -EV or tilt slightly'
+            ? 'Heavy glare — tap Anti-Glare or tilt slightly'
             : 'Glare detected — tilt slightly';
         }
         return fallback;
@@ -1140,14 +1140,14 @@ export default function CardScanner({
                 type="button"
                 onClick={toggleAntiGlareEv}
                 aria-pressed={antiGlareEv}
-                aria-label={antiGlareEv ? 'Turn off anti-glare exposure' : 'Reduce exposure for foil glare'}
-                title="Foil / Anti-Glare exposure (-EV)"
-                className={`flex items-center gap-1 rounded-full px-2.5 py-2 text-[11px] font-black ring-1 backdrop-blur transition ${
+                aria-label={antiGlareEv ? 'Turn off Anti-Glare exposure' : 'Turn on Anti-Glare exposure'}
+                title="Anti-Glare exposure"
+                className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-2 text-[11px] font-black ring-1 backdrop-blur transition ${
                   antiGlareEv ? 'bg-amber-400 text-ink-950 ring-amber-300' : 'bg-black/60 text-white ring-white/15'
                 }`}
               >
-                <SunDim className="h-4 w-4" />
-                <span>-EV</span>
+                <SunDim className="h-4 w-4 shrink-0" />
+                <span>Anti-Glare</span>
               </button>
             )}
             {torchSupported && (
