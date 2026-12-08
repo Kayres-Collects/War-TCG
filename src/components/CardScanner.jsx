@@ -37,20 +37,21 @@ import {
   descriptorDiff,
   extendScanIndexWithCustomCards,
   extractDescriptor,
+  isBlankDescriptor,
   loadScanIndex,
   matchRegion
 } from '../lib/cardScanner';
 import CardImage from './CardImage';
 
-// WCS2 thresholds: 200-dim glare-masked + Root-HOG descriptors keep random non-card scores <0.30,
-// so strong separation over #2 lets foil/glared SRs lock reliably without false positives.
-const AUTO_LOCK_SCORE = 0.72;
-const AUTO_LOCK_STRONG = 0.82;
-const AUTO_LOCK_MARGIN = 0.035;
-const MARGIN_LOCK_SCORE = 0.63;
-const MARGIN_LOCK_GAP = 0.075;
-const BULK_LOCK_SCORE = 0.7;
-const BULK_INSTANT_SCORE = 0.8;
+// WCS2 thresholds: require real score + separation over #2 so empty desks/playmats never false-lock,
+// while glare-masked SR foils with strong separation still lock smoothly.
+const AUTO_LOCK_SCORE = 0.74;
+const AUTO_LOCK_STRONG = 0.84;
+const AUTO_LOCK_MARGIN = 0.04;
+const MARGIN_LOCK_SCORE = 0.68;
+const MARGIN_LOCK_GAP = 0.085;
+const BULK_LOCK_SCORE = 0.73;
+const BULK_INSTANT_SCORE = 0.83;
 const STABILITY_DIFF = 0.095;
 const SLIDE_DETECT_DIFF = 0.16;
 const SLIDE_SETTLE_MS = 180;
@@ -65,6 +66,7 @@ function isConfidentFrame(res, minScore) {
 }
 
 // Rolling multi-frame candidate accumulator so foil glare shifting slightly across frames helps lock instead of resetting.
+// Uses unweighted raw scores and requires real per-frame separation over #2 so stationary empty backgrounds can't false-lock.
 function updateVotePool(pool, res) {
   if (pool.prevDesc && descriptorDiff(pool.prevDesc, res.desc) > VOTE_RESET_DIFF) {
     pool.map.clear();
@@ -73,28 +75,37 @@ function updateVotePool(pool, res) {
 
   for (const [id, entry] of pool.map) {
     entry.sum *= VOTE_DECAY;
-    if (entry.sum < 0.18) pool.map.delete(id);
+    if (entry.sum < 0.2) pool.map.delete(id);
   }
 
   const hits = res.top ?? [];
-  for (let i = 0; i < Math.min(3, hits.length); i++) {
-    const h = hits[i];
-    if (h.score < 0.54) continue;
-    const weight = i === 0 ? 1 : i === 1 ? 0.55 : 0.3;
-    const prev = pool.map.get(h.id);
-    if (prev) {
-      prev.sum += h.score * weight;
-      prev.frames = Math.min(8, prev.frames + (i === 0 ? 1 : 0));
-      if (h.score > prev.bestScore) prev.bestScore = h.score;
-      if (i === 0) prev.lastTop = hits;
-    } else {
-      pool.map.set(h.id, {
-        id: h.id,
-        sum: h.score * weight,
-        frames: i === 0 ? 1 : 0,
-        bestScore: h.score,
-        lastTop: hits
-      });
+  const topScore = res.best?.score ?? 0;
+  const hasRealLead = topScore >= 0.65 && (res.margin >= 0.035 || topScore >= AUTO_LOCK_STRONG);
+
+  if (hasRealLead) {
+    for (let i = 0; i < Math.min(3, hits.length); i++) {
+      const h = hits[i];
+      if (h.score < 0.62) continue;
+      const isWinner = i === 0;
+      const prev = pool.map.get(h.id);
+      if (prev) {
+        prev.sum += h.score;
+        if (isWinner) {
+          prev.frames = Math.min(8, prev.frames + 1);
+          prev.marginSum += res.margin;
+          prev.lastTop = hits;
+        }
+        if (h.score > prev.bestScore) prev.bestScore = h.score;
+      } else {
+        pool.map.set(h.id, {
+          id: h.id,
+          sum: h.score,
+          frames: isWinner ? 1 : 0,
+          marginSum: isWinner ? res.margin : 0,
+          bestScore: h.score,
+          lastTop: hits
+        });
+      }
     }
   }
 
@@ -109,11 +120,13 @@ function updateVotePool(pool, res) {
     }
   }
 
+  const avgMargin = v1 && v1.frames > 0 ? v1.marginSum / v1.frames : 0;
   const voteLock =
     Boolean(v1) &&
     v1.frames >= 3 &&
-    v1.bestScore >= 0.61 &&
-    v1.sum >= (v2?.sum ?? 0) * 1.28 + 0.16;
+    v1.bestScore >= 0.68 &&
+    avgMargin >= 0.045 &&
+    v1.sum >= (v2?.sum ?? 0) + 0.14;
 
   return { v1, v2, voteLock };
 }
@@ -641,7 +654,7 @@ export default function CardScanner({
               const bp = bulkPhaseRef.current;
 
               if (bp.phase === 'awaiting_slide') {
-                const slid = quickDesc.contrast < 13 || descriptorDiff(bp.lockedDesc, quickDesc) > SLIDE_DETECT_DIFF;
+                const slid = isBlankDescriptor(quickDesc) || descriptorDiff(bp.lockedDesc, quickDesc) > SLIDE_DETECT_DIFF;
                 if (slid) {
                   bulkPhaseRef.current = { phase: 'settling', lockedDesc: null, armAt: Date.now() + SLIDE_SETTLE_MS };
                   lastFrameDescRef.current = quickDesc;
@@ -662,11 +675,15 @@ export default function CardScanner({
                 return;
               }
 
-              if (quickDesc.contrast < 13) {
+              if (isBlankDescriptor(quickDesc)) {
                 lastFrameDescRef.current = null;
                 clearVoting();
                 setLiveScore(0);
-                setHint('Slide a card under the frame');
+                setHint(
+                  quickDesc.glareRatio > 0.62
+                    ? glareHint(st, quickDesc, 'Slide a card under the frame')
+                    : 'Slide a card under the frame'
+                );
                 timer = setTimeout(tick, 85);
                 return;
               }
@@ -688,7 +705,11 @@ export default function CardScanner({
               if (res.isBlank || !res.best) {
                 setLiveScore(0);
                 clearVoting();
-                setHint('Slide a card under the frame');
+                setHint(
+                  res.glareRatio > 0.62
+                    ? glareHint(st, res, 'Slide a card under the frame')
+                    : 'Slide a card under the frame'
+                );
               } else {
                 setLiveScore(res.best.score);
                 const strongMargin = res.margin >= AUTO_LOCK_MARGIN || res.best.score >= AUTO_LOCK_STRONG;
@@ -717,7 +738,7 @@ export default function CardScanner({
                   setHint(
                     v1 && v1.frames >= 2
                       ? 'Locking through foil…'
-                      : glareHint(st, res, res.best.score >= 0.56 ? 'Adjust lighting or center card' : 'Slide a card under the frame')
+                      : glareHint(st, res, res.best.score >= 0.6 ? 'Adjust lighting or center card' : 'Slide a card under the frame')
                   );
                 }
               }
@@ -728,7 +749,11 @@ export default function CardScanner({
               if (res.isBlank || !res.best) {
                 setLiveScore(0);
                 clearVoting();
-                setHint('Align a card inside the frame');
+                setHint(
+                  res.glareRatio > 0.62
+                    ? glareHint(st, res, 'Align a card inside the frame')
+                    : 'Align a card inside the frame'
+                );
               } else {
                 setLiveScore(res.best.score);
                 const confident = isConfidentFrame(res, AUTO_LOCK_SCORE);

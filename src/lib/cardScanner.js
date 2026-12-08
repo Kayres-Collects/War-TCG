@@ -268,6 +268,7 @@ export function extractDescriptorFromPixels(pixels, stride = 4) {
   // Multiplying magnitude by neighbor non-glare weight suppresses fake sharp edges around glare blobs.
   const hogRaw = new Float32Array(HOG_LEN);
   const INV_PI_4 = 4 / Math.PI;
+  let edgeSum = 0;
   for (let y = 1; y < SH - 1; y++) {
     const row = y * SW;
     const cellRow = (y >> 3) * CW;
@@ -276,6 +277,7 @@ export function extractDescriptorFromPixels(pixels, stride = 4) {
       const gx = logY[idx + 1] - logY[idx - 1];
       const gy = logY[idx + SW] - logY[idx - SW];
       let mag = Math.hypot(gx, gy);
+      edgeSum += mag;
       if (mag < 1e-4) continue;
       if (!softenMask) {
         const mw = Math.min(pixW[idx], pixW[idx - 1], pixW[idx + 1], pixW[idx - SW], pixW[idx + SW]);
@@ -293,6 +295,7 @@ export function extractDescriptorFromPixels(pixels, stride = 4) {
       hogRaw[base + b1] += mag * frac;
     }
   }
+  const meanEdge = edgeSum / ((SW - 2) * (SH - 2));
 
   for (let c = 0; c < CHROMA_LEN; c++) {
     const base = c * HOG_BINS;
@@ -321,6 +324,7 @@ export function extractDescriptorFromPixels(pixels, stride = 4) {
     wC,
     wHOG,
     glareRatio,
+    meanEdge,
     contrast: yNorm.std
   };
 }
@@ -360,7 +364,16 @@ function channelWeights(glareRatio) {
   };
 }
 
-// Score one descriptor against the full card index (Stage-1 fast scan + Stage-2 exact masked Pearson rerank).
+// Reject smooth empty surfaces (blank desk, mat, wall, hand) and frames overwhelmingly washed out by glare.
+export function isBlankDescriptor(desc) {
+  if (!desc) return true;
+  if (desc.contrast < 15) return true;
+  if (desc.meanEdge < 0.085) return true;
+  if (desc.glareRatio > 0.62) return true;
+  return false;
+}
+
+// Score one descriptor against the full card index (Stage-1 fast scan + Stage-2 masked Pearson & channel-agreement rerank).
 export function scoreDescriptor(index, desc, topK = 6) {
   const { count, ids, vecs, invY, invRG, invBY, invHOG } = index;
   const qY = desc.y;
@@ -412,27 +425,42 @@ export function scoreDescriptor(index, desc, topK = 6) {
     }
   }
 
-  // Stage 2: Exact masked Pearson rerank over top candidates whenever glare is detected (recovers clean-region score).
+  // Stage 2: Masked Pearson rerank + luma/edge agreement check over top candidates.
+  // Empty backgrounds (wood grain, playmats, lights, hands) often match only 1 channel while failing the other.
   const reranked = [];
   const useMaskedRerank = desc.glareRatio > 0.025;
   for (let j = 0; j < k1; j++) {
     const idx = topIdx[j];
     if (idx < 0) continue;
+    const base = idx * DIM;
+    let pY;
+    let pHOG;
     let finalScore = topScores[j];
+
     if (useMaskedRerank) {
-      const base = idx * DIM;
-      const pY = weightedPearson(desc.lumaRaw, desc.wY, vecs, base, LUMA_LEN);
+      pY = weightedPearson(desc.lumaRaw, desc.wY, vecs, base, LUMA_LEN);
       const pRG = weightedPearson(desc.rgRaw, desc.wC, vecs, base + RG_OFF, CHROMA_LEN);
       const pBY = weightedPearson(desc.byRaw, desc.wC, vecs, base + BY_OFF, CHROMA_LEN);
-      const pHOG = weightedPearson(desc.hogRaw, desc.wHOG, vecs, base + HOG_OFF, HOG_LEN);
+      pHOG = weightedPearson(desc.hogRaw, desc.wHOG, vecs, base + HOG_OFF, HOG_LEN);
       finalScore = pY * wY + pRG * wRG + pBY * wBY + pHOG * wHOG;
+    } else {
+      let dY = 0;
+      for (let k = 0; k < LUMA_LEN; k++) dY += qY[k] * vecs[base + k];
+      pY = dY * invY[idx];
+      let dH = 0;
+      const hogBase = base + HOG_OFF;
+      for (let k = 0; k < HOG_LEN; k++) dH += qHOG[k] * vecs[hogBase + k];
+      pHOG = dH * invHOG[idx];
+    }
+
+    // Penalize single-channel fluke matches where brightness OR printed ink edges strongly disagree.
+    if (pY < 0.36 || pHOG < 0.44) {
+      finalScore *= 0.78;
     }
     reranked.push({ id: ids[idx], score: finalScore });
   }
 
-  if (useMaskedRerank) {
-    reranked.sort((a, b) => b.score - a.score);
-  }
+  reranked.sort((a, b) => b.score - a.score);
   return reranked.slice(0, topK);
 }
 
@@ -449,8 +477,8 @@ export function matchRegion(index, source, rect, { insets = [0.05, 0.09, 0.015],
     const sh = rect.h * (1 - inset * 2);
     const desc = extractDescriptor(source, sx, sy, sw, sh);
     if (i === 0) primaryDesc = desc;
-    // Skip near-uniform/blank scenes (tabletop, covered camera)
-    if (desc.contrast < 12) continue;
+    // Skip blank/smooth/washed-out scenes (empty desk, playmat, ceiling light, covered camera)
+    if (isBlankDescriptor(desc)) continue;
 
     const hits = scoreDescriptor(index, desc, topK);
     for (const h of hits) {
@@ -474,7 +502,7 @@ export function matchRegion(index, source, rect, { insets = [0.05, 0.09, 0.015],
     margin,
     desc: primaryDesc,
     glareRatio: primaryDesc?.glareRatio ?? 0,
-    isBlank: !primaryDesc || primaryDesc.contrast < 12
+    isBlank: isBlankDescriptor(primaryDesc)
   };
 }
 
