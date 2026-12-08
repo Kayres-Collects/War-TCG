@@ -346,7 +346,7 @@ function Lobby({ code, game, players, me, myName, isHost, index, accountMovies, 
               setBusy(false);
             }
           }}
-          className="w-full -skew-x-6 rounded-3xl border-4 border-blood-400/30 bg-gradient-to-br from-blood-600 to-orange-600 py-5 text-3xl font-black uppercase italic tracking-wide shadow-[0_0_30px_rgba(220,38,38,0.5)] transition active:scale-[0.98] disabled:opacity-40 disabled:grayscale"
+          className="w-full -skew-x-6 rounded-3xl border-4 border-blood-400/30 bg-gradient-to-br from-blood-500 to-blood-700 py-5 text-3xl font-black uppercase italic tracking-wide shadow-[0_0_30px_color-mix(in_srgb,var(--color-blood-600)_50%,transparent)] transition active:scale-[0.98] disabled:opacity-40 disabled:grayscale"
         >
           <span className="inline-block skew-x-6">{busy ? 'Starting…' : s.mode === 'movie' ? 'Start movie night 🎬' : s.mode === 'lgs' ? 'Start match' : 'Start tournament'}</span>
         </button>

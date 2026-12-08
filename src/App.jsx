@@ -66,7 +66,7 @@ function Logo() {
         width={40}
         height={40}
         fetchPriority="high"
-        className="h-10 w-10 object-contain drop-shadow-[0_4px_14px_rgba(239,43,45,0.45)]"
+        className="h-10 w-10 object-contain drop-shadow-[0_4px_14px_color-mix(in_srgb,var(--color-blood-500)_45%,transparent)]"
       />
       <h1 className="text-[17px] font-black leading-none tracking-tight">
         WAR <span className="text-blood-500">TCG</span>

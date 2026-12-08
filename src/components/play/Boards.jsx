@@ -81,7 +81,7 @@ export function BracketBoard({ st, game, names, ...rest }) {
   const groups = game.settings.doubleElim
     ? [
         ['Winners bracket', 'text-zinc-300', cur.matches.filter((m) => m.bracket === 'Winners')],
-        ['Losers bracket', 'text-blood-400 drop-shadow-[0_0_8px_rgba(239,68,68,0.5)]', cur.matches.filter((m) => m.bracket === 'Losers')],
+        ['Losers bracket', 'text-blood-400 drop-shadow-[0_0_8px_color-mix(in_srgb,var(--color-blood-500)_50%,transparent)]', cur.matches.filter((m) => m.bracket === 'Losers')],
         [null, '', cur.matches.filter((m) => m.bracket !== 'Winners' && m.bracket !== 'Losers')]
       ]
     : [[null, '', cur.matches]];

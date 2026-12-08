@@ -29,7 +29,7 @@ export default function UsernameScreen() {
         <img
           src={`${import.meta.env.BASE_URL}logo.webp`}
           alt=""
-          className="mx-auto h-16 w-16 object-contain drop-shadow-[0_8px_30px_rgba(239,43,45,0.55)]"
+          className="mx-auto h-16 w-16 object-contain drop-shadow-[0_8px_30px_color-mix(in_srgb,var(--color-blood-500)_55%,transparent)]"
         />
         <h1 className="mt-4 text-center text-2xl font-black tracking-tight">Pick your pirate name</h1>
         <p className="mt-1 text-center text-sm text-zinc-400">

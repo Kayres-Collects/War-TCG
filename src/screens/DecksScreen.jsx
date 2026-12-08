@@ -67,7 +67,7 @@ export default function DecksScreen({ decksApi, onOpen }) {
     return (
       <div className="mt-6 lg:mx-auto lg:max-w-lg animate-rise overflow-hidden rounded-3xl bg-ink-850 ring-1 ring-white/10">
         <div className="relative px-6 py-10 text-center">
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_80%_at_50%_0%,rgba(239,43,45,0.25),transparent)]" />
+          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_80%_at_50%_0%,color-mix(in_srgb,var(--color-blood-500)_25%,transparent),transparent)]" />
           <div className="relative mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-blood-500 to-blood-700 shadow-xl shadow-blood-600/30">
             <Layers className="h-7 w-7 text-white" />
           </div>

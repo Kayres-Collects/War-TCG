@@ -149,7 +149,9 @@ export default function Sheet({ label, onClose, children, glow = true, accent = 
         className={`relative w-full ${SIZE_CLS[size] ?? SIZE_CLS.md} max-h-[92dvh] lg:max-h-[86dvh] overflow-y-auto overscroll-contain no-scrollbar rounded-t-[28px] sm:rounded-[28px] bg-ink-900 ring-1 ring-white/10 ${
           dragging ? '' : 'transition-transform duration-200 ease-in'
         } ${
-          blue ? 'shadow-[0_-20px_60px_-10px_rgba(37,99,235,0.35)]' : 'shadow-[0_-20px_60px_-10px_rgba(200,20,28,0.35)]'
+          blue
+            ? 'shadow-[0_-20px_60px_-10px_rgba(37,99,235,0.35)]'
+            : 'shadow-[0_-20px_60px_-10px_color-mix(in_srgb,var(--color-blood-600)_35%,transparent)]'
         } ${
           closing ? 'translate-y-full sm:translate-y-8' : entered ? '' : 'animate-sheet-up'
         }`}
@@ -159,7 +161,7 @@ export default function Sheet({ label, onClose, children, glow = true, accent = 
             className={`pointer-events-none absolute inset-x-0 top-0 h-72 ${
               blue
                 ? 'bg-[radial-gradient(70%_100%_at_50%_0%,rgba(56,189,248,0.3),transparent_70%)]'
-                : 'bg-[radial-gradient(70%_100%_at_50%_0%,rgba(239,43,45,0.35),transparent_70%)]'
+                : 'bg-[radial-gradient(70%_100%_at_50%_0%,color-mix(in_srgb,var(--color-blood-500)_35%,transparent),transparent_70%)]'
             }`}
           />
         )}

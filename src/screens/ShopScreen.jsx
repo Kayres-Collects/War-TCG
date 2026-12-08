@@ -269,7 +269,7 @@ export default function ShopScreen({ onBack }) {
 
       {/* Storefront Hero Banner */}
       <section className="relative overflow-hidden rounded-3xl bg-ink-850 p-5 lg:p-6 ring-1 ring-white/10">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(70%_90%_at_90%_0%,rgba(239,43,45,0.22),transparent_65%)]" />
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(70%_90%_at_90%_0%,color-mix(in_srgb,var(--color-blood-500)_22%,transparent),transparent_65%)]" />
         <div className="relative flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button

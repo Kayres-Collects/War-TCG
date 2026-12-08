@@ -75,7 +75,7 @@ export default function WelcomeScreen({ invite = null }) {
               alt=""
               width={80}
               height={80}
-              className="mx-auto h-20 w-20 lg:mx-0 lg:h-16 lg:w-16 object-contain drop-shadow-[0_8px_30px_rgba(239,43,45,0.55)]"
+              className="mx-auto h-20 w-20 lg:mx-0 lg:h-16 lg:w-16 object-contain drop-shadow-[0_8px_30px_color-mix(in_srgb,var(--color-blood-500)_55%,transparent)]"
             />
             <div>
               <h1 className="mt-3 lg:mt-0 text-4xl lg:text-5xl font-black tracking-tight">

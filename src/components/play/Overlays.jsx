@@ -49,11 +49,11 @@ export function TearOverlay({ items, index, onDone }) {
     <div className="fixed inset-0 z-[75] flex flex-col items-center justify-center bg-black/95 px-6 animate-fade-in" onClick={onDone} role="dialog" aria-label="Leader eliminated">
       <div className={`pointer-events-none absolute inset-0 bg-blood-600 transition-opacity duration-300 ${phase === 'tear' ? 'opacity-20' : 'opacity-0'}`} />
       <p className="text-xs font-black uppercase tracking-[0.5em] text-white">{item.title}</p>
-      <h2 className="mb-8 text-5xl font-black uppercase italic tracking-wider text-blood-500 drop-shadow-[0_0_30px_rgba(239,68,68,0.8)]">
+      <h2 className="mb-8 text-5xl font-black uppercase italic tracking-wider text-blood-500 drop-shadow-[0_0_30px_color-mix(in_srgb,var(--color-blood-500)_80%,transparent)]">
         {items.length > 1 ? `${i + 1} of ${items.length}` : 'Eliminated'}
       </h2>
       <div className={`relative aspect-[63/88] w-[62vw] max-w-64 ${phase === 'shake' ? 'animate-shake' : ''}`}>
-        <div className="absolute inset-0 rounded-2xl shadow-[0_0_80px_rgba(239,68,68,0.5)]" />
+        <div className="absolute inset-0 rounded-2xl shadow-[0_0_80px_color-mix(in_srgb,var(--color-blood-500)_50%,transparent)]" />
         {half('l')}
         {half('r')}
       </div>
@@ -74,7 +74,7 @@ export function DethronedOverlay({ onDone }) {
   }, [onDone]);
   return (
     <div className="pointer-events-none fixed inset-0 z-[75] flex items-center justify-center bg-black/90 backdrop-blur animate-overlay-out">
-      <h2 className="-skew-x-12 animate-pulse text-7xl font-black italic tracking-wider text-blood-500 drop-shadow-[0_0_60px_rgba(239,68,68,1)] [animation-duration:0.15s]">DETHRONED!</h2>
+      <h2 className="-skew-x-12 animate-pulse text-7xl font-black italic tracking-wider text-blood-500 drop-shadow-[0_0_60px_var(--color-blood-500)] [animation-duration:0.15s]">DETHRONED!</h2>
     </div>
   );
 }
