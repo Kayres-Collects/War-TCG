@@ -7,7 +7,9 @@ import { captureShareFromUrl } from './share/pendingShare'
 import { captureDeckShareFromUrl } from './share/pendingDeckShare'
 import { captureFriendFromUrl } from './share/pendingFriend'
 import { captureGameFromUrl } from './play/pendingGame'
+import { initTheme } from './lib/themes'
 
+initTheme()
 captureShareFromUrl()
 captureDeckShareFromUrl()
 captureFriendFromUrl()

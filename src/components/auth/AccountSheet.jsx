@@ -4,11 +4,13 @@ import {
   AlertTriangle,
   Bug,
   Camera,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Loader2,
   LogOut,
+  Palette,
   ScrollText,
   Send,
   Trash2,
@@ -28,6 +30,7 @@ import { BUG_CATEGORIES, BUG_STATUS, deleteBugReport, submitBugReport } from '..
 import { tsToMs } from '../../lib/bounty';
 import { timeAgo } from '../../lib/share';
 import { APP_VERSION, CHANGELOG } from '../../lib/changelog';
+import { useTheme } from '../../lib/themes';
 
 const TAG_STYLE = {
   New: 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30',
@@ -36,6 +39,100 @@ const TAG_STYLE = {
 };
 
 const CAT_LABEL = Object.fromEntries(BUG_CATEGORIES.map((c) => [c.id, c.label]));
+
+function ThemesView({ onBack }) {
+  const { themeId, theme, themes, setTheme } = useTheme();
+
+  return (
+    <div className="space-y-4 pt-1">
+      <button
+        type="button"
+        onClick={onBack}
+        className="inline-flex items-center gap-1 rounded-full py-1 pr-2 text-xs font-bold text-zinc-400 hover:text-zinc-200 transition"
+      >
+        <ChevronLeft className="h-4 w-4" /> Back to account
+      </button>
+
+      <div>
+        <h2 className="flex items-center gap-2 text-2xl font-black tracking-tight text-white">
+          <Palette className="h-6 w-6 text-blood-400" /> Themes
+        </h2>
+        <p className="mt-0.5 text-xs text-zinc-400">
+          Switch the app color scheme across buttons, tabs, highlights, and backgrounds. Saved on this device.
+        </p>
+      </div>
+
+      {/* Live preview strip */}
+      <div className="flex items-center justify-between gap-3 rounded-2xl bg-ink-850/90 p-3.5 ring-1 ring-blood-500/35">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span
+            className="h-9 w-9 shrink-0 rounded-xl shadow-md ring-1 ring-white/20"
+            style={{ background: `linear-gradient(135deg, ${theme.swatches[0]}, ${theme.swatches[1]}, ${theme.swatches[2]})` }}
+          />
+          <div className="min-w-0">
+            <p className="truncate text-sm font-black text-white">{theme.name}</p>
+            <p className="truncate text-[11px] font-semibold text-blood-300">{theme.subtitle}</p>
+          </div>
+        </div>
+        <span className="shrink-0 rounded-xl bg-gradient-to-b from-blood-500 to-blood-600 px-3 py-1.5 text-xs font-black text-white shadow-md shadow-blood-600/35 ring-1 ring-white/15">
+          Active
+        </span>
+      </div>
+
+      <div className="grid grid-cols-2 gap-2.5">
+        {themes.map((t) => {
+          const active = t.id === themeId;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTheme(t.id)}
+              aria-pressed={active}
+              className={`group relative flex flex-col gap-2.5 rounded-2xl p-3.5 text-left ring-1 transition duration-200 active:scale-[0.98] ${
+                active
+                  ? 'bg-blood-500/12 ring-2 ring-blood-400 shadow-lg shadow-blood-600/20'
+                  : 'bg-ink-850/90 ring-white/10 hover:bg-ink-800 hover:ring-white/20'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center -space-x-1.5">
+                  {t.swatches.map((hex, i) => (
+                    <span
+                      key={i}
+                      className="h-6 w-6 rounded-full ring-2 ring-ink-900 shadow-sm"
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+                {active && (
+                  <span className="grid h-5 w-5 place-items-center rounded-full bg-blood-500 text-white shadow">
+                    <Check className="h-3 w-3" strokeWidth={3} />
+                  </span>
+                )}
+              </div>
+
+              <div className="min-w-0">
+                <p className="truncate text-sm font-black text-white">{t.name}</p>
+                <p className="truncate text-[11px] text-zinc-400">{t.subtitle}</p>
+              </div>
+
+              <div
+                className="flex items-center justify-between rounded-xl px-2.5 py-1.5 ring-1 ring-white/10"
+                style={{ backgroundColor: t.surface }}
+              >
+                <span className="h-2 w-10 rounded-full bg-white/15" />
+                <span
+                  className="h-2.5 w-6 rounded-full"
+                  style={{ background: `linear-gradient(90deg, ${t.swatches[0]}, ${t.swatches[1]})` }}
+                />
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 function ReportBugView({ uid, username, onBack }) {
   const [category, setCategory] = useState('other');
@@ -201,9 +298,10 @@ function ReportBugView({ uid, username, onBack }) {
 export default function AccountSheet({ onClose }) {
   const { user, profile, signOut, updateAvatar, deleteAccount } = useAuth();
   const { friends, incoming } = useFriends();
+  const { theme } = useTheme();
   const fileRef = useRef(null);
 
-  const [view, setView] = useState('main'); // 'main' | 'friends' | 'crop' | 'changelog' | 'bug' | 'delete'
+  const [view, setView] = useState('main'); // 'main' | 'friends' | 'themes' | 'crop' | 'changelog' | 'bug' | 'delete'
   const [busy, setBusy] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState('');
@@ -296,6 +394,15 @@ export default function AccountSheet({ onClose }) {
       <Sheet label="Friends" onClose={onClose} size="lg">
         {fileInput}
         <FriendsView onBack={() => setView('main')} />
+      </Sheet>
+    );
+  }
+
+  if (view === 'themes') {
+    return (
+      <Sheet label="Themes" onClose={onClose} size="lg">
+        {fileInput}
+        <ThemesView onBack={() => setView('main')} />
       </Sheet>
     );
   }
@@ -568,6 +675,26 @@ export default function AccountSheet({ onClose }) {
         </button>
 
         <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => setView('themes')}
+            className="flex w-full items-center gap-3 rounded-2xl bg-ink-850/90 px-4 py-3.5 text-left ring-1 ring-white/10 transition hover:bg-ink-800 active:scale-[0.98]"
+          >
+            <Palette className="h-4 w-4 shrink-0 text-blood-400" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-bold text-white">Themes</span>
+              <span className="block text-xs text-zinc-400">Switch app color scheme</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-ink-800 px-2.5 py-0.5 text-[11px] font-black text-zinc-200 ring-1 ring-white/10">
+              <span
+                className="h-2.5 w-2.5 rounded-full"
+                style={{ background: `linear-gradient(135deg, ${theme.swatches[0]}, ${theme.swatches[1]})` }}
+              />
+              {theme.name}
+            </span>
+            <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
+          </button>
+
           <button
             type="button"
             onClick={() => setView('changelog')}

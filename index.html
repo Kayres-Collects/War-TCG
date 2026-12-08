@@ -15,6 +15,12 @@
     <link rel="preconnect" href="https://wsrv.nl" />
     <link rel="preload" href="/data/cards.json" as="fetch" type="application/json" crossorigin="anonymous" />
     <title>War TCG</title>
+    <script>
+      try {
+        var t = localStorage.getItem('war-tcg:theme');
+        if (t && t !== 'crimson') document.documentElement.setAttribute('data-theme', t);
+      } catch (e) {}
+    </script>
   </head>
   <body>
     <div id="root"></div>
