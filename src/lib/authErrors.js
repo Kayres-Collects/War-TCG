@@ -14,6 +14,8 @@ const MESSAGES = {
   'auth/requires-recent-login': 'For security, please verify your sign-in and try again.',
   'username/taken': 'That username is taken. Try another.',
   'username/invalid': 'Usernames are 3–20 letters, numbers, or underscores.',
+  'username/cooldown': 'You can only change your screen name once every 24 hours.',
+  'username/unchanged': 'That is already your current screen name.',
   'firebase/not-configured': 'Accounts aren’t connected yet. Add your Firebase config to .env.local.'
 };
 

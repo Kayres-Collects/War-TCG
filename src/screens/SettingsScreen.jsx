@@ -1,20 +1,49 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Archive,
+  AtSign,
+  Camera,
   Check,
+  CheckCircle2,
+  Clock,
   DollarSign,
+  KeyRound,
+  Loader2,
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
   Settings,
+  User,
   X
 } from 'lucide-react';
+import { useAuth } from '../auth/context';
+import { useUsernameCheck } from '../auth/useUsernameCheck';
+import Avatar from '../components/auth/Avatar';
+import AvatarCropEditor from '../components/auth/AvatarCropEditor';
+import { ErrorNote, Field, PasswordInput, PrimaryButton, TextInput, UsernameHint } from '../components/auth/fields';
 import { useBackClose } from '../hooks/useBackClose';
+import { useNow } from '../hooks/useNow';
+import { friendlyAuthError } from '../lib/authErrors';
+import { compressAvatarFile, loadAvatarPreview } from '../lib/avatar';
 import { PRICE_MODES, useSettings } from '../lib/settings';
 import { getThemeLogoSrc, useTheme } from '../lib/themes';
 
+const USERNAME_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
 const SETTING_GROUPS = [
+  {
+    label: 'Account',
+    items: [
+      {
+        id: 'account',
+        label: 'Account',
+        hint: 'Photo, screen name & password',
+        description: 'Manage your profile picture, screen name (changeable once every 24 hours), and password.',
+        icon: User
+      }
+    ]
+  },
   {
     label: 'General',
     items: [
@@ -37,6 +66,15 @@ const SETTING_GROUPS = [
 ];
 
 const ALL_ITEMS = SETTING_GROUPS.flatMap((g) => g.items);
+
+function formatCooldown(ms) {
+  const totalMins = Math.max(1, Math.ceil(ms / 60_000));
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (hrs <= 0) return `${mins}m`;
+  if (mins === 0) return `${hrs}h`;
+  return `${hrs}h ${mins}m`;
+}
 
 function PriceModeSwitch({ value, onChange, ariaLabel }) {
   return (
@@ -67,6 +105,409 @@ function PriceModeSwitch({ value, onChange, ariaLabel }) {
   );
 }
 
+function AccountSection() {
+  const { user, profile, updateAvatar, changeUsername, changePassword, resetPassword } = useAuth();
+  const now = useNow(30_000);
+
+  // ---- Profile photo ----
+  const fileRef = useRef(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const [cropPreview, setCropPreview] = useState(null);
+
+  useEffect(() => {
+    return () => cropPreview?.revoke?.();
+  }, [cropPreview]);
+
+  const onFilePick = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setPhotoError('');
+    try {
+      const next = await loadAvatarPreview(file);
+      setCropPreview(next);
+    } catch (err) {
+      setPhotoError(friendlyAuthError(err));
+    }
+  };
+
+  const saveCroppedPhoto = async (crop) => {
+    if (!cropPreview?.file) return;
+    setPhotoBusy(true);
+    setPhotoError('');
+    try {
+      const dataUrl = await compressAvatarFile(cropPreview.file, crop);
+      await updateAvatar(dataUrl);
+      setCropPreview(null);
+    } catch (err) {
+      setPhotoError(friendlyAuthError(err));
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const removePhoto = async () => {
+    setPhotoBusy(true);
+    setPhotoError('');
+    try {
+      await updateAvatar(null);
+    } catch (err) {
+      setPhotoError(friendlyAuthError(err));
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  // ---- Screen name (once every 24 hours) ----
+  const currentUsername = profile?.username ?? '';
+  const [nameDraft, setNameDraft] = useState(null);
+  const [nameBusy, setNameBusy] = useState(false);
+  const [nameError, setNameError] = useState('');
+  const [nameSaved, setNameSaved] = useState(false);
+
+  const nameInput = nameDraft ?? currentUsername;
+  const trimmedName = nameInput.trim();
+  const isSameExact = trimmedName === currentUsername;
+  const isCaseOnlyChange = !isSameExact && trimmedName.toLowerCase() === currentUsername.toLowerCase();
+  const checkStatus = useUsernameCheck(isSameExact || isCaseOnlyChange ? '' : trimmedName);
+
+  const lastChangedMs = profile?.usernameChangedAt?.toMillis?.() ?? 0;
+  const remainingCooldownMs = lastChangedMs ? Math.max(0, lastChangedMs + USERNAME_COOLDOWN_MS - now) : 0;
+  const onCooldown = remainingCooldownMs > 0;
+  const canSaveName =
+    !onCooldown &&
+    !nameBusy &&
+    !isSameExact &&
+    trimmedName.length >= 3 &&
+    (isCaseOnlyChange || checkStatus === 'available');
+
+  const onSaveUsername = async (e) => {
+    e.preventDefault();
+    if (!canSaveName) return;
+    setNameBusy(true);
+    setNameError('');
+    setNameSaved(false);
+    try {
+      await changeUsername(trimmedName);
+      setNameDraft(null);
+      setNameSaved(true);
+    } catch (err) {
+      setNameError(friendlyAuthError(err));
+    } finally {
+      setNameBusy(false);
+    }
+  };
+
+  // ---- Password ----
+  const providers = (user?.providerData ?? []).map((p) => p.providerId);
+  const hasPassword = providers.includes('password');
+  const hasGoogle = providers.includes('google.com');
+
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwError, setPwError] = useState('');
+  const [pwSaved, setPwSaved] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
+
+  const passwordsMatch = newPassword.length >= 6 && newPassword === confirmPassword;
+  const canSavePassword = hasPassword && !pwBusy && currentPassword.length > 0 && passwordsMatch;
+
+  const onSavePassword = async (e) => {
+    e.preventDefault();
+    if (!canSavePassword) return;
+    setPwBusy(true);
+    setPwError('');
+    setPwSaved(false);
+    try {
+      await changePassword({ currentPassword, newPassword });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPwSaved(true);
+    } catch (err) {
+      setPwError(friendlyAuthError(err));
+    } finally {
+      setPwBusy(false);
+    }
+  };
+
+  const onSendReset = async () => {
+    if (!user?.email) return;
+    setPwError('');
+    setResetSent(false);
+    try {
+      await resetPassword(user.email);
+      setResetSent(true);
+    } catch (err) {
+      setPwError(friendlyAuthError(err));
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onFilePick} />
+
+      {/* Profile Photo Card */}
+      <section className="rounded-3xl bg-ink-850/95 p-5 ring-1 ring-white/10 space-y-4">
+        <div className="flex items-start gap-3">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-blood-500/15 text-blood-300 ring-1 ring-blood-500/30">
+            <Camera className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-base font-black tracking-tight text-white">Profile Photo</h2>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              Shown next to your name in tournaments, friends, and shared inventories.
+            </p>
+          </div>
+        </div>
+
+        {cropPreview ? (
+          <div className="rounded-2xl bg-ink-900/90 p-4 ring-1 ring-white/10">
+            <AvatarCropEditor
+              key={cropPreview.url}
+              preview={cropPreview}
+              busy={photoBusy}
+              error={photoError}
+              onCancel={() => {
+                setCropPreview(null);
+                setPhotoError('');
+              }}
+              onPickAnother={() => fileRef.current?.click()}
+              onSave={saveCroppedPhoto}
+            />
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-4 border-t border-white/5 pt-4">
+            <button
+              type="button"
+              disabled={photoBusy}
+              onClick={() => fileRef.current?.click()}
+              aria-label="Change profile photo"
+              className="group relative shrink-0 rounded-full transition active:scale-95 disabled:opacity-70"
+            >
+              <Avatar profile={profile} size="lg" />
+              <span className="absolute -bottom-0.5 -right-0.5 grid h-7 w-7 place-items-center rounded-full bg-blood-500 text-white shadow-lg ring-2 ring-ink-900 transition group-hover:bg-blood-400">
+                {photoBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
+              </span>
+            </button>
+
+            <div className="min-w-0 flex-1 space-y-2">
+              <div>
+                <p className="truncate text-sm font-black text-white">{currentUsername || 'Player'}</p>
+                <p className="truncate text-xs text-zinc-400">{user?.email}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={photoBusy}
+                  onClick={() => fileRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-ink-800 px-3.5 py-2 text-xs font-bold text-zinc-100 ring-1 ring-white/10 transition hover:bg-ink-700 active:scale-95 disabled:opacity-50"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  {profile?.photoURL ? 'Change photo' : 'Add photo'}
+                </button>
+                {profile?.photoURL && (
+                  <button
+                    type="button"
+                    disabled={photoBusy}
+                    onClick={removePhoto}
+                    className="rounded-xl bg-ink-900/90 px-3.5 py-2 text-xs font-bold text-zinc-400 ring-1 ring-white/10 transition hover:text-zinc-200 active:scale-95 disabled:opacity-50"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+              {photoError && <p className="text-xs text-blood-300">{photoError}</p>}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Screen Name Card (once per 24h) */}
+      <section className="rounded-3xl bg-ink-850/95 p-5 ring-1 ring-white/10 space-y-4">
+        <div className="flex items-start gap-3">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-sky-500/15 text-sky-400 ring-1 ring-sky-500/30">
+            <AtSign className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-base font-black tracking-tight text-white">Screen Name</h2>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              Your public pirate name. You can change your screen name once every 24 hours.
+            </p>
+          </div>
+        </div>
+
+        {onCooldown && (
+          <div className="flex items-center gap-2.5 rounded-2xl bg-amber-400/10 px-3.5 py-2.5 text-xs font-semibold text-amber-200 ring-1 ring-amber-400/25">
+            <Clock className="h-4 w-4 shrink-0 text-amber-300" />
+            <span>
+              You recently changed your screen name. You can change it again in{' '}
+              <strong className="font-black text-white">{formatCooldown(remainingCooldownMs)}</strong>.
+            </span>
+          </div>
+        )}
+
+        <form onSubmit={onSaveUsername} className="space-y-3 border-t border-white/5 pt-4" noValidate>
+          <Field
+            label="Screen name"
+            hint={
+              isSameExact ? (
+                <span className="text-xs text-zinc-500">Current screen name</span>
+              ) : isCaseOnlyChange ? (
+                <span className="text-xs text-emerald-400">Capitalization update ready</span>
+              ) : (
+                <UsernameHint status={checkStatus} />
+              )
+            }
+          >
+            <TextInput
+              value={nameInput}
+              disabled={onCooldown || nameBusy}
+              onChange={(e) => {
+                setNameDraft(e.target.value);
+                setNameError('');
+                setNameSaved(false);
+              }}
+              placeholder={currentUsername || 'StrawHatKing'}
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              maxLength={20}
+            />
+          </Field>
+
+          <ErrorNote>{nameError}</ErrorNote>
+
+          {nameSaved && (
+            <div className="flex items-center gap-2 rounded-2xl bg-emerald-500/10 px-3.5 py-2.5 text-xs font-bold text-emerald-300 ring-1 ring-emerald-500/30">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              Screen name updated! Next change available in 24 hours.
+            </div>
+          )}
+
+          <PrimaryButton type="submit" disabled={!canSaveName} loading={nameBusy}>
+            Save screen name
+          </PrimaryButton>
+        </form>
+      </section>
+
+      {/* Password Card */}
+      <section className="rounded-3xl bg-ink-850/95 p-5 ring-1 ring-white/10 space-y-4">
+        <div className="flex items-start gap-3">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/30">
+            <KeyRound className="h-5 w-5" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-base font-black tracking-tight text-white">Password</h2>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              {hasPassword
+                ? 'Update the password used to sign in with your email address.'
+                : 'Manage how you sign in to War TCG.'}
+            </p>
+          </div>
+        </div>
+
+        {hasPassword ? (
+          <form onSubmit={onSavePassword} className="space-y-3 border-t border-white/5 pt-4" noValidate>
+            <Field label="Current password">
+              <PasswordInput
+                value={currentPassword}
+                onChange={(e) => {
+                  setCurrentPassword(e.target.value);
+                  setPwError('');
+                  setPwSaved(false);
+                }}
+                placeholder="Enter current password"
+                autoComplete="current-password"
+              />
+            </Field>
+
+            <Field
+              label="New password"
+              hint={
+                newPassword && newPassword.length < 6 ? (
+                  <span className="text-xs text-amber-300">At least 6 characters</span>
+                ) : null
+              }
+            >
+              <PasswordInput
+                value={newPassword}
+                onChange={(e) => {
+                  setNewPassword(e.target.value);
+                  setPwError('');
+                  setPwSaved(false);
+                }}
+                placeholder="At least 6 characters"
+                autoComplete="new-password"
+              />
+            </Field>
+
+            <Field
+              label="Confirm new password"
+              hint={
+                confirmPassword && confirmPassword !== newPassword ? (
+                  <span className="text-xs text-blood-300">Passwords don’t match</span>
+                ) : null
+              }
+            >
+              <PasswordInput
+                value={confirmPassword}
+                onChange={(e) => {
+                  setConfirmPassword(e.target.value);
+                  setPwError('');
+                  setPwSaved(false);
+                }}
+                placeholder="Re-enter new password"
+                autoComplete="new-password"
+              />
+            </Field>
+
+            <ErrorNote>{pwError}</ErrorNote>
+
+            {pwSaved && (
+              <div className="flex items-center gap-2 rounded-2xl bg-emerald-500/10 px-3.5 py-2.5 text-xs font-bold text-emerald-300 ring-1 ring-emerald-500/30">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                Password updated!
+              </div>
+            )}
+
+            {resetSent && (
+              <div className="flex items-center gap-2 rounded-2xl bg-sky-500/10 px-3.5 py-2.5 text-xs font-bold text-sky-300 ring-1 ring-sky-500/30">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                Password reset email sent to {user?.email}.
+              </div>
+            )}
+
+            <PrimaryButton type="submit" disabled={!canSavePassword} loading={pwBusy}>
+              Update password
+            </PrimaryButton>
+
+            <button
+              type="button"
+              onClick={onSendReset}
+              className="w-full py-1 text-center text-xs font-bold text-zinc-400 transition hover:text-zinc-200"
+            >
+              Forgot current password? Send a reset email
+            </button>
+          </form>
+        ) : (
+          <div className="border-t border-white/5 pt-4">
+            <p className="rounded-2xl bg-ink-900/90 px-4 py-3 text-xs leading-relaxed text-zinc-400 ring-1 ring-white/5">
+              {hasGoogle
+                ? 'You sign in with Google, so your password and security settings are managed through your Google Account.'
+                : 'Password changes are only available for email and password accounts.'}
+            </p>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
 function PricesSection() {
   const { dbPriceMode, inventoryPriceMode, updateSettings } = useSettings();
 
@@ -87,7 +528,6 @@ function PricesSection() {
             </div>
           </div>
 
-          {/* Mini card badge preview */}
           <div className="hidden sm:flex shrink-0 flex-col items-end gap-1 rounded-2xl bg-ink-900/90 px-3 py-2 ring-1 ring-white/10">
             <span className="rounded-md bg-black/80 px-1.5 py-0.5 text-[11px] font-black text-emerald-300 tabular-nums ring-1 ring-white/10">
               {dbPriceMode === 'market' ? '$24.50' : '$19.00'}
@@ -120,7 +560,6 @@ function PricesSection() {
             </div>
           </div>
 
-          {/* Mini inventory stat preview */}
           <div className="hidden sm:flex shrink-0 flex-col items-end rounded-2xl bg-ink-900/90 px-3 py-2 ring-1 ring-white/10">
             <span className="text-[9px] font-bold uppercase tracking-[0.14em] text-zinc-500">
               {inventoryPriceMode === 'market' ? 'Value · Market' : 'Value · Low'}
@@ -235,7 +674,7 @@ function AppearanceSection() {
   );
 }
 
-export default function SettingsScreen({ initialCategory = 'prices', onClose }) {
+export default function SettingsScreen({ initialCategory = 'account', onClose }) {
   useBackClose(onClose);
   const [activeCategory, setActiveCategory] = useState(initialCategory);
   const [sidebarOpen, setSidebarOpen] = useState(() =>
@@ -246,7 +685,6 @@ export default function SettingsScreen({ initialCategory = 'prices', onClose }) 
 
   const activeMeta = ALL_ITEMS.find((item) => item.id === activeCategory) ?? ALL_ITEMS[0];
 
-  // Keyboard shortcuts: Escape closes drawer (or screen), Cmd/Ctrl+B or '[' slides the sidebar in/out.
   useEffect(() => {
     const onKeyDown = (e) => {
       const tag = e.target?.tagName;
@@ -364,7 +802,7 @@ export default function SettingsScreen({ initialCategory = 'prices', onClose }) 
       {/* Footer hint */}
       <div className="border-t border-white/[0.06] px-4 py-3 text-[11px] text-zinc-500">
         <div className="flex items-center justify-between gap-2">
-          <span>Saved on this device</span>
+          <span>Preferences saved locally</span>
           <kbd className="hidden rounded bg-ink-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 ring-1 ring-white/10 lg:inline">
             [
           </kbd>
@@ -471,6 +909,7 @@ export default function SettingsScreen({ initialCategory = 'prices', onClose }) 
               )}
             </div>
 
+            {activeCategory === 'account' && <AccountSection />}
             {activeCategory === 'prices' && <PricesSection />}
             {activeCategory === 'appearance' && <AppearanceSection />}
           </div>

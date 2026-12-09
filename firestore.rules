@@ -51,9 +51,16 @@ service cloud.firestore {
         && name.matches('^[a-z0-9_]{3,20}$')
         && request.resource.data.keys().hasOnly(['uid'])
         && request.resource.data.uid == request.auth.uid
-        // A player may only claim one name, and only together with creating their profile.
-        && !exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == name;
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower == name
+        && (
+          // Initial profile creation
+          !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          // OR atomic rename (old username doc must be deleted in the same transaction)
+          || (notBanned()
+              && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+              && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower != name
+              && !existsAfter(/databases/$(database)/documents/usernames/$(get(/databases/$(database)/documents/users/$(request.auth.uid)).data.usernameLower)))
+        );
       allow update: if false;
       allow delete: if signedIn() && resource.data.uid == request.auth.uid;
     }
@@ -157,6 +164,21 @@ service cloud.firestore {
                   && request.resource.data.friendCode.matches('^[A-Z0-9]{6}$')
                   && existsAfter(/databases/$(database)/documents/friendCodes/$(request.resource.data.friendCode))
                   && getAfter(/databases/$(database)/documents/friendCodes/$(request.resource.data.friendCode)).data.uid == uid)))
+        || (request.auth.uid == uid
+          && notBanned()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['username', 'usernameLower', 'displayName', 'usernameChangedAt'])
+          && request.resource.data.username is string
+          && request.resource.data.username.matches('^[A-Za-z0-9_]{3,20}$')
+          && request.resource.data.usernameLower == request.resource.data.username.lower()
+          && request.resource.data.username != resource.data.username
+          && request.resource.data.usernameChangedAt == request.time
+          && (!('usernameChangedAt' in resource.data)
+              || resource.data.usernameChangedAt == null
+              || request.time >= resource.data.usernameChangedAt + duration.value(24, 'h'))
+          && (request.resource.data.usernameLower == resource.data.usernameLower
+              || (existsAfter(/databases/$(database)/documents/usernames/$(request.resource.data.usernameLower))
+                  && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.usernameLower)).data.uid == uid
+                  && !existsAfter(/databases/$(database)/documents/usernames/$(resource.data.usernameLower)))))
         || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['berries', 'lastPayout'])
           && payoutApplies(uid)));
       allow delete: if signedIn() && request.auth.uid == uid;
