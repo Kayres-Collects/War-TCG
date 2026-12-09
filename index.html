@@ -18,7 +18,9 @@
     <script>
       try {
         var t = localStorage.getItem('war-tcg:theme');
-        if (t && t !== 'crimson') document.documentElement.setAttribute('data-theme', t);
+        if (t && /^(ocean|emerald|violet|gold|obsidian)$/.test(t)) {
+          document.documentElement.setAttribute('data-theme', t);
+        }
       } catch (e) {}
     </script>
   </head>

@@ -3,70 +3,64 @@ import { useSyncExternalStore } from 'react';
 export const THEME_STORAGE_KEY = 'war-tcg:theme';
 export const DEFAULT_THEME_ID = 'crimson';
 
+const BASE = import.meta.env.BASE_URL;
+const IS_TEST = Boolean(import.meta.env.VITE_IS_TEST);
+const TEST_DEFAULT_LOGO = import.meta.env.VITE_LOGO_FILE || 'logo.webp';
+
 export const THEMES = [
   {
     id: 'crimson',
-    name: 'Crimson',
-    subtitle: 'Classic War TCG Red',
+    name: 'Crimson Red',
+    subtitle: 'Classic War TCG',
+    logo: 'logo.webp',
     metaColor: '#0a0a0b',
     swatches: ['#ff4d4d', '#ef2b2d', '#9b0f16'],
     surface: '#111113'
   },
   {
-    id: 'ocean',
-    name: 'Grand Line',
-    subtitle: 'Deep Ocean Blue',
-    metaColor: '#070b10',
-    swatches: ['#38bdf8', '#0284c7', '#075985'],
-    surface: '#0d131c'
+    id: 'emerald',
+    name: 'Neon Green',
+    subtitle: 'Electric Lime & Emerald',
+    logo: 'theme-icons/green.webp',
+    metaColor: '#070b07',
+    swatches: ['#2aff2f', '#1db922', '#0c6310'],
+    surface: '#0c130c'
   },
   {
-    id: 'emerald',
-    name: 'Emerald',
-    subtitle: 'Three-Sword Green',
-    metaColor: '#080c0a',
-    swatches: ['#34d399', '#10b981', '#047857'],
-    surface: '#0e1411'
+    id: 'ocean',
+    name: 'Electric Blue',
+    subtitle: 'Royal Indigo & Ultramarine',
+    logo: 'theme-icons/blue.webp',
+    metaColor: '#080712',
+    swatches: ['#7c4dff', '#662aff', '#39149e'],
+    surface: '#0f0d1c'
   },
   {
     id: 'violet',
-    name: 'Haki Purple',
-    subtitle: 'Royal Conqueror Violet',
-    metaColor: '#0a080f',
-    swatches: ['#c084fc', '#9333ea', '#6b21a8'],
-    surface: '#120e1a'
-  },
-  {
-    id: 'gold',
-    name: 'Bounty Gold',
-    subtitle: 'Wanted Poster Amber',
-    metaColor: '#0c0a07',
-    swatches: ['#fbbf24', '#d97706', '#92400e'],
-    surface: '#14110c'
-  },
-  {
-    id: 'cyber',
-    name: 'Egghead Cyan',
-    subtitle: 'Future Island Teal',
-    metaColor: '#070c0c',
-    swatches: ['#2dd4bf', '#0d9488', '#115e59'],
-    surface: '#0d1515'
-  },
-  {
-    id: 'sakura',
-    name: 'Sakura',
-    subtitle: 'Drum Island Rose',
-    metaColor: '#0d080a',
-    swatches: ['#fb7185', '#e11d48', '#9f1239'],
-    surface: '#150e11'
+    name: 'Neon Purple',
+    subtitle: 'Conqueror Magenta',
+    logo: 'theme-icons/purple.webp',
+    metaColor: '#0e070d',
+    swatches: ['#ff2acb', '#d91ca8', '#820f64'],
+    surface: '#170d16'
   },
   {
     id: 'obsidian',
     name: 'Stealth Black',
-    subtitle: 'OLED Monochrome',
+    subtitle: 'Gunmetal & OLED Black',
+    logo: 'theme-icons/black.webp',
     metaColor: '#060607',
-    swatches: ['#e4e4e7', '#71717a', '#27272a'],
+    swatches: ['#b4b4bc', '#6b6b73', '#27272a'],
     surface: '#0d0d0f'
+  },
+  {
+    id: 'gold',
+    name: 'Solar Yellow',
+    subtitle: 'Electric Gold & Sunburst',
+    logo: 'theme-icons/yellow.webp',
+    metaColor: '#0c0c06',
+    swatches: ['#fefa2a', '#c9a800', '#735e00'],
+    surface: '#14140b'
   }
 ];
 
@@ -75,6 +69,14 @@ const BY_ID = Object.fromEntries(THEMES.map((t) => [t.id, t]));
 
 export function getThemeById(id) {
   return BY_ID[id] ?? BY_ID[DEFAULT_THEME_ID];
+}
+
+export function getThemeLogoSrc(themeOrId, { allowTestOverride = true } = {}) {
+  const t = typeof themeOrId === 'string' ? getThemeById(themeOrId) : themeOrId ?? BY_ID[DEFAULT_THEME_ID];
+  if (allowTestOverride && IS_TEST && t.id === DEFAULT_THEME_ID) {
+    return `${BASE}${TEST_DEFAULT_LOGO}`;
+  }
+  return `${BASE}${t.logo}`;
 }
 
 export function getSavedThemeId() {
@@ -128,9 +130,11 @@ function subscribe(cb) {
 
 export function useTheme() {
   const themeId = useSyncExternalStore(subscribe, () => currentThemeId, () => DEFAULT_THEME_ID);
+  const theme = getThemeById(themeId);
   return {
     themeId,
-    theme: getThemeById(themeId),
+    theme,
+    logoSrc: getThemeLogoSrc(theme),
     themes: THEMES,
     setTheme
   };

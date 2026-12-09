@@ -30,7 +30,7 @@ import { BUG_CATEGORIES, BUG_STATUS, deleteBugReport, submitBugReport } from '..
 import { tsToMs } from '../../lib/bounty';
 import { timeAgo } from '../../lib/share';
 import { APP_VERSION, CHANGELOG } from '../../lib/changelog';
-import { useTheme } from '../../lib/themes';
+import { getThemeLogoSrc, useTheme } from '../../lib/themes';
 
 const TAG_STYLE = {
   New: 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30',
@@ -41,7 +41,7 @@ const TAG_STYLE = {
 const CAT_LABEL = Object.fromEntries(BUG_CATEGORIES.map((c) => [c.id, c.label]));
 
 function ThemesView({ onBack }) {
-  const { themeId, theme, themes, setTheme } = useTheme();
+  const { themeId, theme, logoSrc, themes, setTheme } = useTheme();
 
   return (
     <div className="space-y-4 pt-1">
@@ -58,16 +58,19 @@ function ThemesView({ onBack }) {
           <Palette className="h-6 w-6 text-blood-400" /> Themes
         </h2>
         <p className="mt-0.5 text-xs text-zinc-400">
-          Switch the app color scheme across buttons, tabs, highlights, and backgrounds. Saved on this device.
+          Switch the logo and color scheme across buttons, tabs, glows, and backgrounds. Saved on this device.
         </p>
       </div>
 
       {/* Live preview strip */}
       <div className="flex items-center justify-between gap-3 rounded-2xl bg-ink-850/90 p-3.5 ring-1 ring-blood-500/35">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span
-            className="h-9 w-9 shrink-0 rounded-xl shadow-md ring-1 ring-white/20"
-            style={{ background: `linear-gradient(135deg, ${theme.swatches[0]}, ${theme.swatches[1]}, ${theme.swatches[2]})` }}
+        <div className="flex items-center gap-3 min-w-0">
+          <img
+            src={logoSrc}
+            alt=""
+            width={40}
+            height={40}
+            className="h-10 w-10 shrink-0 object-contain drop-shadow-[0_4px_12px_color-mix(in_srgb,var(--color-blood-500)_55%,transparent)]"
           />
           <div className="min-w-0">
             <p className="truncate text-sm font-black text-white">{theme.name}</p>
@@ -82,6 +85,7 @@ function ThemesView({ onBack }) {
       <div className="grid grid-cols-2 gap-2.5">
         {themes.map((t) => {
           const active = t.id === themeId;
+          const thumb = getThemeLogoSrc(t, { allowTestOverride: false });
           return (
             <button
               key={t.id}
@@ -95,17 +99,27 @@ function ThemesView({ onBack }) {
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center -space-x-1.5">
-                  {t.swatches.map((hex, i) => (
-                    <span
-                      key={i}
-                      className="h-6 w-6 rounded-full ring-2 ring-ink-900 shadow-sm"
-                      style={{ backgroundColor: hex }}
-                    />
-                  ))}
+                <div className="flex items-center gap-2">
+                  <img
+                    src={thumb}
+                    alt=""
+                    width={36}
+                    height={36}
+                    className="h-9 w-9 shrink-0 object-contain"
+                    style={{ filter: `drop-shadow(0 3px 10px ${t.swatches[1]}66)` }}
+                  />
+                  <div className="flex items-center -space-x-1.5">
+                    {t.swatches.map((hex, i) => (
+                      <span
+                        key={i}
+                        className="h-4 w-4 rounded-full ring-2 ring-ink-900 shadow-sm"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </div>
                 </div>
                 {active && (
-                  <span className="grid h-5 w-5 place-items-center rounded-full bg-blood-500 text-white shadow">
+                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-blood-500 text-white shadow">
                     <Check className="h-3 w-3" strokeWidth={3} />
                   </span>
                 )}

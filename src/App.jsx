@@ -37,6 +37,7 @@ import { clearPendingFriend, usePendingFriend } from './share/pendingFriend';
 import { cleanupExpiredShares } from './lib/share';
 import { cleanupExpiredDeckShares } from './lib/deckShare';
 import { useSavedFilters } from './hooks/useSavedFilters';
+import { useTheme } from './lib/themes';
 import {
   EMPTY_FILTER,
   buildPackLabels,
@@ -58,10 +59,11 @@ const TABS = [
 ];
 
 function Logo() {
+  const { logoSrc } = useTheme();
   return (
     <div className="flex items-center gap-2.5">
       <img
-        src={`${import.meta.env.BASE_URL}logo.webp`}
+        src={logoSrc}
         alt=""
         width={40}
         height={40}

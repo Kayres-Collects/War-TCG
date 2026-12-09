@@ -27,7 +27,7 @@ export default defineConfig(({ command, isPreview }) => ({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.png', 'apple-touch-icon.png', 'logo.webp'],
+      includeAssets: ['favicon.png', 'apple-touch-icon.png', 'logo.webp', 'theme-icons/*.webp'],
       manifest: {
         name: 'War TCG',
         short_name: 'War TCG',
