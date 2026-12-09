@@ -8,8 +8,10 @@ import { captureDeckShareFromUrl } from './share/pendingDeckShare'
 import { captureFriendFromUrl } from './share/pendingFriend'
 import { captureGameFromUrl } from './play/pendingGame'
 import { initTheme } from './lib/themes'
+import { initPwaInstall } from './hooks/usePwaInstall'
 
 initTheme()
+initPwaInstall()
 captureShareFromUrl()
 captureDeckShareFromUrl()
 captureFriendFromUrl()

@@ -6,11 +6,16 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Download,
   Loader2,
   LogOut,
+  MoreVertical,
+  PlusSquare,
   ScrollText,
   Send,
   Settings,
+  Share,
+  Smartphone,
   Trash2,
   Users
 } from 'lucide-react';
@@ -20,6 +25,7 @@ import FriendsView from '../friends/FriendsView';
 import { ErrorNote, Field, PasswordInput, PrimaryButton, TextInput } from './fields';
 import { useAuth } from '../../auth/context';
 import { useFriends } from '../../hooks/useFriends';
+import { triggerPwaInstall, usePwaInstall } from '../../hooks/usePwaInstall';
 import { db } from '../../lib/firebase';
 import { friendlyAuthError } from '../../lib/authErrors';
 import { BUG_CATEGORIES, BUG_STATUS, deleteBugReport, submitBugReport } from '../../lib/bugReports';
@@ -196,12 +202,109 @@ function ReportBugView({ uid, username, onBack }) {
   );
 }
 
+function InstallAppView({ pwa, onBack }) {
+  const steps = pwa.isInApp
+    ? [
+        {
+          icon: MoreVertical,
+          title: pwa.isIos ? 'Open in Safari' : 'Open in Chrome',
+          body: pwa.isIos
+            ? 'You’re viewing War TCG inside an in-app browser. Tap the menu or Share icon and choose “Open in Safari”.'
+            : 'You’re viewing War TCG inside an in-app browser. Tap the menu icon (⋮) and choose “Open in Chrome”.'
+        },
+        {
+          icon: PlusSquare,
+          title: pwa.isIos ? 'Add to Home Screen' : 'Tap “Install app”',
+          body: pwa.isIos
+            ? 'Once in Safari, tap Share → “Add to Home Screen” → “Add”.'
+            : 'Once in Chrome, open Account again and tap “Install App” for one-tap install.'
+        }
+      ]
+    : pwa.isIos
+      ? [
+          {
+            icon: Share,
+            title: 'Tap the Share button',
+            body: pwa.isIosChrome
+              ? 'Tap the Share icon at the top-right of Chrome’s address bar.'
+              : 'Tap the Share icon at the bottom of Safari.'
+          },
+          {
+            icon: PlusSquare,
+            title: 'Tap “Add to Home Screen”',
+            body: 'Scroll down the Share sheet, tap “Add to Home Screen”, then tap “Add” in the top-right.'
+          }
+        ]
+      : [
+          {
+            icon: MoreVertical,
+            title: 'Open your browser menu',
+            body: 'Tap the menu button (⋮) in the top-right corner of your browser.'
+          },
+          {
+            icon: Download,
+            title: 'Tap “Install app”',
+            body: 'Choose “Install app” or “Add to Home screen”, then confirm to place War TCG on your home screen.'
+          }
+        ];
+
+  return (
+    <div className="space-y-4 pt-1">
+      <button
+        type="button"
+        onClick={onBack}
+        className="inline-flex items-center gap-1 rounded-full py-1 pr-2 text-xs font-bold text-zinc-400 hover:text-zinc-200 transition"
+      >
+        <ChevronLeft className="h-4 w-4" /> Back to account
+      </button>
+
+      <div className="text-center">
+        <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30">
+          <Smartphone className="h-7 w-7" />
+        </span>
+        <h2 className="mt-3 text-2xl font-black tracking-tight text-white">Install War TCG</h2>
+        <p className="mt-1 text-xs text-zinc-400">
+          Add War TCG to your home screen for full-screen mode, faster loading, and instant camera scanning.
+        </p>
+      </div>
+
+      <ol className="space-y-2.5 text-left">
+        {steps.map((step, i) => {
+          const Icon = step.icon;
+          return (
+            <li key={step.title} className="flex items-start gap-3 rounded-2xl bg-ink-850/90 p-3.5 ring-1 ring-white/10">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30">
+                <Icon className="h-4 w-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-[10px] font-black uppercase tracking-[0.14em] text-zinc-500">Step {i + 1}</p>
+                <p className="mt-0.5 text-sm font-black text-white">{step.title}</p>
+                <p className="mt-0.5 text-xs leading-relaxed text-zinc-400">{step.body}</p>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+
+      <button
+        type="button"
+        onClick={onBack}
+        className="w-full rounded-2xl bg-ink-800 py-3 text-sm font-bold text-zinc-100 ring-1 ring-white/10 transition hover:bg-ink-700 active:scale-[0.98]"
+      >
+        Got it
+      </button>
+    </div>
+  );
+}
+
 export default function AccountSheet({ onClose, onOpenSettings }) {
   const { user, profile, signOut, deleteAccount } = useAuth();
   const { friends, incoming } = useFriends();
+  const pwa = usePwaInstall();
 
-  const [view, setView] = useState('main'); // 'main' | 'friends' | 'changelog' | 'bug' | 'delete'
+  const [view, setView] = useState('main'); // 'main' | 'friends' | 'changelog' | 'bug' | 'install' | 'delete'
   const [busy, setBusy] = useState(false);
+  const [installBusy, setInstallBusy] = useState(false);
 
   // Delete account confirmation state
   const [confirmName, setConfirmName] = useState('');
@@ -229,6 +332,27 @@ export default function AccountSheet({ onClose, onOpenSettings }) {
       setDeleteBusy(false);
     }
   };
+
+  const handleInstallClick = async () => {
+    if (pwa.canPrompt) {
+      setInstallBusy(true);
+      const res = await triggerPwaInstall();
+      setInstallBusy(false);
+      if (res.outcome === 'unavailable' || res.outcome === 'error') {
+        setView('install');
+      }
+      return;
+    }
+    setView('install');
+  };
+
+  if (view === 'install') {
+    return (
+      <Sheet label="Install App" onClose={onClose}>
+        <InstallAppView pwa={pwa} onBack={() => setView('main')} />
+      </Sheet>
+    );
+  }
 
   if (view === 'friends') {
     return (
@@ -453,6 +577,30 @@ export default function AccountSheet({ onClose, onOpenSettings }) {
         </button>
 
         <div className="space-y-2">
+          {pwa.showMobileInstall && (
+            <button
+              type="button"
+              disabled={installBusy}
+              onClick={handleInstallClick}
+              className="flex w-full items-center gap-3 rounded-2xl bg-emerald-500/12 px-4 py-3.5 text-left ring-1 ring-emerald-500/35 transition hover:bg-emerald-500/18 active:scale-[0.98] disabled:opacity-60"
+            >
+              {installBusy ? (
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-emerald-300" />
+              ) : (
+                <Download className="h-4 w-4 shrink-0 text-emerald-300" />
+              )}
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-black text-white">Install App</span>
+                <span className="block text-xs text-emerald-200/80">
+                  {pwa.canPrompt ? 'Add War TCG straight to your home screen' : 'Add to home screen for the full app'}
+                </span>
+              </span>
+              <span className="shrink-0 rounded-full bg-emerald-400 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-ink-950">
+                {pwa.canPrompt ? 'Install' : 'How to'}
+              </span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => onOpenSettings?.()}
