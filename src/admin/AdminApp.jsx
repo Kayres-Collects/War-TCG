@@ -18,8 +18,10 @@ import {
   Clock,
   Coins,
   Flag,
+  Image,
   Layers,
   LayoutDashboard,
+  Lock,
   LogOut,
   Search,
   Shield,
@@ -31,6 +33,7 @@ import {
   Tag,
   Trash2,
   TrendingUp,
+  Unlock,
   Users,
   X
 } from 'lucide-react';
@@ -52,7 +55,8 @@ import {
   isUserBanned,
   postBounty,
   setBountyActive,
-  tsToMs
+  tsToMs,
+  unlockBounty
 } from '../lib/bounty';
 import {
   adminDeleteGame,
@@ -250,8 +254,9 @@ function PostBounty({ leaders }) {
   );
 }
 
-function Claims({ bounty, leaderName, adminUid, onSelectUid }) {
+function Claims({ bounty, leaderName, index, adminUid, onSelectUid }) {
   const [claims, setClaims] = useState([]);
+  const [zoomProof, setZoomProof] = useState(null);
   useEffect(
     () =>
       onSnapshot(
@@ -263,35 +268,142 @@ function Claims({ bounty, leaderName, adminUid, onSelectUid }) {
   );
   if (!claims.length) return <p className="text-xs text-zinc-500">No pending claims.</p>;
   return (
-    <ul className="space-y-2">
-      {claims.map((c) => (
-        <li key={c.uid} className="rounded-2xl bg-ink-800 p-3">
-          <div className="flex items-center justify-between gap-2">
-            <button type="button" onClick={() => onSelectUid(c.uid)} className="font-black hover:text-amber-300">
-              {c.name}
-            </button>
-            <span className="text-[11px] text-zinc-500">{fmtTime(tsToMs(c.createdAt))}</span>
-          </div>
-          {c.note && <p className="mt-0.5 text-sm text-zinc-300">{c.note}</p>}
-          <div className="mt-2 grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => decideClaim(bounty.id, c.uid, false, 0, { leaderName, playerName: c.name, adminUid }).catch((e) => alert(e.message))}
-              className="flex items-center justify-center gap-1 rounded-xl bg-ink-700 py-2 text-sm font-bold"
+    <>
+      <ul className="space-y-2.5">
+        {claims.map((c) => {
+          const claimerLeaderCard = c.claimerLeader ? index.byId.get(c.claimerLeader) : null;
+          const claimerLeaderName = claimerLeaderCard?.name ?? c.claimerLeader ?? null;
+          const isLgs = c.source === 'lgs';
+          const meta = {
+            leaderName,
+            playerName: c.name,
+            claimerLeaderName,
+            opponentUid: c.opponentUid ?? null,
+            opponentName: c.opponentName ?? null,
+            source: c.source ?? 'manual',
+            gameCode: c.gameCode ?? null,
+            matchId: c.matchId ?? null,
+            adminUid
+          };
+          return (
+            <li
+              key={c.uid}
+              className={`rounded-2xl p-3.5 ring-1 ${
+                isLgs ? 'bg-amber-400/8 ring-amber-400/35' : 'bg-ink-800 ring-white/10'
+              }`}
             >
-              <X className="h-4 w-4" /> Deny
-            </button>
-            <button
-              type="button"
-              onClick={() => decideClaim(bounty.id, c.uid, true, bounty.reward, { leaderName, playerName: c.name, adminUid }).catch((e) => alert(e.message))}
-              className="flex items-center justify-center gap-1 rounded-xl bg-emerald-600 py-2 text-sm font-black"
-            >
-              <Check className="h-4 w-4" /> Pay {berries(bounty.reward)}
-            </button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={() => onSelectUid(c.uid)} className="text-sm font-black text-white hover:text-amber-300">
+                    {c.name}
+                  </button>
+                  {isLgs ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-emerald-300 ring-1 ring-emerald-500/35">
+                      <ShieldCheck className="h-3 w-3" /> LGS Verified{c.gameCode ? ` · ${c.gameCode}` : ''}
+                    </span>
+                  ) : (
+                    <span className="rounded-full bg-ink-900 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400 ring-1 ring-white/10">
+                      Manual Claim
+                    </span>
+                  )}
+                </div>
+                <span className="text-[11px] text-zinc-500">{fmtTime(tsToMs(c.createdAt))}</span>
+              </div>
+
+              {/* Matchup Breakdown: Winner's Leader & Who Ran the Bountied Leader */}
+              {(claimerLeaderName || c.opponentName) && (
+                <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                  {claimerLeaderName && (
+                    <div className="flex items-center gap-2 rounded-xl bg-ink-900/90 px-2.5 py-2 ring-1 ring-white/5">
+                      {claimerLeaderCard && (
+                        <div className="relative aspect-[63/88] w-7 shrink-0 overflow-hidden rounded">
+                          <CardImage card={claimerLeaderCard} className="absolute inset-0" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Winner’s Leader</p>
+                        <p className="truncate text-xs font-black text-white">
+                          {claimerLeaderName}{' '}
+                          {c.claimerLeader && <span className="font-bold text-blood-400">({c.claimerLeader})</span>}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                  {c.opponentName && (
+                    <div className="flex items-center gap-2 rounded-xl bg-ink-900/90 px-2.5 py-2 ring-1 ring-white/5">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Ran Bountied Leader</p>
+                        {c.opponentUid ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectUid(c.opponentUid)}
+                            className="truncate text-xs font-black text-amber-300 hover:underline"
+                          >
+                            {c.opponentName}
+                          </button>
+                        ) : (
+                          <p className="truncate text-xs font-black text-zinc-200">{c.opponentName}</p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {c.note && <p className="mt-2 text-xs text-zinc-300">{c.note}</p>}
+
+              {c.proofImage && (
+                <div className="mt-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setZoomProof({ src: c.proofImage, title: `${c.name} · ${leaderName}` })}
+                    className="group inline-flex items-center gap-2.5 rounded-xl bg-ink-900/90 p-1.5 pr-3 ring-1 ring-white/10 transition hover:ring-white/25"
+                  >
+                    <img src={c.proofImage} alt="Proof" className="h-12 w-12 rounded-lg object-cover" />
+                    <span className="flex items-center gap-1.5 text-xs font-bold text-zinc-300 group-hover:text-white">
+                      <Image className="h-3.5 w-3.5 text-sky-400" /> View attached photo
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => decideClaim(bounty.id, c.uid, false, 0, meta).catch((e) => alert(e.message))}
+                  className="flex items-center justify-center gap-1 rounded-xl bg-ink-700 py-2 text-sm font-bold hover:bg-ink-600"
+                >
+                  <X className="h-4 w-4" /> Deny{bounty.lockedBy === c.uid ? ' & Unlock' : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => decideClaim(bounty.id, c.uid, true, bounty.reward, meta).catch((e) => alert(e.message))}
+                  className="flex items-center justify-center gap-1 rounded-xl bg-emerald-600 py-2 text-sm font-black hover:bg-emerald-500"
+                >
+                  <Check className="h-4 w-4" /> Pay {berries(bounty.reward)}
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {zoomProof && (
+        <div
+          onClick={() => setZoomProof(null)}
+          className="fixed inset-0 z-50 grid place-items-center bg-black/85 p-4 backdrop-blur-sm"
+        >
+          <div className="max-w-2xl space-y-2" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between text-xs font-bold text-zinc-300">
+              <span>{zoomProof.title}</span>
+              <button type="button" onClick={() => setZoomProof(null)} className="rounded-lg bg-ink-800 p-1.5 text-white">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <img src={zoomProof.src} alt="Claim proof full" className="max-h-[80vh] w-full rounded-2xl object-contain ring-1 ring-white/15" />
           </div>
-        </li>
-      ))}
-    </ul>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -313,10 +425,27 @@ function BountyBoardTab({ bounties, leaders, index, adminUid, onSelectUid }) {
                   {leader && <CardImage card={leader} className="absolute inset-0" />}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-black">{leaderName}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="truncate font-black">{leaderName}</p>
+                    {b.lockedBy && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-black text-amber-300 ring-1 ring-amber-400/35">
+                        <Lock className="h-3 w-3" /> Locked for {b.lockedByName || 'player'}
+                      </span>
+                    )}
+                  </div>
                   <p className="text-sm font-bold text-amber-300">{berries(b.reward)}</p>
                   {b.note && <p className="text-xs text-zinc-500">{b.note}</p>}
                 </div>
+                {b.lockedBy && (
+                  <button
+                    type="button"
+                    title="Unlock bounty"
+                    onClick={() => confirm(`Unlock this bounty from ${b.lockedByName || 'player'}?`) && unlockBounty(b.id)}
+                    className="inline-flex items-center gap-1 rounded-xl bg-amber-400/15 px-2.5 py-2 text-xs font-bold text-amber-200 ring-1 ring-amber-400/30 hover:bg-amber-400/25"
+                  >
+                    <Unlock className="h-3.5 w-3.5" /> Unlock
+                  </button>
+                )}
                 <button type="button" onClick={() => setBountyActive(b.id, !b.active)} className="rounded-xl bg-ink-800 px-3 py-2 text-xs font-bold">
                   {b.active ? 'Close' : 'Reopen'}
                 </button>
@@ -324,7 +453,7 @@ function BountyBoardTab({ bounties, leaders, index, adminUid, onSelectUid }) {
                   <Trash2 className="h-4 w-4" />
                 </button>
               </div>
-              <Claims bounty={b} leaderName={leaderName} adminUid={adminUid} onSelectUid={onSelectUid} />
+              <Claims bounty={b} leaderName={leaderName} index={index} adminUid={adminUid} onSelectUid={onSelectUid} />
             </div>
           );
         })}

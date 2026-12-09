@@ -312,12 +312,82 @@ export async function claimPayout(code, matchId) {
   });
 }
 
-// ---- Bounty Board (honor system, approved by the admin) ----
+// ---- Bounty Board (manual claims + auto-verified LGS claims with bounty lock) ----
 export const bountiesRef = () => collection(db, 'bounties');
 export const claimRef = (bountyId, uid) => doc(db, 'bounties', bountyId, 'claims', uid);
 
-export const submitClaim = (bountyId, uid, name, note) =>
-  setDoc(claimRef(bountyId, uid), { name, note: note.trim().slice(0, 300), status: 'pending', createdAt: serverTimestamp() });
+export function submitClaim(bountyId, uid, name, note, extra = {}) {
+  return setDoc(claimRef(bountyId, uid), {
+    name,
+    note: String(note || '').trim().slice(0, 300),
+    claimerLeader: extra.claimerLeader ? String(extra.claimerLeader).split('_')[0].slice(0, 24) : null,
+    opponentUid: null,
+    opponentName: extra.opponentName ? String(extra.opponentName).trim().slice(0, 40) : null,
+    proofImage: extra.proofImage || null,
+    source: 'manual',
+    gameCode: null,
+    matchId: null,
+    status: 'pending',
+    createdAt: serverTimestamp()
+  });
+}
+
+// Atomically creates a verified LGS bounty claim AND locks the bounty in for the winner so no one else can claim it.
+export async function autoClaimLgsBounty({
+  bountyId,
+  code,
+  matchId,
+  winnerUid,
+  winnerName,
+  winnerLeader,
+  loserUid,
+  loserName,
+  score = '',
+  stakes = 'casual'
+}) {
+  if (!bountyId || !code || !matchId || !winnerUid) return null;
+  const bRef = doc(db, 'bounties', bountyId);
+  const cRef = claimRef(bountyId, winnerUid);
+  return runTransaction(db, async (tx) => {
+    const [bSnap, cSnap] = await Promise.all([tx.get(bRef), tx.get(cRef)]);
+    if (!bSnap.exists()) return null;
+    const bData = bSnap.data();
+    if (!bData.active) return null;
+    if (bData.lockedBy && bData.lockedBy !== winnerUid) return null;
+    if (cSnap.exists()) {
+      return { alreadyClaimed: true, bountyId, reward: bData.reward, leader: bData.leader };
+    }
+
+    const modeTag = stakes === 'bounty' ? 'LGS Bounty Match' : 'LGS Match';
+    const scoreBit = score ? ` (${score})` : '';
+    const note = `Auto-verified ${modeTag} (${code}) · Beat ${loserName || 'Opponent'}${scoreBit}`.slice(0, 300);
+
+    tx.set(cRef, {
+      name: winnerName || 'Player',
+      note,
+      claimerLeader: winnerLeader ? String(winnerLeader).split('_')[0].slice(0, 24) : null,
+      opponentUid: loserUid || null,
+      opponentName: loserName ? String(loserName).trim().slice(0, 40) : null,
+      proofImage: null,
+      source: 'lgs',
+      gameCode: String(code),
+      matchId: String(matchId),
+      status: 'pending',
+      createdAt: serverTimestamp()
+    });
+
+    if (!bData.lockedBy) {
+      tx.update(bRef, {
+        lockedBy: winnerUid,
+        lockedByName: winnerName || 'Player',
+        lockedAt: serverTimestamp(),
+        lockedMatchCode: String(code)
+      });
+    }
+
+    return { claimed: true, bountyId, reward: bData.reward, leader: bData.leader };
+  });
+}
 
 export const withdrawClaim = (bountyId, uid) => deleteDoc(claimRef(bountyId, uid));
 
@@ -327,14 +397,35 @@ export const isAdminUid = async (uid) => (await getDoc(doc(db, 'admins', uid)).c
 export const postBounty = ({ leader, reward, note }) =>
   addDoc(bountiesRef(), { leader, reward, note: note.trim().slice(0, 200), active: true, createdAt: serverTimestamp() });
 
-export const setBountyActive = (id, active) => updateDoc(doc(db, 'bounties', id), { active });
+export const setBountyActive = (id, active) =>
+  updateDoc(
+    doc(db, 'bounties', id),
+    active
+      ? { active: true, lockedBy: null, lockedByName: null, lockedAt: null, lockedMatchCode: null }
+      : { active: false }
+  );
+
+export const unlockBounty = (id) =>
+  updateDoc(doc(db, 'bounties', id), {
+    lockedBy: null,
+    lockedByName: null,
+    lockedAt: null,
+    lockedMatchCode: null
+  });
+
 export const deleteBounty = (id) => deleteDoc(doc(db, 'bounties', id));
 
 export async function decideClaim(bountyId, uid, approve, reward, meta = {}) {
   const batch = writeBatch(db);
+  const bRef = doc(db, 'bounties', bountyId);
   batch.update(claimRef(bountyId, uid), { status: approve ? 'approved' : 'denied', decidedAt: serverTimestamp() });
   const targetName = meta.playerName || 'Player';
   const leaderLabel = meta.leaderName || 'Bounty';
+  const viaBit = meta.claimerLeaderName ? ` with ${meta.claimerLeaderName}` : '';
+  const vsBit = meta.opponentName ? ` vs ${meta.opponentName}` : '';
+
+  const bountySnap = await getDoc(bRef);
+  const lockedByThis = bountySnap.exists() && bountySnap.data()?.lockedBy === uid;
 
   if (approve) {
     const userSnap = await getDoc(doc(db, 'users', uid));
@@ -342,6 +433,9 @@ export async function decideClaim(bountyId, uid, approve, reward, meta = {}) {
     const after = before + reward;
     const uname = userSnap.data()?.username || targetName;
     batch.update(doc(db, 'users', uid), { berries: after });
+    if (lockedByThis) {
+      batch.update(bRef, { active: false });
+    }
     batch.set(doc(collection(db, 'bountyEvents')), {
       uid,
       username: uname,
@@ -349,15 +443,23 @@ export async function decideClaim(bountyId, uid, approve, reward, meta = {}) {
       before,
       after,
       source: 'bounty_board',
-      mode: null,
-      detail: `Bounty Board: ${leaderLabel}`,
-      gameCode: null,
-      matchId: null,
+      mode: meta.source === 'lgs' ? 'lgs' : null,
+      detail: `Bounty Board: ${leaderLabel}${viaBit}${vsBit}`,
+      gameCode: meta.gameCode ?? null,
+      matchId: meta.matchId ?? null,
       bountyId,
-      opponentUid: null,
-      opponentName: null,
+      opponentUid: meta.opponentUid ?? null,
+      opponentName: meta.opponentName ?? null,
       actorUid: meta.adminUid ?? null,
       at: serverTimestamp()
+    });
+  } else if (lockedByThis) {
+    // Denied a locked LGS claim -> unlock the bounty so other players can still hunt it.
+    batch.update(bRef, {
+      lockedBy: null,
+      lockedByName: null,
+      lockedAt: null,
+      lockedMatchCode: null
     });
   }
 
@@ -365,7 +467,9 @@ export async function decideClaim(bountyId, uid, approve, reward, meta = {}) {
     action: approve ? 'claim_approve' : 'claim_deny',
     targetUid: uid,
     targetName,
-    detail: approve ? `Approved ${berries(reward)} claim on ${leaderLabel}` : `Denied claim on ${leaderLabel}`,
+    detail: approve
+      ? `Approved ${berries(reward)} claim on ${leaderLabel}${viaBit}${vsBit}`
+      : `Denied claim on ${leaderLabel}${viaBit}${vsBit}`,
     actorUid: meta.adminUid ?? null,
     at: serverTimestamp()
   });

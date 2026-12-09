@@ -9,8 +9,10 @@ export default function CardImage({ card, priority = false, className = '' }) {
   const [loaded, setLoaded] = useState(false);
   const failed = stage >= sources.length;
 
+  const hasPosition = /\b(absolute|fixed|sticky)\b/.test(className);
+
   return (
-    <div className={`relative overflow-hidden ${loaded ? 'bg-ink-850' : 'skeleton'} ${className}`}>
+    <div className={`${hasPosition ? '' : 'relative '}overflow-hidden ${loaded ? 'bg-ink-850' : 'skeleton'} ${className}`}>
       {!failed && (
         <img
           src={sources[stage]}
@@ -27,7 +29,7 @@ export default function CardImage({ card, priority = false, className = '' }) {
             setLoaded(false);
             setStage((s) => s + 1);
           }}
-          className={`h-full w-full object-cover transition-[opacity,transform] duration-500 ease-smooth ${
+          className={`block h-full w-full object-cover transition-[opacity,transform] duration-500 ease-smooth ${
             loaded ? 'opacity-100 scale-100' : 'opacity-0 scale-[1.03]'
           }`}
         />

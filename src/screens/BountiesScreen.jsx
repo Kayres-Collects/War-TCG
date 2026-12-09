@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { onSnapshot, query, where } from 'firebase/firestore';
-import { CheckCircle2, Clock, Crown, Hourglass, Skull, Snowflake, Swords, XCircle } from 'lucide-react';
+import { Camera, CheckCircle2, Clock, Crown, Hourglass, Lock, Search, Skull, Snowflake, Swords, X, XCircle } from 'lucide-react';
 import { useAuth } from '../auth/context';
 import { useCardDb } from '../hooks/useCardDb';
 import { useFriends } from '../hooks/useFriends';
 import { useNow } from '../hooks/useNow';
+import { compressProofImage } from '../lib/avatar';
 import { buildCardIndex } from '../lib/inventory';
 import {
   berries,
@@ -149,45 +150,206 @@ function TopTen({ me, profile, now }) {
   );
 }
 
-function ClaimSheet({ bounty, leader, onClose }) {
+function ClaimSheet({ bounty, leader, leaders, onClose }) {
   const { user, profile } = useAuth();
   const [note, setNote] = useState('');
+  const [myLeader, setMyLeader] = useState(null);
+  const [leaderSearch, setLeaderSearch] = useState('');
+  const [opponentName, setOpponentName] = useState('');
+  const [proofImage, setProofImage] = useState(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const fileRef = useRef(null);
+
+  const leaderMatches = useMemo(() => {
+    const q = leaderSearch.trim().toLowerCase();
+    if (!q) return [];
+    return leaders
+      .filter((c) => c.name.toLowerCase().includes(q) || c.baseId.toLowerCase().includes(q) || c.id.toLowerCase().includes(q))
+      .slice(0, 12);
+  }, [leaders, leaderSearch]);
+
+  const onPickPhoto = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setPhotoBusy(true);
+    setError('');
+    try {
+      const dataUrl = await compressProofImage(file);
+      setProofImage(dataUrl);
+    } catch (err) {
+      setError(err?.message || 'Could not process that photo.');
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
   return (
     <Sheet label="Claim bounty" onClose={onClose}>
       <div className="space-y-4 pt-2">
         <div className="text-center">
           <h2 className="text-2xl font-black tracking-tight">Claim {berries(bounty.reward)}</h2>
-          <p className="mt-1 text-sm text-zinc-400">You beat {leader?.name ?? bounty.leader} at a store event? Tell us where and when. It’s paid once it’s approved.</p>
+          <p className="mt-1 text-sm text-zinc-400">
+            Beat {leader?.name ?? bounty.leader} at your store? Pick the leader you played and tell us where and when.
+          </p>
         </div>
-        <textarea
-          value={note}
-          onChange={(e) => setNote(e.target.value.slice(0, 300))}
-          rows={3}
-          placeholder="e.g. Saturday locals at Grand Line Games, round 3"
-          className="w-full rounded-2xl bg-ink-800/90 p-3 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
-        />
+
+        {/* Leader Picker */}
+        <div className="space-y-2">
+          <label className="block text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-400">
+            Your Leader
+          </label>
+          {myLeader ? (
+            <div className="flex items-center gap-3 rounded-2xl bg-ink-800/90 p-2.5 ring-1 ring-blood-500/40">
+              <div className="relative aspect-[63/88] w-10 shrink-0 overflow-hidden rounded-lg">
+                <CardImage card={myLeader} className="absolute inset-0" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-black text-white">{myLeader.name}</p>
+                <p className="text-[11px] font-bold text-blood-400">{myLeader.baseId}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMyLeader(null);
+                  setLeaderSearch('');
+                }}
+                aria-label="Change selected leader"
+                className="rounded-xl bg-ink-900 p-2 text-zinc-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                <input
+                  type="text"
+                  value={leaderSearch}
+                  onChange={(e) => setLeaderSearch(e.target.value)}
+                  placeholder="Search your leader (e.g. Luffy, OP05-060)…"
+                  className="w-full rounded-2xl bg-ink-800/90 py-2.5 pl-10 pr-3.5 text-sm ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
+                />
+              </div>
+              {leaderMatches.length > 0 && (
+                <ul className="max-h-44 space-y-1 overflow-y-auto rounded-2xl bg-ink-900/90 p-1.5 ring-1 ring-white/10">
+                  {leaderMatches.map((c) => (
+                    <li key={c.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMyLeader(c);
+                          setLeaderSearch('');
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl p-1.5 text-left transition hover:bg-white/5"
+                      >
+                        <div className="relative aspect-[63/88] w-8 shrink-0 overflow-hidden rounded">
+                          <CardImage card={c} className="absolute inset-0" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-black text-white">{c.name}</p>
+                          <p className="text-[10px] font-bold text-zinc-400">{c.baseId}</p>
+                        </div>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Opponent Name (optional) */}
+        <div className="space-y-1.5">
+          <label className="block text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-400">
+            Opponent <span className="font-semibold normal-case text-zinc-500">(optional)</span>
+          </label>
+          <input
+            type="text"
+            value={opponentName}
+            onChange={(e) => setOpponentName(e.target.value.slice(0, 40))}
+            placeholder="Who ran the bountied leader?"
+            className="w-full rounded-2xl bg-ink-800/90 px-3.5 py-2.5 text-sm ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
+          />
+        </div>
+
+        {/* Where & When Note */}
+        <div className="space-y-1.5">
+          <label className="block text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-400">
+            Details
+          </label>
+          <textarea
+            value={note}
+            onChange={(e) => setNote(e.target.value.slice(0, 300))}
+            rows={2}
+            placeholder="e.g. Saturday locals at Grand Line Games, round 3"
+            className="w-full rounded-2xl bg-ink-800/90 p-3 text-sm ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
+          />
+        </div>
+
+        {/* Optional Photo Proof */}
+        <div className="space-y-2">
+          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onPickPhoto} />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-400">
+              Photo Proof <span className="font-semibold normal-case text-zinc-500">(optional)</span>
+            </span>
+            {proofImage && (
+              <button
+                type="button"
+                onClick={() => setProofImage(null)}
+                className="text-xs font-bold text-blood-300 hover:text-blood-200"
+              >
+                Remove photo
+              </button>
+            )}
+          </div>
+          {proofImage ? (
+            <div className="relative overflow-hidden rounded-2xl bg-ink-900 ring-1 ring-white/10">
+              <img src={proofImage} alt="Claim proof" className="max-h-48 w-full object-contain" />
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={photoBusy}
+              onClick={() => fileRef.current?.click()}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-ink-800/80 py-3 text-xs font-bold text-zinc-200 ring-1 ring-white/10 transition hover:bg-ink-800 active:scale-[0.98] disabled:opacity-50"
+            >
+              <Camera className="h-4 w-4 text-blood-400" />
+              {photoBusy ? 'Compressing photo…' : 'Attach a picture (table / bracket photo)'}
+            </button>
+          )}
+        </div>
+
         <ErrorNote>{error}</ErrorNote>
         <PrimaryButton
           type="button"
           loading={busy}
-          disabled={!note.trim()}
+          disabled={!note.trim() || !myLeader || photoBusy}
           onClick={async () => {
             setBusy(true);
             setError('');
             try {
-              await submitClaim(bounty.id, user.uid, profile.username, note);
+              await submitClaim(bounty.id, user.uid, profile.username, note, {
+                claimerLeader: myLeader.baseId,
+                opponentName,
+                proofImage
+              });
               onClose();
             } catch {
-              setError('Couldn’t send your claim. The bounty may have closed.');
+              setError('Couldn’t send your claim. The bounty may have been locked or closed.');
               setBusy(false);
             }
           }}
         >
           Send claim
         </PrimaryButton>
-        <p className="text-center text-xs text-zinc-500">Honor system. One claim per bounty.</p>
+        <p className="text-center text-xs text-zinc-500">
+          Tip: Win against this leader in an LGS Match to auto-submit &amp; lock the bounty instantly!
+        </p>
       </div>
     </Sheet>
   );
@@ -205,10 +367,12 @@ function BountyCard({ bounty, leader, uid, onClaim }) {
     [bounty.id, uid]
   );
   const status = claim?.status;
+  const lockedByOther = Boolean(bounty.lockedBy && bounty.lockedBy !== uid);
+  const lockedByMe = Boolean(bounty.lockedBy && bounty.lockedBy === uid);
   return (
     <li className={`${POSTER} flex gap-3 p-3`}>
-      <div className="relative aspect-[63/88] w-20 shrink-0 self-start overflow-hidden rounded border-2 border-[#5b3a1a]">
-        {leader && <CardImage card={leader} className="absolute inset-0" />}
+      <div className="relative aspect-[63/88] w-20 shrink-0 self-start overflow-hidden rounded border-2 border-[#5b3a1a] bg-[#5b3a1a]">
+        {leader && <CardImage card={leader} className="absolute inset-0 h-full w-full" />}
       </div>
       <div className="min-w-0 flex-1">
         <p className="font-serif text-lg font-black leading-tight tracking-widest">WANTED</p>
@@ -216,16 +380,29 @@ function BountyCard({ bounty, leader, uid, onClaim }) {
         <p className="font-serif text-2xl font-black tabular-nums">{berries(bounty.reward)}</p>
         {bounty.note && <p className="text-xs font-semibold opacity-80">{bounty.note}</p>}
         <div className="mt-2">
-          {claim === undefined ? null : !claim ? (
+          {lockedByOther ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#3b2410]/15 px-2.5 py-1 text-[11px] font-black text-[#3b2410]">
+              <Lock className="h-3 w-3 shrink-0" />
+              Locked by {bounty.lockedByName || 'a player'} · Pending admin
+            </span>
+          ) : claim === undefined ? null : !claim ? (
             <button type="button" onClick={onClaim} className="flex items-center gap-1.5 rounded-full bg-[#3b2410] px-3.5 py-1.5 text-xs font-black text-[#e9d3a5] active:scale-95">
               <Swords className="h-3.5 w-3.5" /> I beat it
             </button>
           ) : status === 'pending' ? (
             <span className="flex flex-wrap items-center gap-2 text-xs font-black">
-              <Hourglass className="h-3.5 w-3.5" /> Claim pending
-              <button type="button" onClick={() => withdrawClaim(bounty.id, uid).catch(() => {})} className="font-bold underline opacity-70">
-                Withdraw
-              </button>
+              {lockedByMe ? (
+                <>
+                  <Lock className="h-3.5 w-3.5" /> Locked in! Pending admin payout
+                </>
+              ) : (
+                <>
+                  <Hourglass className="h-3.5 w-3.5" /> Claim pending
+                  <button type="button" onClick={() => withdrawClaim(bounty.id, uid).catch(() => {})} className="font-bold underline opacity-70">
+                    Withdraw
+                  </button>
+                </>
+              )}
             </span>
           ) : status === 'approved' ? (
             <span className="flex items-center gap-1.5 text-xs font-black text-emerald-800">
@@ -242,7 +419,7 @@ function BountyCard({ bounty, leader, uid, onClaim }) {
   );
 }
 
-function BountyBoard({ uid, index }) {
+function BountyBoard({ uid, index, leaders }) {
   const [list, setList] = useState(null);
   const [claiming, setClaiming] = useState(null);
   useEffect(
@@ -259,7 +436,9 @@ function BountyBoard({ uid, index }) {
       <h3 className="mb-2 flex items-center gap-1.5 px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
         <Skull className="h-3.5 w-3.5 text-blood-400" /> Bounty Board
       </h3>
-      <p className="mb-3 px-1 text-xs text-zinc-500">Beat one of these leaders at your local game store and claim the reward.</p>
+      <p className="mb-3 px-1 text-xs text-zinc-500">
+        Beat one of these leaders in an LGS Match to auto-claim &amp; lock it, or submit a manual claim below.
+      </p>
       {list === null ? (
         <div className="skeleton h-28 rounded-xl" />
       ) : list.length === 0 ? (
@@ -273,7 +452,14 @@ function BountyBoard({ uid, index }) {
           ))}
         </ul>
       )}
-      {claiming && <ClaimSheet bounty={claiming} leader={index.byId.get(claiming.leader)} onClose={() => setClaiming(null)} />}
+      {claiming && (
+        <ClaimSheet
+          bounty={claiming}
+          leader={index.byId.get(claiming.leader)}
+          leaders={leaders}
+          onClose={() => setClaiming(null)}
+        />
+      )}
     </section>
   );
 }
@@ -283,6 +469,10 @@ export default function BountiesScreen() {
   const { cards } = useCardDb();
   const now = useNow(30_000);
   const index = useMemo(() => buildCardIndex(cards), [cards]);
+  const leaders = useMemo(
+    () => cards.filter((c) => c.category === 'Leader' && !c.isAlt),
+    [cards]
+  );
   const frozen = isBountyFrozen(profile, now);
   const freezeEnd = freezeUntilMs(profile?.bountyFreeze);
   return (
@@ -307,7 +497,7 @@ export default function BountiesScreen() {
           <TopTen me={user.uid} profile={profile} now={now} />
         </div>
         <div className="lg:col-span-7 xl:col-span-8">
-          <BountyBoard uid={user.uid} index={index} />
+          <BountyBoard uid={user.uid} index={index} leaders={leaders} />
         </div>
       </div>
     </div>

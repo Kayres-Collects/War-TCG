@@ -101,10 +101,11 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // bounties/{id} → Bounty Board posts (admin only). claims/{uid} → one honor-system claim per player per bounty.
+    // bounties/{id} → Bounty Board posts (admin only; LGS winners may atomically lock an active unlocked bounty with a verified claim).
+    // claims/{uid} → one claim per player per bounty (manual with leader + optional photo, or auto-verified LGS match).
     match /bounties/{bountyId} {
       allow read: if signedIn();
-      allow create, update: if isAdmin()
+      allow create: if isAdmin()
         && request.resource.data.keys().hasOnly(['leader', 'reward', 'note', 'active', 'createdAt'])
         && request.resource.data.leader is string
         && request.resource.data.reward is int
@@ -113,6 +114,27 @@ service cloud.firestore {
         && request.resource.data.note is string
         && request.resource.data.note.size() <= 200
         && request.resource.data.active is bool;
+      allow update: if (isAdmin()
+          && request.resource.data.keys().hasOnly(['leader', 'reward', 'note', 'active', 'createdAt', 'lockedBy', 'lockedByName', 'lockedAt', 'lockedMatchCode'])
+          && request.resource.data.leader is string
+          && request.resource.data.reward is int
+          && request.resource.data.reward >= 1
+          && request.resource.data.reward <= 1000000
+          && request.resource.data.note is string
+          && request.resource.data.note.size() <= 200
+          && request.resource.data.active is bool)
+        || (signedIn()
+          && notBanned()
+          && resource.data.active == true
+          && (!('lockedBy' in resource.data) || resource.data.lockedBy == null)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lockedBy', 'lockedByName', 'lockedAt', 'lockedMatchCode'])
+          && request.resource.data.lockedBy == request.auth.uid
+          && request.resource.data.lockedByName == myUsername()
+          && request.resource.data.lockedAt == request.time
+          && request.resource.data.lockedMatchCode is string
+          && existsAfter(/databases/$(database)/documents/bounties/$(bountyId)/claims/$(request.auth.uid))
+          && getAfter(/databases/$(database)/documents/bounties/$(bountyId)/claims/$(request.auth.uid)).data.source == 'lgs'
+          && getAfter(/databases/$(database)/documents/bounties/$(bountyId)/claims/$(request.auth.uid)).data.gameCode == request.resource.data.lockedMatchCode);
       allow delete: if isAdmin();
 
       match /claims/{claimUid} {
@@ -121,16 +143,46 @@ service cloud.firestore {
           && notBanned()
           && request.auth.uid == claimUid
           && get(/databases/$(database)/documents/bounties/$(bountyId)).data.active == true
-          && request.resource.data.keys().hasOnly(['name', 'note', 'status', 'createdAt'])
+          && (!('lockedBy' in get(/databases/$(database)/documents/bounties/$(bountyId)).data)
+              || get(/databases/$(database)/documents/bounties/$(bountyId)).data.lockedBy == null
+              || get(/databases/$(database)/documents/bounties/$(bountyId)).data.lockedBy == request.auth.uid)
+          && request.resource.data.keys().hasOnly([
+            'name', 'note', 'claimerLeader', 'opponentUid', 'opponentName',
+            'proofImage', 'source', 'gameCode', 'matchId', 'status', 'createdAt'
+          ])
           && request.resource.data.name == myUsername()
           && request.resource.data.note is string
           && request.resource.data.note.size() <= 300
+          && (!('claimerLeader' in request.resource.data)
+              || request.resource.data.claimerLeader == null
+              || (request.resource.data.claimerLeader is string && request.resource.data.claimerLeader.size() <= 24))
+          && (!('opponentUid' in request.resource.data)
+              || request.resource.data.opponentUid == null
+              || (request.resource.data.opponentUid is string && request.resource.data.opponentUid.size() <= 128))
+          && (!('opponentName' in request.resource.data)
+              || request.resource.data.opponentName == null
+              || (request.resource.data.opponentName is string && request.resource.data.opponentName.size() <= 40))
+          && (!('proofImage' in request.resource.data)
+              || request.resource.data.proofImage == null
+              || (request.resource.data.proofImage is string && request.resource.data.proofImage.size() <= 190000))
+          && (!('source' in request.resource.data)
+              || request.resource.data.source == 'manual'
+              || (request.resource.data.source == 'lgs'
+                  && request.resource.data.gameCode is string
+                  && request.resource.data.matchId is string
+                  && get(/databases/$(database)/documents/games/$(request.resource.data.gameCode)).data.settings.mode == 'lgs'
+                  && get(/databases/$(database)/documents/games/$(request.resource.data.gameCode)/results/$(request.resource.data.matchId)).data.confirmed == true
+                  && get(/databases/$(database)/documents/games/$(request.resource.data.gameCode)/results/$(request.resource.data.matchId)).data.winner == request.auth.uid))
           && request.resource.data.status == 'pending'
           && request.resource.data.createdAt == request.time;
         allow update: if isAdmin()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'decidedAt'])
           && request.resource.data.status in ['approved', 'denied'];
-        allow delete: if isAdmin() || (signedIn() && request.auth.uid == claimUid && resource.data.status == 'pending');
+        allow delete: if isAdmin()
+          || (signedIn()
+              && request.auth.uid == claimUid
+              && resource.data.status == 'pending'
+              && (!('source' in resource.data) || resource.data.source != 'lgs'));
       }
     }
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Timestamp, doc, getDoc } from 'firebase/firestore';
-import { AlertTriangle, Check, ChevronLeft, ClipboardList, Copy, Crown, Hourglass, Layers, LogOut, Settings2, Share2, Snowflake, Swords, Trash2, Trophy, UserMinus, Users, X } from 'lucide-react';
+import { Timestamp, doc, getDoc, onSnapshot, query, where } from 'firebase/firestore';
+import { AlertTriangle, Check, ChevronLeft, ClipboardList, Copy, Crown, Hourglass, Layers, Lock, LogOut, Settings2, Share2, Skull, Snowflake, Swords, Trash2, Trophy, UserMinus, Users, X } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { useAuth } from '../auth/context';
 import { useCardDb } from '../hooks/useCardDb';
@@ -11,6 +11,7 @@ import { buildCardIndex, leaderDisplay } from '../lib/inventory';
 import { dealLives, deriveGame, describeSettings, hostAction, modeInfo, myStage, planEvents } from '../lib/play';
 import { deleteGame, dropPlayer, endGame, gameLink, hostEvents, joinGame, kickPlayer, leaveGame, reopenGame, startGame } from '../lib/games';
 import { syncLgsMatchLog } from '../lib/lgsLog';
+import { baseLeaderId } from '../lib/matchStats';
 import { installGameSfx } from '../lib/sfx';
 import { hasSeen, markSeen } from '../play/seen';
 import CardImage from '../components/CardImage';
@@ -22,7 +23,7 @@ import MatchStage from '../components/play/MatchStage';
 import VsReveal from '../components/play/VsReveal';
 import { BracketBoard, CasualBoard, KothBoard, LifeBoard, MatchList, MovieBoard } from '../components/play/Boards';
 import { BountyOverlay, ChampionScreen, DethronedOverlay, LifeDraft, ResultSplash, TearOverlay } from '../components/play/Overlays';
-import { PAIR_WINDOW_MS, claimPayout, formatBanRemaining, isBountyFrozen, pairKey, pairMultiplier, tsToMs } from '../lib/bounty';
+import { PAIR_WINDOW_MS, autoClaimLgsBounty, berries, bountiesRef, claimPayout, formatBanRemaining, isBountyFrozen, pairKey, pairMultiplier, tsToMs } from '../lib/bounty';
 import { sendFriendInvites } from '../lib/friends';
 import FriendPicker from '../components/friends/FriendPicker';
 import { MoviePick, MovieSpin, MovieWheelSheet } from '../components/play/Movie';
@@ -144,7 +145,7 @@ function lobbyProblems(game, players) {
   return { problems, warnings };
 }
 
-function Lobby({ code, game, players, me, myName, isHost, index, accountMovies, wheelLoaded, onPickDecks, onOpenWheel }) {
+function Lobby({ code, game, players, me, myName, isHost, index, accountMovies, wheelLoaded, activeBounties = [], onPickDecks, onOpenWheel }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [frozenMap, setFrozenMap] = useState({});
@@ -222,6 +223,17 @@ function Lobby({ code, game, players, me, myName, isHost, index, accountMovies, 
   const myWheelCount = mine ? (mine.movies?.length ?? 0) : accountMovies.length;
   const anyFrozen = s.stakes === 'bounty' && Object.values(frozenMap).some(Boolean);
 
+  // Check if the other player in an LGS lobby is running a leader currently wanted on the Bounty Board.
+  const lobbyBountyTargets = useMemo(() => {
+    if (s.mode !== 'lgs' || !activeBounties.length) return [];
+    const opp = players.find((p) => p.uid !== me);
+    const oppBase = baseLeaderId(opp?.decks?.[0]?.leader, index);
+    if (!opp || !oppBase) return [];
+    return activeBounties
+      .filter((b) => !b.lockedBy && baseLeaderId(b.leader, index) === oppBase)
+      .map((b) => ({ bounty: b, oppName: opp.name, leaderCard: index.byId.get(b.leader) ?? index.byId.get(oppBase) }));
+  }, [s.mode, activeBounties, players, me, index]);
+
   return (
     <>
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-blood-600/30 to-ink-850 p-5 ring-1 ring-blood-500/30">
@@ -232,6 +244,17 @@ function Lobby({ code, game, players, me, myName, isHost, index, accountMovies, 
       </div>
 
       <Invite code={code} game={game} players={players} me={me} myName={myName} />
+
+      {lobbyBountyTargets.map(({ bounty, oppName, leaderCard }) => (
+        <div key={bounty.id} className="flex items-start gap-2.5 rounded-2xl bg-amber-400/15 p-3.5 text-xs text-amber-100 ring-1 ring-amber-400/45">
+          <Skull className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+          <span>
+            <b className="text-amber-300">Bounty Board Target!</b> {oppName} is running{' '}
+            <b>{leaderCard?.name ?? bounty.leader}</b> — win this LGS Match to auto-send &amp; lock the{' '}
+            <b className="text-amber-300">{berries(bounty.reward)}</b> bounty for admin payout!
+          </span>
+        </div>
+      ))}
 
       {anyFrozen && (
         <div className="flex items-start gap-2.5 rounded-2xl bg-sky-500/15 p-3.5 text-xs text-sky-200 ring-1 ring-sky-400/35">
@@ -423,7 +446,7 @@ function StatusCard({ stage, names, me }) {
   );
 }
 
-function Running({ code, game, results, actions, payouts, me, isHost, index, onOpenMatch }) {
+function Running({ code, game, results, actions, payouts, me, isHost, index, activeBounties = [], onOpenMatch }) {
   const [tab, setTab] = useState('game');
   const [busy, setBusy] = useState(false);
   const [, force] = useState(0);
@@ -468,6 +491,78 @@ function Running({ code, game, results, actions, payouts, me, isHost, index, onO
       active = false;
     };
   }, [s.mode, st.matches, me, code, game, names, index]);
+
+  // LGS mode: detect active Bounty Board targets on the opponent's leader, and auto-submit & lock on confirmed win.
+  const myLiveLgsMatch = useMemo(
+    () => (s.mode === 'lgs' ? st.matches.find((x) => x.a === me || x.b === me) ?? null : null),
+    [s.mode, st.matches, me]
+  );
+
+  const lgsBountyTargets = useMemo(() => {
+    if (s.mode !== 'lgs' || !myLiveLgsMatch || !activeBounties.length) return [];
+    const oppUid = myLiveLgsMatch.a === me ? myLiveLgsMatch.b : myLiveLgsMatch.a;
+    const oppLeader = baseLeaderId(myLiveLgsMatch.decks?.[oppUid]?.leader, index);
+    if (!oppLeader) return [];
+    const oppName = names.get(oppUid) ?? 'Opponent';
+    return activeBounties
+      .filter((b) => (!b.lockedBy || b.lockedBy === me) && baseLeaderId(b.leader, index) === oppLeader)
+      .map((b) => ({
+        bounty: b,
+        oppUid,
+        oppName,
+        leaderCard: index.byId.get(b.leader) ?? index.byId.get(oppLeader)
+      }));
+  }, [s.mode, myLiveLgsMatch, activeBounties, me, index, names]);
+
+  const bountyTried = useRef(new Set());
+  const [autoClaimedBounties, setAutoClaimedBounties] = useState([]);
+  useEffect(() => {
+    if (s.mode !== 'lgs' || !myLiveLgsMatch?.result || myLiveLgsMatch.result.auto) return;
+    if (myLiveLgsMatch.winner !== me) return;
+    if (!lgsBountyTargets.length) return;
+    const myLeader = baseLeaderId(myLiveLgsMatch.decks?.[me]?.leader, index);
+    const myName = names.get(me) ?? 'Player';
+    let active = true;
+    for (const { bounty, oppUid, oppName, leaderCard } of lgsBountyTargets) {
+      if (bounty.lockedBy && bounty.lockedBy !== me) continue;
+      if (bountyTried.current.has(bounty.id)) continue;
+      bountyTried.current.add(bounty.id);
+      autoClaimLgsBounty({
+        bountyId: bounty.id,
+        code,
+        matchId: myLiveLgsMatch.id,
+        winnerUid: me,
+        winnerName: myName,
+        winnerLeader: myLeader,
+        loserUid: oppUid,
+        loserName: oppName,
+        score: myLiveLgsMatch.result.score ?? '',
+        stakes: s.stakes
+      })
+        .then((res) => {
+          if (!active || !res) return;
+          setAutoClaimedBounties((prev) =>
+            prev.some((x) => x.bountyId === bounty.id)
+              ? prev
+              : [
+                  ...prev,
+                  {
+                    bountyId: bounty.id,
+                    reward: bounty.reward,
+                    leaderName: leaderCard?.name ?? bounty.leader,
+                    oppName
+                  }
+                ]
+          );
+        })
+        .catch(() => {
+          bountyTried.current.delete(bounty.id);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [s.mode, s.stakes, myLiveLgsMatch, lgsBountyTargets, me, code, index, names]);
 
   const host = async () => {
     if (!action || action.kind === 'wait') return;
@@ -615,6 +710,18 @@ function Running({ code, game, results, actions, payouts, me, isHost, index, onO
           </ul>
         ) : isLgs ? (
           <div className="space-y-4">
+            {autoClaimedBounties.map((b) => (
+              <div
+                key={b.bountyId}
+                className="flex items-start gap-2.5 rounded-2xl bg-amber-400/15 px-4 py-3 text-left text-xs text-amber-100 ring-1 ring-amber-400/45"
+              >
+                <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                <span>
+                  <b className="text-amber-300">Bounty Claimed &amp; Locked!</b> Your win over {b.oppName}’s{' '}
+                  <b>{b.leaderName}</b> was auto-sent to admins for <b className="text-amber-300">{berries(b.reward)}</b> payout.
+                </span>
+              </div>
+            ))}
             {localSaved && (
               <div className="flex items-center justify-center gap-2 rounded-2xl bg-sky-500/15 px-4 py-3 text-sm font-bold text-sky-300 ring-1 ring-sky-400/40">
                 <ClipboardList className="h-4 w-4 shrink-0" />
@@ -631,7 +738,26 @@ function Running({ code, game, results, actions, payouts, me, isHost, index, onO
   } else if (showMovieSpin) {
     gameTab = <MovieSpin key={movieRow.round} code={code} game={game} row={movieRow} me={me} names={names} onLockDone={onMovieLockDone} />;
   } else if (stage.kind === 'match') {
-    gameTab = <MatchStage code={code} game={game} match={stage.match} names={names} me={me} index={index} kingUid={st.koth?.king} />;
+    gameTab = (
+      <div className="space-y-3">
+        {lgsBountyTargets
+          .filter(({ bounty }) => !bounty.lockedBy)
+          .map(({ bounty, oppName, leaderCard }) => (
+            <div
+              key={bounty.id}
+              className="flex items-start gap-2.5 rounded-2xl bg-amber-400/15 px-3.5 py-3 text-xs text-amber-100 ring-1 ring-amber-400/45"
+            >
+              <Skull className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+              <span>
+                <b className="text-amber-300">Bounty Board Target!</b> Beat {oppName}’s{' '}
+                <b>{leaderCard?.name ?? bounty.leader}</b> to auto-claim &amp; lock{' '}
+                <b className="text-amber-300">{berries(bounty.reward)}</b>!
+              </span>
+            </div>
+          ))}
+        <MatchStage code={code} game={game} match={stage.match} names={names} me={me} index={index} kingUid={st.koth?.king} />
+      </div>
+    );
   } else if (stage.kind === 'pick') {
     gameTab = <MoviePick code={code} game={game} row={stage.row} me={me} names={names} index={index} />;
   } else {
@@ -741,8 +867,19 @@ export default function GameView({ code, onClose }) {
   const { movies: accountMovies, loaded: wheelLoaded, saveMovies: saveAccountMovies } = useMovieWheel();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
   const [sheet, setSheet] = useState(null);
+  const [activeBounties, setActiveBounties] = useState([]);
+  const isLgsGame = game?.settings?.mode === 'lgs';
 
   useEffect(() => installGameSfx(), []);
+
+  useEffect(() => {
+    if (!isLgsGame) return;
+    return onSnapshot(
+      query(bountiesRef(), where('active', '==', true)),
+      (snap) => setActiveBounties(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+      () => setActiveBounties([])
+    );
+  }, [isLgsGame]);
 
   if (loading) {
     return (
@@ -826,6 +963,7 @@ export default function GameView({ code, onClose }) {
             index={index}
             accountMovies={accountMovies}
             wheelLoaded={wheelLoaded}
+            activeBounties={activeBounties}
             onPickDecks={() => setSheet({ type: 'decks' })}
             onOpenWheel={() => setSheet({ type: 'wheel' })}
           />
@@ -854,6 +992,7 @@ export default function GameView({ code, onClose }) {
           me={me}
           isHost={isHost}
           index={index}
+          activeBounties={activeBounties}
           onOpenMatch={(m) => setSheet({ type: 'match', id: m.id })}
         />
       )}

@@ -111,3 +111,72 @@ export async function compressAvatarFile(file, crop = null) {
     closeBitmap?.();
   }
 }
+
+const MAX_PROOF_CHARS = 175_000;
+
+function renderFitted(source, sw, sh, maxSide, quality) {
+  const scale = Math.min(1, maxSide / Math.max(sw, sh));
+  const w = Math.max(1, Math.round(sw * scale));
+  const h = Math.max(1, Math.round(sh * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Image processing isn’t supported in this browser.');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, 0, 0, w, h);
+  const webp = canvas.toDataURL('image/webp', quality);
+  if (webp.startsWith('data:image/webp')) return webp;
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
+// Compresses an uploaded photo proof (e.g. bounty claim screenshot/table photo) preserving aspect ratio.
+export async function compressProofImage(file) {
+  if (!file) throw new Error('No image selected.');
+  if (!file.type || !file.type.startsWith('image/')) {
+    throw new Error('Please choose an image file (JPG, PNG, or WebP).');
+  }
+
+  let source;
+  let sw;
+  let sh;
+  let closeBitmap = null;
+
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bmp = await createImageBitmap(file);
+      source = bmp;
+      sw = bmp.width;
+      sh = bmp.height;
+      closeBitmap = () => bmp.close?.();
+    } catch {
+      const img = await loadImage(file);
+      source = img;
+      sw = img.naturalWidth || img.width;
+      sh = img.naturalHeight || img.height;
+    }
+  } else {
+    const img = await loadImage(file);
+    source = img;
+    sw = img.naturalWidth || img.width;
+    sh = img.naturalHeight || img.height;
+  }
+
+  try {
+    if (!sw || !sh) throw new Error('That image appears to be empty.');
+    const attempts = [
+      [760, 0.78],
+      [640, 0.68],
+      [520, 0.58],
+      [420, 0.5]
+    ];
+    for (const [maxSide, q] of attempts) {
+      const dataUrl = renderFitted(source, sw, sh, maxSide, q);
+      if (dataUrl.length <= MAX_PROOF_CHARS) return dataUrl;
+    }
+    throw new Error('Photo is still too large after compressing. Try a smaller image.');
+  } finally {
+    closeBitmap?.();
+  }
+}
