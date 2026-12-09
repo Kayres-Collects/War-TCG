@@ -1,10 +1,10 @@
 import { Suspense, lazy } from 'react';
 import AuthProvider from './auth/AuthProvider.jsx';
 import Root from './Root.jsx';
+import { isAdminPage } from './lib/firebase.js';
 
-// The admin page (Bounty Board management) lives at ?admin with its own login.
+// The admin page (Bounty Board management) lives at ?admin with its own isolated Firebase Auth session.
 const AdminApp = lazy(() => import('./admin/AdminApp.jsx'));
-const isAdminPage = new URLSearchParams(location.search).has('admin');
 
 export default function Entry() {
   if (isAdminPage) {
