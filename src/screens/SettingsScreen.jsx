@@ -889,21 +889,9 @@ export default function SettingsScreen({ initialCategory = 'account', onClose })
         <main className="min-w-0 flex-1 overflow-y-auto overscroll-contain">
           <div className="mx-auto max-w-3xl space-y-6 px-4 py-6 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6 lg:px-8 lg:py-8">
             <div className="border-b border-white/[0.06] pb-4">
-              <div className="flex items-center justify-between gap-3">
-                <h1 className="text-2xl font-black tracking-tight text-white lg:text-[26px]">
-                  {activeMeta.label}
-                </h1>
-                {!sidebarOpen && (
-                  <button
-                    type="button"
-                    onClick={() => setSidebarOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-ink-850 px-3 py-1.5 text-xs font-bold text-zinc-300 ring-1 ring-white/10 transition hover:bg-ink-800 hover:text-white active:scale-95"
-                  >
-                    <PanelLeftOpen className="h-3.5 w-3.5 text-blood-400" />
-                    Categories
-                  </button>
-                )}
-              </div>
+              <h1 className="text-2xl font-black tracking-tight text-white lg:text-[26px]">
+                {activeMeta.label}
+              </h1>
               {activeMeta.description && (
                 <p className="mt-1 text-sm text-zinc-400">{activeMeta.description}</p>
               )}

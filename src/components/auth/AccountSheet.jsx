@@ -461,7 +461,7 @@ export default function AccountSheet({ onClose, onOpenSettings }) {
             <Settings className="h-4 w-4 shrink-0 text-blood-400" />
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-bold text-white">General Settings</span>
-              <span className="block text-xs text-zinc-400">Account, themes & app preferences</span>
+              <span className="block text-xs text-zinc-400">App preferences</span>
             </span>
             <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
           </button>
