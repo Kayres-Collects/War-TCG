@@ -5,6 +5,7 @@ import {
   Bug,
   ChevronRight,
   Flag,
+  Lightbulb,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
@@ -31,12 +32,14 @@ export default function AdminShell({
 }) {
   const {
     pendingClaimCount = 0,
+    pendingFeatureCount = 0,
     pendingProxyCount = 0,
     openPriceReportCount = 0,
     openBugCount = 0,
     openFlagCount = 0
   } = attention || {};
-  const totalAttention = pendingClaimCount + pendingProxyCount + openPriceReportCount + openBugCount + openFlagCount;
+  const totalAttention =
+    pendingClaimCount + pendingFeatureCount + pendingProxyCount + openPriceReportCount + openBugCount + openFlagCount;
   const availSheets = availableSheetsFrom(shop);
   const shopPaused = Boolean(shop?.ordersClosed);
 
@@ -289,6 +292,16 @@ export default function AdminShell({
                 >
                   <Flag className="h-3.5 w-3.5" />
                   {openPriceReportCount} {openPriceReportCount === 1 ? 'price flag' : 'price flags'}
+                </button>
+              )}
+              {pendingFeatureCount > 0 && activeTab !== 'features' && (
+                <button
+                  type="button"
+                  onClick={() => onSelectTab('features')}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400/15 px-2.5 py-1.5 text-xs font-bold text-amber-200 ring-1 ring-amber-400/30 transition hover:bg-amber-400/25"
+                >
+                  <Lightbulb className="h-3.5 w-3.5" />
+                  {pendingFeatureCount} {pendingFeatureCount === 1 ? 'idea' : 'ideas'}
                 </button>
               )}
               {openBugCount > 0 && activeTab !== 'bugs' && (

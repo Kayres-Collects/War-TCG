@@ -21,6 +21,7 @@ import {
   Image,
   Layers,
   LayoutDashboard,
+  Lightbulb,
   Lock,
   LogOut,
   Search,
@@ -79,6 +80,7 @@ import AdminShell from './AdminShell';
 import PlayerInspector from './PlayerInspector';
 import EventsAndNotifyTab from './EventsAndNotifyTab';
 import BugReportsTab from './BugReportsTab';
+import FeatureRequestsTab from './FeatureRequestsTab';
 import ProxyShopTab from './ProxyShopTab';
 import PriceOverridesTab from './PriceOverridesTab';
 import CustomCardsTab from './CustomCardsTab';
@@ -104,6 +106,8 @@ const ACTION_BADGE = {
   event_end: ['Event End', 'bg-zinc-500/20 text-zinc-300 ring-white/15'],
   new_era: ['New Era', 'bg-blood-500/20 text-blood-300 ring-blood-500/40'],
   bug_update: ['Bug', 'bg-amber-400/15 text-amber-300 ring-amber-400/35'],
+  feature_idea: ['Admin Idea', 'bg-violet-500/20 text-violet-300 ring-violet-400/35'],
+  feature_update: ['Feature Board', 'bg-amber-400/15 text-amber-300 ring-amber-400/35'],
   shop_inventory: ['Shop Stock', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
   proxy_order: ['Proxy Order', 'bg-sky-500/15 text-sky-300 ring-sky-500/30'],
   price_override: ['Price Fix', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
@@ -542,6 +546,7 @@ function OverviewTab({
   shop,
   pendingClaimCount = 0,
   pendingLgsClaimCount = 0,
+  pendingFeatureCount = 0,
   pendingProxyCount = 0,
   openPriceReportCount = 0,
   openBugCount = 0,
@@ -585,6 +590,14 @@ function OverviewTab({
           ? `${pendingLgsClaimCount} LGS verified · review & pay out`
           : 'Review player claims & approve payouts',
       tone: 'text-amber-300 bg-amber-400/15 ring-amber-400/35'
+    },
+    pendingFeatureCount > 0 && {
+      id: 'features',
+      icon: Lightbulb,
+      label: 'Pending feature ideas',
+      value: pendingFeatureCount,
+      hint: 'Triage into Possible, Planned, or Working On',
+      tone: 'text-violet-300 bg-violet-500/15 ring-violet-400/35'
     },
     pendingProxyCount > 0 && {
       id: 'shop',
@@ -1341,6 +1354,8 @@ export default function AdminApp() {
   const [activeEvent, setActiveEvent] = useState(null);
   const [broadcasts, setBroadcasts] = useState([]);
   const [bugReports, setBugReports] = useState([]);
+  const [featureRequests, setFeatureRequests] = useState([]);
+  const [featureGroups, setFeatureGroups] = useState([]);
   const [shop, setShop] = useState({ exists: false, ...DEFAULT_SHOP_SETTINGS });
   const [proxyOrders, setProxyOrders] = useState([]);
 
@@ -1438,6 +1453,27 @@ export default function AdminApp() {
           ),
         () => setBugReports([])
       ),
+      onSnapshot(
+        query(collection(db, 'featureRequests'), orderBy('createdAt', 'desc'), limit(200)),
+        (snap) =>
+          setFeatureRequests(
+            snap.docs.map((d) => {
+              const data = d.data({ serverTimestamps: 'estimate' });
+              return {
+                id: d.id,
+                ...data,
+                createdMs: tsToMs(data.createdAt),
+                statusUpdatedMs: tsToMs(data.statusUpdatedAt)
+              };
+            })
+          ),
+        () => setFeatureRequests([])
+      ),
+      onSnapshot(
+        query(collection(db, 'featureGroups'), orderBy('createdAt', 'asc')),
+        (snap) => setFeatureGroups(snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) }))),
+        () => setFeatureGroups([])
+      ),
       subscribeShopSettings(setShop),
       subscribeAllProxyOrders(setProxyOrders)
     ];
@@ -1490,7 +1526,12 @@ export default function AdminApp() {
   const generalBugReports = useMemo(() => bugReports.filter((r) => !isPriceReport(r)), [bugReports]);
   const openPriceReportCount = useMemo(() => priceReports.filter((r) => r.status === 'open').length, [priceReports]);
   const openBugCount = useMemo(() => generalBugReports.filter((r) => r.status === 'open').length, [generalBugReports]);
+  const pendingFeatureCount = useMemo(() => featureRequests.filter((r) => r.status === 'pending').length, [featureRequests]);
   const pendingProxyCount = useMemo(() => proxyOrders.filter((o) => o.status === 'pending').length, [proxyOrders]);
+  const adminDisplayName = useMemo(
+    () => players.find((p) => p.id === user?.uid)?.username || user?.displayName || user?.email?.split('@')[0] || 'Admin',
+    [players, user]
+  );
   const eventLive = isLiveEventActive(activeEvent, now);
   const selectedPlayer = useMemo(() => players.find((p) => p.id === selectedUid) ?? null, [players, selectedUid]);
 
@@ -1648,6 +1689,14 @@ export default function AdminApp() {
       label: 'System & Support',
       items: [
         {
+          id: 'features',
+          label: 'Feature Board',
+          hint: 'Ideas, roadmap & groups',
+          description: 'Shared admin planning zone to triage player feature requests, group ideas, add timestamped notes, and plan updates.',
+          icon: Lightbulb,
+          badge: pendingFeatureCount
+        },
+        {
           id: 'bugs',
           label: 'Bug Reports',
           hint: 'Player-submitted issues',
@@ -1682,7 +1731,14 @@ export default function AdminApp() {
       onCloseSidebar={closeSidebar}
       onSignOut={() => signOut(auth)}
       shop={shop}
-      attention={{ pendingClaimCount, pendingProxyCount, openPriceReportCount, openBugCount, openFlagCount }}
+      attention={{
+        pendingClaimCount,
+        pendingFeatureCount,
+        pendingProxyCount,
+        openPriceReportCount,
+        openBugCount,
+        openFlagCount
+      }}
     >
       {tab === 'overview' && (
         <OverviewTab
@@ -1694,6 +1750,7 @@ export default function AdminApp() {
           shop={shop}
           pendingClaimCount={pendingClaimCount}
           pendingLgsClaimCount={pendingLgsClaimCount}
+          pendingFeatureCount={pendingFeatureCount}
           pendingProxyCount={pendingProxyCount}
           openPriceReportCount={openPriceReportCount}
           openBugCount={openBugCount}
@@ -1738,6 +1795,16 @@ export default function AdminApp() {
           index={index}
           now={now}
           adminUid={user.uid}
+        />
+      )}
+
+      {tab === 'features' && (
+        <FeatureRequestsTab
+          requests={featureRequests}
+          groups={featureGroups}
+          adminUid={user.uid}
+          adminName={adminDisplayName}
+          onSelectUid={inspectPlayer}
         />
       )}
 

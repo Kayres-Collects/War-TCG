@@ -788,6 +788,46 @@ service cloud.firestore {
       allow delete: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
     }
 
+    // featureRequests/{id} → player feature ideas & shared admin planning board.
+    // Players can submit new pending requests only; all reading, categorizing, grouping, notes, and admin ideas are admin-only.
+    match /featureRequests/{requestId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        || (signedIn()
+          && notBanned()
+          && request.resource.data.keys().hasOnly([
+            'uid', 'username', 'origin', 'area', 'title', 'description',
+            'version', 'status', 'groupId', 'priority', 'targetDate', 'notes',
+            'createdAt', 'statusUpdatedAt'
+          ])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.username == myUsername()
+          && request.resource.data.origin == 'player'
+          && request.resource.data.area in ['cards', 'scanner', 'inventory', 'decks', 'play', 'bounties', 'shop', 'ui', 'other']
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.title.size() <= 100
+          && request.resource.data.description is string
+          && request.resource.data.description.size() > 0
+          && request.resource.data.description.size() <= 1000
+          && request.resource.data.version is string
+          && request.resource.data.version.size() <= 20
+          && request.resource.data.status == 'pending'
+          && request.resource.data.groupId == null
+          && request.resource.data.priority == 'medium'
+          && request.resource.data.targetDate == ''
+          && request.resource.data.notes is list
+          && request.resource.data.notes.size() == 0
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.statusUpdatedAt == request.time);
+      allow update, delete: if isAdmin();
+    }
+
+    // featureGroups/{id} → admin-created groups for organizing related feature requests & ideas.
+    match /featureGroups/{groupId} {
+      allow read, write: if isAdmin();
+    }
+
     // friendCodes/{code} → permanent 6-character code mapping to a user's UID for QR/code friend adding.
     match /friendCodes/{code} {
       allow read: if signedIn();

@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Lightbulb,
   Loader2,
   LogOut,
   MoreVertical,
@@ -29,6 +30,7 @@ import { triggerPwaInstall, usePwaInstall } from '../../hooks/usePwaInstall';
 import { db } from '../../lib/firebase';
 import { friendlyAuthError } from '../../lib/authErrors';
 import { BUG_CATEGORIES, BUG_STATUS, deleteBugReport, submitBugReport } from '../../lib/bugReports';
+import { FEATURE_AREAS, submitFeatureRequest } from '../../lib/featureRequests';
 import { tsToMs } from '../../lib/bounty';
 import { timeAgo } from '../../lib/share';
 import { APP_VERSION, CHANGELOG } from '../../lib/changelog';
@@ -202,6 +204,106 @@ function ReportBugView({ uid, username, onBack }) {
   );
 }
 
+function RequestFeatureView({ uid, username, onBack }) {
+  const [area, setArea] = useState('other');
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [sent, setSent] = useState(false);
+
+  const onSubmit = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSent(false);
+    setBusy(true);
+    try {
+      await submitFeatureRequest({ uid, username, area, title, description });
+      setTitle('');
+      setDescription('');
+      setArea('other');
+      setSent(true);
+    } catch (err) {
+      setError(err?.message || 'Couldn’t send your feature idea. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4 pt-1">
+      <button
+        type="button"
+        onClick={onBack}
+        className="inline-flex items-center gap-1 rounded-full py-1 pr-2 text-xs font-bold text-zinc-400 hover:text-zinc-200 transition"
+      >
+        <ChevronLeft className="h-4 w-4" /> Back to account
+      </button>
+
+      <div>
+        <h2 className="flex items-center gap-2 text-2xl font-black tracking-tight text-white">
+          <Lightbulb className="h-6 w-6 text-amber-300" /> Request a feature
+        </h2>
+        <p className="mt-0.5 text-xs text-zinc-400">
+          Have a cool idea for War TCG? Send it straight to the admins — every suggestion goes into our planning board.
+        </p>
+      </div>
+
+      <form onSubmit={onSubmit} className="space-y-3.5">
+        <div className="space-y-1.5">
+          <span className="block px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">Part of the app</span>
+          <div className="flex flex-wrap gap-1.5">
+            {FEATURE_AREAS.map((a) => (
+              <button
+                key={a.id}
+                type="button"
+                onClick={() => setArea(a.id)}
+                className={`rounded-full px-3 py-1 text-xs font-bold ring-1 transition ${
+                  area === a.id ? 'bg-white text-ink-900 ring-white' : 'bg-ink-850 text-zinc-400 ring-white/10 hover:text-zinc-200'
+                }`}
+              >
+                {a.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <Field label="Your idea">
+          <TextInput
+            value={title}
+            onChange={(e) => setTitle(e.target.value.slice(0, 100))}
+            placeholder="e.g. Trade binder wish list or tournament bracket mode"
+            maxLength={100}
+          />
+        </Field>
+
+        <Field label="Details">
+          <textarea
+            value={description}
+            onChange={(e) => setDescription(e.target.value.slice(0, 1000))}
+            rows={4}
+            maxLength={1000}
+            placeholder="Describe how it would work and why it would be awesome…"
+            className="w-full rounded-2xl bg-ink-800/90 px-4 py-3 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
+          />
+        </Field>
+
+        <ErrorNote>{error}</ErrorNote>
+
+        {sent && (
+          <p className="flex items-center gap-2 rounded-2xl bg-emerald-500/15 px-3.5 py-2.5 text-xs font-bold text-emerald-300 ring-1 ring-emerald-500/30">
+            <CheckCircle2 className="h-4 w-4 shrink-0" /> Idea sent! Thanks for sharing your suggestion with the team.
+          </p>
+        )}
+
+        <PrimaryButton type="submit" loading={busy} disabled={!title.trim() || !description.trim()}>
+          <Send className="h-4 w-4" /> Send feature request
+        </PrimaryButton>
+      </form>
+    </div>
+  );
+}
+
 function InstallAppView({ pwa, onBack }) {
   const steps = pwa.isInApp
     ? [
@@ -358,6 +460,14 @@ export default function AccountSheet({ onClose, onOpenSettings }) {
     return (
       <Sheet label="Friends" onClose={onClose} size="lg">
         <FriendsView onBack={() => setView('main')} />
+      </Sheet>
+    );
+  }
+
+  if (view === 'feature') {
+    return (
+      <Sheet label="Request a feature" onClose={onClose} size="lg">
+        <RequestFeatureView uid={user?.uid} username={username} onBack={() => setView('main')} />
       </Sheet>
     );
   }
@@ -626,6 +736,19 @@ export default function AccountSheet({ onClose, onOpenSettings }) {
             </span>
             <span className="rounded-full bg-ink-800 px-2.5 py-0.5 text-[11px] font-black text-zinc-300 ring-1 ring-white/10">
               v{APP_VERSION}
+            </span>
+            <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setView('feature')}
+            className="flex w-full items-center gap-3 rounded-2xl bg-ink-850/90 px-4 py-3.5 text-left ring-1 ring-white/10 transition hover:bg-ink-800 active:scale-[0.98]"
+          >
+            <Lightbulb className="h-4 w-4 shrink-0 text-amber-300" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-bold text-white">Request a feature</span>
+              <span className="block text-xs text-zinc-400">Have a cool idea? Send it to the team</span>
             </span>
             <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
           </button>
