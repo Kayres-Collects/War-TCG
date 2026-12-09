@@ -1,4 +1,4 @@
-export const EMPTY_FILTER = { keywords: [], colors: [], categories: [], alts: false, don: 'off' };
+export const EMPTY_FILTER = { keywords: [], colors: [], categories: [], alts: false, don: 'off', leaked: false };
 
 export const COLOR_NAMES = ['Red', 'Green', 'Blue', 'Purple', 'Black', 'Yellow'];
 export const CATEGORY_NAMES = ['Leader', 'Character', 'Event', 'Stage'];
@@ -8,7 +8,12 @@ const SET_CODE = /^[a-z]{1,3}\d{1,3}$/; // op18, st01, eb02, prb02
 const CARD_ID = /^[a-z]{1,3}-?\d{1,3}-\d{1,3}/; // op18-001
 
 export const countActive = (f) =>
-  f.keywords.length + f.colors.length + f.categories.length + (f.alts ? 1 : 0) + (f.don && f.don !== 'off' ? 1 : 0);
+  f.keywords.length +
+  f.colors.length +
+  f.categories.length +
+  (f.alts ? 1 : 0) +
+  (f.don && f.don !== 'off' ? 1 : 0) +
+  (f.leaked ? 1 : 0);
 
 export const isEmptyFilter = (f) => countActive(f) === 0;
 
@@ -24,8 +29,15 @@ const setOf = (card) => squash(card.id.split('-')[0]);
 function matchesKeyword(card, raw, packLabels) {
   const kw = raw.trim().toLowerCase();
   const code = squash(kw);
+  if ((kw === 'leaked' || kw === 'leak' || kw === 'leaks') && card.isLeaked) return true;
   if (CARD_ID.test(kw)) return squash(card.id).startsWith(code);
-  if (SET_CODE.test(code) && (setOf(card) === code || packLabels[card.packId]?.includes(code) || card.types.some((t) => squash(t) === code))) {
+  if (
+    SET_CODE.test(code) &&
+    (setOf(card) === code ||
+      (card.leakSetCode && squash(card.leakSetCode) === code) ||
+      packLabels[card.packId]?.includes(code) ||
+      card.types.some((t) => squash(t) === code))
+  ) {
     return true;
   }
   return (
@@ -34,12 +46,14 @@ function matchesKeyword(card, raw, packLabels) {
     squash(card.rarity) === code ||
     card.attributes.some((a) => a.toLowerCase() === kw) ||
     card.types.some((t) => t.toLowerCase().includes(kw)) ||
+    (card.leakGroupName && card.leakGroupName.toLowerCase().includes(kw)) ||
     card.name.toLowerCase().includes(kw)
   );
 }
 
 // Set codes are OR'd together ("op17" + "op18" = either set); every other keyword must match (AND).
 export function matchesFilter(card, f, packLabels) {
+  if (f.leaked && !card.isLeaked) return false;
   const donMode = f.don || 'off';
   const isDon = card.category === 'DON!!';
   if (donMode === 'only' && !isDon) return false;
@@ -65,6 +79,7 @@ export function matchesSearch(card, q) {
     card.name.toLowerCase().includes(q) ||
     card.id.toLowerCase().includes(q) ||
     card.baseId.toLowerCase().includes(q) ||
+    (card.isLeaked && ('leaked'.includes(q) || (card.leakGroupName || '').toLowerCase().includes(q))) ||
     card.types.some((t) => t.toLowerCase().includes(q)) ||
     card.effect.toLowerCase().includes(q)
   );

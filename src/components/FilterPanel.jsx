@@ -307,6 +307,26 @@ export default function FilterPanel({ open, filter, onChange, onClose, suggestio
                   </div>
                 )}
               </div>
+              <button
+                type="button"
+                onClick={() => set({ leaked: !filter.leaked })}
+                aria-pressed={Boolean(filter.leaked)}
+                className="flex w-full items-center justify-between rounded-2xl bg-ink-800/80 px-4 py-3 ring-1 ring-white/10"
+              >
+                <span className="flex items-center gap-2 text-sm font-semibold">
+                  <Sparkles className="h-4 w-4 text-fuchsia-400" />
+                  Leaked cards only
+                </span>
+                <span
+                  className={`relative h-6 w-11 rounded-full transition ${filter.leaked ? 'bg-fuchsia-500' : 'bg-ink-600'}`}
+                >
+                  <span
+                    className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all duration-200 ease-smooth ${
+                      filter.leaked ? 'left-[22px]' : 'left-0.5'
+                    }`}
+                  />
+                </span>
+              </button>
             </div>
           ) : (
             <div className="flex items-center justify-between rounded-2xl bg-ink-800/80 px-4 py-3 ring-1 ring-white/10">

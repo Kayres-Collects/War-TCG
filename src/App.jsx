@@ -105,6 +105,11 @@ function CardGrid({ cards, prices, onSelect }) {
               priority={i < PRIORITY_COUNT}
               className="absolute inset-0 rounded-xl ring-1 ring-white/10 shadow-lg shadow-black/50 transition lg:group-hover:ring-white/30 lg:group-hover:shadow-2xl lg:group-hover:shadow-black/80"
             />
+            {card.isLeaked && (
+              <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-md backdrop-blur-sm ring-1 ring-white/25">
+                Leaked
+              </span>
+            )}
             {tag && (
               <span className="pointer-events-none absolute right-1.5 top-1.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-black text-emerald-300 tabular-nums backdrop-blur-sm ring-1 ring-white/10">
                 {tag}

@@ -7,6 +7,7 @@ import {
   Copy,
   ExternalLink,
   ImagePlus,
+  Layers,
   Pencil,
   Plus,
   RotateCcw,
@@ -29,6 +30,7 @@ import { parseTcgplayerProductId } from '../lib/priceOverrides';
 import { CATEGORY_NAMES, COLOR_NAMES } from '../lib/cardFilter';
 import { formatPrice, getCardPrice, usePrices } from '../hooks/usePrices';
 import CardImage from '../components/CardImage';
+import LeakedCardsSection from './LeakedCardsSection';
 
 const RARITY_OPTIONS = ['P', 'C', 'UC', 'R', 'SR', 'SEC', 'L', 'SP', 'TR', 'DON!!'];
 const ATTRIBUTE_OPTIONS = ['Strike', 'Slash', 'Ranged', 'Special', 'Wisdom'];
@@ -86,8 +88,9 @@ function formFromCustomCard(c) {
   };
 }
 
-export default function CustomCardsTab({ cards, customCards, adminUid }) {
+export default function CustomCardsTab({ cards, baseCards = [], customCards, leakedCards = [], leakedGroups = [], adminUid }) {
   const { prices } = usePrices();
+  const [section, setSection] = useState('custom'); // 'custom' | 'leaked'
   const [mode, setMode] = useState('clone'); // 'clone' | 'blank' | 'don'
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -367,6 +370,64 @@ export default function CustomCardsTab({ cards, customCards, adminUid }) {
 
   return (
     <div className="space-y-6">
+      {/* Sub-section Switcher: Promos & Missing Cards vs Leaked Cards */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-ink-850/90 p-2 ring-1 ring-white/[0.08]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSection('custom')}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-black transition ${
+              section === 'custom'
+                ? 'bg-blood-500 text-white shadow-sm'
+                : 'text-zinc-400 hover:bg-ink-800 hover:text-white'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" />
+            Promos &amp; Missing Cards
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[10px] font-black tabular-nums ${
+                section === 'custom' ? 'bg-black/25 text-white' : 'bg-ink-900 text-zinc-400'
+              }`}
+            >
+              {customCards.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('leaked')}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-black transition ${
+              section === 'leaked'
+                ? 'bg-fuchsia-500 text-white shadow-sm'
+                : 'text-zinc-400 hover:bg-ink-800 hover:text-white'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Leaked Cards
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[10px] font-black tabular-nums ${
+                section === 'leaked' ? 'bg-black/25 text-white' : 'bg-fuchsia-500/15 text-fuchsia-300'
+              }`}
+            >
+              {leakedCards.length}
+            </span>
+          </button>
+        </div>
+        <p className="px-2 text-[11px] text-zinc-400">
+          {section === 'leaked'
+            ? `${leakedGroups.length} leak ${leakedGroups.length === 1 ? 'group' : 'groups'} · auto-replaced when official cards sync`
+            : 'Permanent custom promos, Dash Packs & DON!!'}
+        </p>
+      </div>
+
+      {section === 'leaked' ? (
+        <LeakedCardsSection
+          baseCards={baseCards}
+          leakedCards={leakedCards}
+          leakedGroups={leakedGroups}
+          adminUid={adminUid}
+        />
+      ) : (
+        <>
       {/* Main 2-column Desktop Form + Live Preview */}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start">
         <form
@@ -1041,6 +1102,8 @@ export default function CustomCardsTab({ cards, customCards, adminUid }) {
           </div>
         )}
       </section>
+        </>
+      )}
     </div>
   );
 }

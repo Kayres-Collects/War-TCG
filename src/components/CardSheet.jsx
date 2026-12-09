@@ -94,10 +94,15 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
 
         <div className="space-y-5">
           <div className="text-center lg:text-left">
-            <div className="flex items-center justify-center lg:justify-start gap-2 text-xs">
+            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2 text-xs">
               <span className="rounded-full bg-blood-500/15 px-2.5 py-0.5 font-bold text-blood-300 ring-1 ring-blood-500/30">
                 {card.baseId}
               </span>
+              {card.isLeaked && (
+                <span className="rounded-full bg-fuchsia-500/20 px-2.5 py-0.5 font-black uppercase tracking-wider text-fuchsia-200 ring-1 ring-fuchsia-400/40">
+                  Leaked{card.leakGroupName ? ` · ${card.leakGroupName}` : ''}
+                </span>
+              )}
               <span className="text-zinc-400">
                 {card.category}
                 {card.rarity && card.rarity !== card.category && ` · ${card.rarity}`}
@@ -115,6 +120,12 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
               </div>
             )}
           </div>
+
+          {card.isLeaked && (
+            <p className="rounded-2xl bg-fuchsia-500/12 px-3.5 py-2.5 text-xs font-semibold text-fuchsia-200 ring-1 ring-fuchsia-400/30">
+              Temporary leaked / upcoming card — art, stats, and text may change before official release. Automatically replaced once the official set syncs.
+            </p>
+          )}
 
           {card.category !== 'DON!!' && (
             <div className="grid grid-cols-3 gap-2 text-center">
@@ -192,7 +203,7 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
                 </div>
               )}
             </div>
-          ) : canReportPrice ? (
+          ) : canReportPrice && !card.isLeaked ? (
             <div className="flex justify-start">
               <button
                 type="button"

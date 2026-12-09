@@ -117,6 +117,7 @@ const ACTION_BADGE = {
   proxy_order: ['Proxy Order', 'bg-sky-500/15 text-sky-300 ring-sky-500/30'],
   price_override: ['Price Fix', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
   custom_card: ['Card Catalog', 'bg-amber-400/15 text-amber-300 ring-amber-400/30'],
+  leaked_card: ['Leaked Cards', 'bg-fuchsia-500/20 text-fuchsia-200 ring-fuchsia-400/35'],
   temp_ban: ['Temp Ban', 'bg-orange-500/15 text-orange-300 ring-orange-500/30'],
   perma_ban: ['Perma Ban', 'bg-blood-500/20 text-blood-300 ring-blood-500/40'],
   unban: ['Unban', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
@@ -1477,7 +1478,7 @@ export default function AdminApp() {
   const [proxyOrders, setProxyOrders] = useState([]);
 
   const now = useNow(30_000);
-  const { cards, customCards } = useCardDb();
+  const { cards, baseCards, customCards, leakedCards, leakedGroups } = useCardDb();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
   const leaders = useMemo(() => cards.filter((c) => c.category === 'Leader' && !c.isAlt), [cards]);
 
@@ -1759,10 +1760,13 @@ export default function AdminApp() {
         {
           id: 'catalog',
           label: 'Card Catalog',
-          hint: 'Add promos & missing cards',
-          description: 'Manually add missing promos, Dash Pack, Pirate’s Party, or DON!! cards live into the database and camera scanner.',
+          hint: 'Promos, DON!! & leaked cards',
+          description: 'Add missing promos, DON!! cards, or temporary leaked card groups live into the database.',
           icon: Layers,
-          meta: customCards.length ? String(customCards.length) : undefined
+          meta:
+            customCards.length + leakedCards.length
+              ? String(customCards.length + leakedCards.length)
+              : undefined
         }
       ]
     },
@@ -1884,7 +1888,16 @@ export default function AdminApp() {
 
       {tab === 'prices' && <PriceOverridesTab cards={cards} index={index} reports={priceReports} adminUid={user.uid} />}
 
-      {tab === 'catalog' && <CustomCardsTab cards={cards} customCards={customCards} adminUid={user.uid} />}
+      {tab === 'catalog' && (
+        <CustomCardsTab
+          cards={cards}
+          baseCards={baseCards}
+          customCards={customCards}
+          leakedCards={leakedCards}
+          leakedGroups={leakedGroups}
+          adminUid={user.uid}
+        />
+      )}
 
       {tab === 'players' &&
         (selectedPlayer ? (

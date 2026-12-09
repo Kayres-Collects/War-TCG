@@ -1083,5 +1083,17 @@ service cloud.firestore {
       allow read: if signedIn();
       allow write: if isAdmin();
     }
+
+    // leakedGroups/{groupId} → admin-created groups for organizing temporary leaked cards (e.g. OP14 Leaks).
+    match /leakedGroups/{groupId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // leakedCards/{cardId} → temporary leaked/upcoming cards merged live into the DB until official set sync replaces them.
+    match /leakedCards/{cardId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
   }
 }
