@@ -257,19 +257,8 @@ function PostBounty({ leaders }) {
   );
 }
 
-function Claims({ bounty, leaderName, index, adminUid, onSelectUid }) {
-  const [allClaims, setAllClaims] = useState([]);
+function Claims({ bounty, allClaims = [], leaderName, index, adminUid, now, onSelectUid }) {
   const [zoomProof, setZoomProof] = useState(null);
-  const now = useNow(30_000);
-  useEffect(
-    () =>
-      onSnapshot(
-        collection(db, 'bounties', bounty.id, 'claims'),
-        (snap) => setAllClaims(snap.docs.map((d) => ({ uid: d.id, ...d.data() }))),
-        () => setAllClaims([])
-      ),
-    [bounty.id]
-  );
   const claims = allClaims.filter((c) => c.status === 'pending');
   const activeDenied = allClaims.filter((c) => c.status === 'denied' && deniedCooldownUntilMs(c) > now);
   if (!claims.length && !activeDenied.length) return <p className="text-xs text-zinc-500">No pending claims.</p>;
@@ -448,19 +437,45 @@ function Claims({ bounty, leaderName, index, adminUid, onSelectUid }) {
   );
 }
 
-function BountyBoardTab({ bounties, leaders, index, adminUid, onSelectUid }) {
+function BountyBoardTab({ bounties, claimsByBounty = {}, leaders, index, adminUid, now, onSelectUid }) {
+  const pendingFor = (id) => (claimsByBounty[id] ?? []).filter((c) => c.status === 'pending').length;
+  const totalPending = bounties.reduce((sum, b) => sum + pendingFor(b.id), 0);
+  const orderedBounties = useMemo(() => {
+    return [...bounties].sort((a, b) => {
+      const pa = (claimsByBounty[a.id] ?? []).some((c) => c.status === 'pending') ? 1 : 0;
+      const pb = (claimsByBounty[b.id] ?? []).some((c) => c.status === 'pending') ? 1 : 0;
+      return pb - pa;
+    });
+  }, [bounties, claimsByBounty]);
+
   return (
     <div className="grid gap-5 lg:grid-cols-12 lg:items-start">
       <div className="lg:col-span-5">
         <PostBounty leaders={leaders} />
       </div>
       <section className="space-y-3 lg:col-span-7">
-        <h2 className="px-1 text-lg font-black">Bounties ({bounties.length})</h2>
-        {bounties.map((b) => {
+        <div className="flex items-center justify-between gap-2 px-1">
+          <h2 className="text-lg font-black">
+            Bounties ({bounties.length})
+            {totalPending > 0 && (
+              <span className="ml-2 text-xs font-bold text-amber-300">
+                · {totalPending} pending {totalPending === 1 ? 'claim' : 'claims'}
+              </span>
+            )}
+          </h2>
+        </div>
+        {orderedBounties.map((b) => {
           const leader = index.byId.get(b.leader);
           const leaderName = leader?.name ?? b.leader;
+          const allClaims = claimsByBounty[b.id] ?? [];
+          const pendingCount = allClaims.filter((c) => c.status === 'pending').length;
           return (
-            <div key={b.id} className={`space-y-3 rounded-3xl bg-ink-850 p-4 ring-1 ring-white/10 ${b.active ? '' : 'opacity-60'}`}>
+            <div
+              key={b.id}
+              className={`space-y-3 rounded-3xl bg-ink-850 p-4 ring-1 ${
+                pendingCount > 0 ? 'ring-amber-400/40' : 'ring-white/10'
+              } ${b.active ? '' : 'opacity-60'}`}
+            >
               <div className="flex items-center gap-3">
                 <div className="relative aspect-[63/88] w-12 shrink-0 overflow-hidden rounded-lg">
                   {leader && <CardImage card={leader} className="absolute inset-0" />}
@@ -468,6 +483,11 @@ function BountyBoardTab({ bounties, leaders, index, adminUid, onSelectUid }) {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="truncate font-black">{leaderName}</p>
+                    {pendingCount > 0 && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-ink-950 tabular-nums">
+                        {pendingCount} pending
+                      </span>
+                    )}
                     {b.lockedBy && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-black text-amber-300 ring-1 ring-amber-400/35">
                         <Lock className="h-3 w-3" /> Locked for {b.lockedByName || 'player'}
@@ -494,7 +514,15 @@ function BountyBoardTab({ bounties, leaders, index, adminUid, onSelectUid }) {
                   <Trash2 className="h-4 w-4" />
                 </button>
               </div>
-              <Claims bounty={b} leaderName={leaderName} index={index} adminUid={adminUid} onSelectUid={onSelectUid} />
+              <Claims
+                bounty={b}
+                allClaims={allClaims}
+                leaderName={leaderName}
+                index={index}
+                adminUid={adminUid}
+                now={now}
+                onSelectUid={onSelectUid}
+              />
             </div>
           );
         })}
@@ -512,6 +540,8 @@ function OverviewTab({
   bounties,
   flags,
   shop,
+  pendingClaimCount = 0,
+  pendingLgsClaimCount = 0,
   pendingProxyCount = 0,
   openPriceReportCount = 0,
   openBugCount = 0,
@@ -545,6 +575,17 @@ function OverviewTab({
   }, [events, now, DAY]);
 
   const queueItems = [
+    pendingClaimCount > 0 && {
+      id: 'board',
+      icon: Award,
+      label: 'Pending bounty claims',
+      value: pendingClaimCount,
+      hint:
+        pendingLgsClaimCount > 0
+          ? `${pendingLgsClaimCount} LGS verified · review & pay out`
+          : 'Review player claims & approve payouts',
+      tone: 'text-amber-300 bg-amber-400/15 ring-amber-400/35'
+    },
     pendingProxyCount > 0 && {
       id: 'shop',
       icon: Store,
@@ -1293,6 +1334,7 @@ export default function AdminApp() {
   const [players, setPlayers] = useState([]);
   const [events, setEvents] = useState([]);
   const [bounties, setBounties] = useState([]);
+  const [claimsByBounty, setClaimsByBounty] = useState({});
   const [games, setGames] = useState([]);
   const [logs, setLogs] = useState([]);
   const [flags, setFlags] = useState([]);
@@ -1401,6 +1443,42 @@ export default function AdminApp() {
     ];
     return () => unsubs.forEach((u) => u());
   }, [admin]);
+
+  // Live claims across every bounty so pending bounty requests feed admin badges, triage pills, and overview alerts.
+  const bountyIdsKey = useMemo(() => bounties.map((b) => b.id).join(','), [bounties]);
+  useEffect(() => {
+    if (!admin || !bountyIdsKey) return;
+    const ids = bountyIdsKey.split(',');
+    const unsubs = ids.map((id) =>
+      onSnapshot(
+        collection(db, 'bounties', id, 'claims'),
+        (snap) => {
+          const list = snap.docs.map((d) => ({ uid: d.id, ...d.data({ serverTimestamps: 'estimate' }) }));
+          setClaimsByBounty((prev) => ({ ...prev, [id]: list }));
+        },
+        () => {
+          setClaimsByBounty((prev) => ({ ...prev, [id]: [] }));
+        }
+      )
+    );
+    return () => unsubs.forEach((u) => u());
+  }, [admin, bountyIdsKey]);
+
+  const { pendingClaimCount, pendingLgsClaimCount } = useMemo(() => {
+    let total = 0;
+    let lgs = 0;
+    for (const b of bounties) {
+      const list = claimsByBounty[b.id];
+      if (!list) continue;
+      for (const c of list) {
+        if (c.status === 'pending') {
+          total++;
+          if (c.source === 'lgs') lgs++;
+        }
+      }
+    }
+    return { pendingClaimCount: total, pendingLgsClaimCount: lgs };
+  }, [bounties, claimsByBounty]);
 
   const rankMap = useMemo(() => {
     const sorted = [...players].sort((a, b) => (b.berries ?? 0) - (a.berries ?? 0));
@@ -1554,7 +1632,8 @@ export default function AdminApp() {
           label: 'Bounty Board',
           hint: 'Wanted leaders & claims',
           description: 'Post wanted leader bounties and approve or deny player claim submissions.',
-          icon: Award
+          icon: Award,
+          badge: pendingClaimCount
         },
         {
           id: 'feed',
@@ -1603,7 +1682,7 @@ export default function AdminApp() {
       onCloseSidebar={closeSidebar}
       onSignOut={() => signOut(auth)}
       shop={shop}
-      attention={{ pendingProxyCount, openPriceReportCount, openBugCount, openFlagCount }}
+      attention={{ pendingClaimCount, pendingProxyCount, openPriceReportCount, openBugCount, openFlagCount }}
     >
       {tab === 'overview' && (
         <OverviewTab
@@ -1613,6 +1692,8 @@ export default function AdminApp() {
           bounties={bounties}
           flags={flags}
           shop={shop}
+          pendingClaimCount={pendingClaimCount}
+          pendingLgsClaimCount={pendingLgsClaimCount}
           pendingProxyCount={pendingProxyCount}
           openPriceReportCount={openPriceReportCount}
           openBugCount={openBugCount}
@@ -1665,7 +1746,15 @@ export default function AdminApp() {
       {tab === 'feed' && <BountyFeedTab events={events} now={now} onSelectUid={inspectPlayer} />}
 
       {tab === 'board' && (
-        <BountyBoardTab bounties={bounties} leaders={leaders} index={index} adminUid={user.uid} onSelectUid={inspectPlayer} />
+        <BountyBoardTab
+          bounties={bounties}
+          claimsByBounty={claimsByBounty}
+          leaders={leaders}
+          index={index}
+          adminUid={user.uid}
+          now={now}
+          onSelectUid={inspectPlayer}
+        />
       )}
 
       {tab === 'games' && <GamesAndLogsTab games={games} logs={logs} adminUid={user.uid} onSelectUid={inspectPlayer} />}

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import {
   ArrowUpRight,
+  Award,
   Bug,
   ChevronRight,
   Flag,
@@ -28,10 +29,24 @@ export default function AdminShell({
   attention,
   children
 }) {
-  const { pendingProxyCount = 0, openPriceReportCount = 0, openBugCount = 0, openFlagCount = 0 } = attention || {};
-  const totalAttention = pendingProxyCount + openPriceReportCount + openBugCount + openFlagCount;
+  const {
+    pendingClaimCount = 0,
+    pendingProxyCount = 0,
+    openPriceReportCount = 0,
+    openBugCount = 0,
+    openFlagCount = 0
+  } = attention || {};
+  const totalAttention = pendingClaimCount + pendingProxyCount + openPriceReportCount + openBugCount + openFlagCount;
   const availSheets = availableSheetsFrom(shop);
   const shopPaused = Boolean(shop?.ordersClosed);
+
+  useEffect(() => {
+    const prev = document.title;
+    document.title = totalAttention > 0 ? `(${totalAttention}) War TCG Admin` : 'War TCG Admin';
+    return () => {
+      document.title = prev;
+    };
+  }, [totalAttention]);
 
   // Desktop power-user shortcuts: Cmd/Ctrl+B or '[' toggles sidebar; Escape closes mobile drawer.
   useEffect(() => {
@@ -246,6 +261,16 @@ export default function AdminShell({
           {/* Top-Right: Quick Triage Pills + App Link + Sign Out */}
           <div className="flex shrink-0 items-center gap-2">
             <div className="hidden items-center gap-1.5 md:flex">
+              {pendingClaimCount > 0 && activeTab !== 'board' && (
+                <button
+                  type="button"
+                  onClick={() => onSelectTab('board')}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400/15 px-2.5 py-1.5 text-xs font-bold text-amber-200 ring-1 ring-amber-400/30 transition hover:bg-amber-400/25"
+                >
+                  <Award className="h-3.5 w-3.5" />
+                  {pendingClaimCount} {pendingClaimCount === 1 ? 'bounty claim' : 'bounty claims'}
+                </button>
+              )}
               {pendingProxyCount > 0 && activeTab !== 'shop' && (
                 <button
                   type="button"
