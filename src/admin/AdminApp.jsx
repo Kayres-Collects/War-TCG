@@ -43,6 +43,8 @@ import { useCardDb } from '../hooks/useCardDb';
 import { useNow } from '../hooks/useNow';
 import { buildCardIndex } from '../lib/inventory';
 import {
+  LOSS_PERCENT,
+  adminSaveBountySettings,
   banUntilMs,
   berries,
   bountiesRef,
@@ -56,8 +58,10 @@ import {
   isBountyFrozen,
   isLiveEventActive,
   isUserBanned,
+  lossFor,
   postBounty,
   setBountyActive,
+  subscribeBountySettings,
   tsToMs,
   unlockBounty
 } from '../lib/bounty';
@@ -97,6 +101,7 @@ const SOURCE_BADGE = {
 const ACTION_BADGE = {
   bounty_adjust: ['Bounty', 'bg-amber-400/15 text-amber-300 ring-amber-400/30'],
   bounty_reset: ['Reset', 'bg-amber-400/15 text-amber-300 ring-amber-400/30'],
+  bounty_settings: ['Bounty Rules', 'bg-amber-400/15 text-amber-300 ring-amber-400/35'],
   bounty_freeze: ['Frozen', 'bg-sky-500/20 text-sky-300 ring-sky-400/35'],
   bounty_unfreeze: ['Unfrozen', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
   flag_resolve: ['Flag', 'bg-amber-400/15 text-amber-300 ring-amber-400/30'],
@@ -441,6 +446,117 @@ function Claims({ bounty, allClaims = [], leaderName, index, adminUid, now, onSe
   );
 }
 
+function BountyLossSettingsCard({ adminUid }) {
+  const [settings, setSettings] = useState({ exists: false, lossPercent: LOSS_PERCENT });
+  const [draft, setDraft] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  useEffect(() => subscribeBountySettings(setSettings), []);
+
+  const rawValue = draft ?? String(settings.lossPercent);
+  const parsed = rawValue === '' ? 0 : Math.max(0, Math.min(100, Math.floor(Number(rawValue) || 0)));
+  const dirty = !settings.exists || parsed !== settings.lossPercent;
+  const sampleLoss = lossFor(100, parsed);
+
+  const save = async () => {
+    setSaving(true);
+    setMsg('');
+    try {
+      const saved = await adminSaveBountySettings({ lossPercent: parsed, adminUid });
+      setDraft(null);
+      setMsg(`Saved — losers now drop ${saved}%.`);
+    } catch (err) {
+      setMsg(err?.message || 'Could not save. Check that firestore.rules are published.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <section className="space-y-3 rounded-3xl bg-ink-850 p-4 ring-1 ring-white/10">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h2 className="flex items-center gap-2 text-base font-black text-white">
+            <Coins className="h-4 w-4 text-amber-300" /> Match Loss Percentage
+          </h2>
+          <p className="mt-0.5 text-xs text-zinc-400">
+            Percentage of berries a player drops when losing a bounty match.
+          </p>
+        </div>
+        <span className="shrink-0 rounded-full bg-amber-400/15 px-2.5 py-1 text-xs font-black text-amber-300 ring-1 ring-amber-400/35 tabular-nums">
+          Live: {settings.lossPercent}%
+        </span>
+      </div>
+
+      <div className="flex flex-wrap gap-1.5">
+        {[0, 5, 10, 15, 25, 50].map((pct) => (
+          <button
+            key={pct}
+            type="button"
+            onClick={() => {
+              setDraft(String(pct));
+              setMsg('');
+            }}
+            className={`rounded-xl px-2.5 py-1.5 text-xs font-black ring-1 transition tabular-nums ${
+              parsed === pct
+                ? 'bg-white text-ink-950 ring-white'
+                : 'bg-ink-900 text-zinc-300 ring-white/10 hover:bg-ink-800'
+            }`}
+          >
+            {pct}%
+          </button>
+        ))}
+      </div>
+
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1">
+          <input
+            type="number"
+            min={0}
+            max={100}
+            step={1}
+            value={rawValue}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              setMsg('');
+            }}
+            aria-label="Loser drop percentage"
+            className="w-full rounded-2xl bg-ink-900 py-2.5 pl-4 pr-9 text-base font-black tabular-nums text-white ring-1 ring-white/10 focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+          />
+          <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-sm font-black text-zinc-400">
+            %
+          </span>
+        </div>
+        <button
+          type="button"
+          disabled={saving || !dirty}
+          onClick={save}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 px-4 py-2.5 text-xs font-black text-white shadow-md shadow-blood-600/30 ring-1 ring-white/15 transition active:scale-95 disabled:opacity-40"
+        >
+          <Check className="h-4 w-4" />
+          {saving ? 'Saving…' : 'Save %'}
+        </button>
+      </div>
+
+      <p className="rounded-xl bg-ink-900/80 px-3 py-2 text-[11px] text-zinc-400 ring-1 ring-white/5">
+        {parsed === 0 ? (
+          <>
+            At <b className="text-white">0%</b>, losers keep their entire bounty (no berries dropped on defeat).
+          </>
+        ) : (
+          <>
+            Example: A player with <b className="text-white">฿100</b> loses <b className="text-amber-300">{berries(sampleLoss)}</b>{' '}
+            on defeat (never drops below ฿1).
+          </>
+        )}
+      </p>
+
+      {msg && <p className="text-xs font-bold text-emerald-300">{msg}</p>}
+    </section>
+  );
+}
+
 function BountyBoardTab({ bounties, claimsByBounty = {}, leaders, index, adminUid, now, onSelectUid }) {
   const pendingFor = (id) => (claimsByBounty[id] ?? []).filter((c) => c.status === 'pending').length;
   const totalPending = bounties.reduce((sum, b) => sum + pendingFor(b.id), 0);
@@ -454,8 +570,9 @@ function BountyBoardTab({ bounties, claimsByBounty = {}, leaders, index, adminUi
 
   return (
     <div className="grid gap-5 lg:grid-cols-12 lg:items-start">
-      <div className="lg:col-span-5">
+      <div className="space-y-4 lg:col-span-5">
         <PostBounty leaders={leaders} />
+        <BountyLossSettingsCard adminUid={adminUid} />
       </div>
       <section className="space-y-3 lg:col-span-7">
         <div className="flex items-center justify-between gap-2 px-1">

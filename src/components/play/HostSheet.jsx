@@ -121,11 +121,9 @@ export default function HostSheet({ onCreated, onClose }) {
               value={stakes}
               onChange={setStakes}
             />
-            <p className="mt-1.5 px-1 text-xs text-zinc-500">
-              {stakes === 'bounty'
-                ? 'Every match is for real: the winner claims the loser’s whole bounty, the loser drops 5% of theirs (never below ฿1).'
-                : 'No berries on the line.'}
-            </p>
+            {stakes !== 'bounty' && (
+              <p className="mt-1.5 px-1 text-xs text-zinc-500">No berries on the line.</p>
+            )}
           </div>
 
           <div>

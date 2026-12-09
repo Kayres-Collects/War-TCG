@@ -565,14 +565,20 @@ service cloud.firestore {
             ? (math.floor(baseGain * ev.get('bonusPct', 0) / 100) + ev.get('flatBonus', 0))
             : 0;
         }
+        function configuredLossPct() {
+          let sp = /databases/$(database)/documents/config/bountySettings;
+          let raw = exists(sp) ? get(sp).data.get('lossPercent', 5) : 5;
+          return raw is int && raw >= 0 && raw <= 100 ? raw : 5;
+        }
         function validAmounts(d, prior, mult) {
           let wData = get(userDoc(d.winner)).data;
           let lb = get(userDoc(d.loser)).data.berries;
           let baseGain = atLeastOne(math.floor(lb * mult / 100));
           let bonus = eventBonus(d, prior, baseGain);
           let expGain = baseGain + bonus;
-          let expLoss = atLeastOne(math.floor(atLeastOne(math.floor(lb * 5 / 100)) * mult / 100));
-          let lAfter = atLeastOne(lb - expLoss);
+          let lossPct = configuredLossPct();
+          let expLoss = lossPct == 0 ? 0 : atLeastOne(math.floor(atLeastOne(math.floor(lb * lossPct / 100)) * mult / 100));
+          let lAfter = lossPct == 0 ? lb : atLeastOne(lb - expLoss);
           return isFrozen(wData)
             ? (d.gain == 0 && d.loss == 0 && d.multiplier == 0 && d.eventBonus == 0 && d.reason == 'winner_frozen')
             : (mult == 0
@@ -1069,6 +1075,12 @@ service cloud.firestore {
     // Publicly readable so guests, signed-in users, and the nightly price sync can include them.
     match /config/customCards {
       allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // config/bountySettings → admin-configured match bounty rules (e.g. loser drop percentage).
+    match /config/bountySettings {
+      allow read: if signedIn();
       allow write: if isAdmin();
     }
   }

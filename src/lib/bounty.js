@@ -6,6 +6,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   runTransaction,
@@ -21,9 +22,25 @@ export const STARTING_BOUNTY = 10;
 export const LOSS_PERCENT = 5;
 export const PAIR_WINDOW_MS = 24 * 3600 * 1000;
 
+export const bountySettingsRef = () => doc(db, 'config', 'bountySettings');
+
+export function normalizeLossPercent(raw) {
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n) || n < 0 || n > 100) return LOSS_PERCENT;
+  return n;
+}
+
 // Must match the math in firestore.rules (payouts).
-export const lossFor = (bounty) => Math.max(1, Math.floor((bounty * LOSS_PERCENT) / 100));
-export const afterLoss = (bounty) => Math.max(1, bounty - lossFor(bounty));
+export const lossFor = (bounty, lossPercent = LOSS_PERCENT) => {
+  const pct = normalizeLossPercent(lossPercent);
+  if (pct === 0) return 0;
+  return Math.max(1, Math.floor((bounty * pct) / 100));
+};
+export const afterLoss = (bounty, lossPercent = LOSS_PERCENT) => {
+  const pct = normalizeLossPercent(lossPercent);
+  if (pct === 0) return bounty;
+  return Math.max(1, bounty - lossFor(bounty, pct));
+};
 export const berries = (n) => `฿${Number(n || 0).toLocaleString()}`;
 export const pairKey = (u1, u2) => (u1 < u2 ? `${u1}_${u2}` : `${u2}_${u1}`);
 
@@ -105,6 +122,7 @@ export function computeMatchPayout({
   event = null,
   winnerLeader = '',
   loserLeader = '',
+  lossPercent = LOSS_PERCENT,
   nowMs = Date.now()
 }) {
   const mult = pairMultiplier(priorPairCount);
@@ -124,8 +142,10 @@ export function computeMatchPayout({
     nowMs
   });
   const gain = baseGain + eventBonus;
-  const baseLoss = lossFor(loserBerries);
-  const loss = Math.max(1, Math.floor((baseLoss * mult) / 100));
+  const pct = normalizeLossPercent(lossPercent);
+  const baseLoss = lossFor(loserBerries, pct);
+  const loss = pct === 0 ? 0 : Math.max(1, Math.floor((baseLoss * mult) / 100));
+  const lAfter = pct === 0 ? loserBerries : Math.max(1, loserBerries - loss);
   return {
     gain,
     loss,
@@ -134,7 +154,7 @@ export function computeMatchPayout({
     eventTitle,
     reason: mult === 100 ? 'normal' : 'diminished',
     wAfter: winnerBerries + gain,
-    lAfter: Math.max(1, loserBerries - loss)
+    lAfter
   };
 }
 
@@ -177,8 +197,15 @@ export async function claimPayout(code, matchId) {
     const lRef = doc(db, 'users', loser);
     const pairRef = doc(db, 'bountyPairs', pId);
     const eventRef = doc(db, 'events', 'active');
+    const settingsRef = bountySettingsRef();
 
-    const [w, l, pairSnap, eventSnap] = await Promise.all([tx.get(wRef), tx.get(lRef), tx.get(pairRef), tx.get(eventRef)]);
+    const [w, l, pairSnap, eventSnap, settingsSnap] = await Promise.all([
+      tx.get(wRef),
+      tx.get(lRef),
+      tx.get(pairRef),
+      tx.get(eventRef),
+      tx.get(settingsRef)
+    ]);
     const wData = w.data() ?? {};
     const lData = l.data() ?? {};
     const wb = Number(wData.berries ?? 0);
@@ -193,6 +220,7 @@ export async function claimPayout(code, matchId) {
     const newCount = prior + 1;
     const winnerFrozen = isBountyFrozen(wData, nowMs);
     const activeEvent = eventSnap.exists() ? eventSnap.data() : null;
+    const lossPercent = settingsSnap.exists() ? normalizeLossPercent(settingsSnap.data()?.lossPercent) : LOSS_PERCENT;
     const winnerLeader = leaderForPlayerInMatch(gameData, matchId, winner);
     const loserLeader = leaderForPlayerInMatch(gameData, matchId, loser);
 
@@ -204,6 +232,7 @@ export async function claimPayout(code, matchId) {
       event: activeEvent,
       winnerLeader,
       loserLeader,
+      lossPercent,
       nowMs
     });
 
@@ -526,4 +555,42 @@ export async function decideClaim(bountyId, uid, approve, reward, meta = {}) {
   });
 
   await batch.commit();
+}
+
+export function subscribeBountySettings(cb) {
+  return onSnapshot(
+    bountySettingsRef(),
+    (snap) => {
+      const data = snap.exists() ? snap.data() : {};
+      cb({
+        exists: snap.exists(),
+        lossPercent: normalizeLossPercent(data?.lossPercent)
+      });
+    },
+    () => cb({ exists: false, lossPercent: LOSS_PERCENT })
+  );
+}
+
+export async function adminSaveBountySettings({ lossPercent, adminUid }) {
+  const cleanPct = normalizeLossPercent(lossPercent);
+  const batch = writeBatch(db);
+  batch.set(
+    bountySettingsRef(),
+    {
+      lossPercent: cleanPct,
+      updatedAt: serverTimestamp(),
+      updatedBy: adminUid ?? null
+    },
+    { merge: true }
+  );
+  batch.set(doc(collection(db, 'adminLogs')), {
+    action: 'bounty_settings',
+    targetUid: null,
+    targetName: 'Bounty Rules',
+    detail: `Set match loser drop to ${cleanPct}%`,
+    actorUid: adminUid ?? null,
+    at: serverTimestamp()
+  });
+  await batch.commit();
+  return cleanPct;
 }
