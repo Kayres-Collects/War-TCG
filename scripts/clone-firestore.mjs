@@ -27,20 +27,42 @@ function formatStamp(d = new Date()) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
 }
 
-async function loadAdminApp(name, keyPath, expectedProject) {
-  let raw;
+function parseServiceAccount(raw, sourceLabel) {
+  const trimmed = raw.trim();
+  const text = trimmed.startsWith('{')
+    ? trimmed
+    : Buffer.from(trimmed, 'base64').toString('utf8').trim();
   try {
-    raw = await fs.readFile(keyPath, 'utf8');
-  } catch {
-    throw new Error(
-      `Missing service account key at ${keyPath}.\n` +
-        `Download it from Firebase Console (${expectedProject}) -> Project Settings -> Service accounts -> Generate new private key.`
-    );
+    return JSON.parse(text);
+  } catch (err) {
+    throw new Error(`Could not parse Firebase service account JSON from ${sourceLabel}: ${err.message}`);
   }
-  const sa = JSON.parse(raw);
+}
+
+async function loadAdminApp(name, keyPath, expectedProject) {
+  const envVar = name === 'live' ? 'FIREBASE_LIVE_SA_JSON' : 'FIREBASE_TEST_SA_JSON';
+  const envVal = process.env[envVar];
+  let sa;
+  let sourceLabel;
+  if (envVal && envVal.trim()) {
+    sourceLabel = `env ${envVar}`;
+    sa = parseServiceAccount(envVal, sourceLabel);
+  } else {
+    sourceLabel = keyPath;
+    let raw;
+    try {
+      raw = await fs.readFile(keyPath, 'utf8');
+    } catch {
+      throw new Error(
+        `Missing service account key (${envVar} env var or ${keyPath}).\n` +
+          `Download it from Firebase Console (${expectedProject}) -> Project Settings -> Service accounts -> Generate new private key.`
+      );
+    }
+    sa = parseServiceAccount(raw, sourceLabel);
+  }
   if (expectedProject && sa.project_id !== expectedProject) {
     throw new Error(
-      `Safety check failed: ${keyPath} is for project "${sa.project_id}", expected "${expectedProject}".`
+      `Safety check failed: ${sourceLabel} is for project "${sa.project_id}", expected "${expectedProject}".`
     );
   }
   const app = initializeApp({ credential: cert(sa) }, name);
