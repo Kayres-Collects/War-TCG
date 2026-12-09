@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Bug, Check, Search, Trash2 } from 'lucide-react';
+import { Bug, Check, Download, Image, Search, Trash2, X } from 'lucide-react';
 import { BUG_CATEGORIES, BUG_STATUS, adminUpdateBugReport, deleteBugReport } from '../lib/bugReports';
 
 const CAT_LABEL = Object.fromEntries(BUG_CATEGORIES.map((c) => [c.id, c.label]));
@@ -15,7 +15,9 @@ function ReportCard({ report, adminUid, onSelectUid }) {
   const [notify, setNotify] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [zoomShot, setZoomShot] = useState(null);
 
+  const screenshots = Array.isArray(report.screenshots) ? report.screenshots.filter(Boolean) : [];
   const dirty = status !== (report.status || 'open') || note.trim() !== (report.adminNote || '');
   const badge = BUG_STATUS[report.status] ?? BUG_STATUS.open;
 
@@ -52,6 +54,12 @@ function ReportCard({ report, adminUid, onSelectUid }) {
             <span className="rounded-full bg-ink-800 px-2 py-0.5 text-[10px] font-bold text-zinc-300 ring-1 ring-white/10">
               {CAT_LABEL[report.category] ?? report.category}
             </span>
+            {screenshots.length > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-300 ring-1 ring-sky-400/30">
+                <Image className="h-2.5 w-2.5" /> {screenshots.length}{' '}
+                {screenshots.length === 1 ? 'image' : 'images'}
+              </span>
+            )}
             {report.version && (
               <span className="text-[10px] font-bold text-zinc-500">v{report.version}</span>
             )}
@@ -66,6 +74,25 @@ function ReportCard({ report, adminUid, onSelectUid }) {
             · {fmtTime(report.createdMs)}
             {report.device ? ` · ${report.device}` : ''}
           </p>
+
+          {screenshots.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-2">
+              {screenshots.map((src, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setZoomShot({ src, idx })}
+                  className="group relative overflow-hidden rounded-xl bg-ink-900 ring-1 ring-white/15 transition hover:ring-sky-400/60"
+                >
+                  <img
+                    src={src}
+                    alt={`Bug screenshot ${idx + 1}`}
+                    className="h-24 w-20 object-cover transition group-hover:scale-105"
+                  />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <button
@@ -125,6 +152,43 @@ function ReportCard({ report, adminUid, onSelectUid }) {
           {msg && <span className="text-[11px] font-bold text-emerald-400">{msg}</span>}
         </div>
       </div>
+
+      {zoomShot && (
+        <div
+          onClick={() => setZoomShot(null)}
+          className="fixed inset-0 z-50 grid place-items-center bg-black/85 p-4 backdrop-blur-sm"
+        >
+          <div className="max-w-3xl space-y-2" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-3 text-xs font-bold text-zinc-300">
+              <span className="truncate">
+                {report.title} · Image {zoomShot.idx + 1} of {screenshots.length}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <a
+                  href={zoomShot.src}
+                  download={`bug_${report.id.slice(0, 6)}_img${zoomShot.idx + 1}.webp`}
+                  className="inline-flex items-center gap-1 rounded-lg bg-ink-800 px-2.5 py-1.5 text-white ring-1 ring-white/10 hover:bg-ink-700"
+                >
+                  <Download className="h-3.5 w-3.5" /> Download
+                </a>
+                <button
+                  type="button"
+                  aria-label="Close preview"
+                  onClick={() => setZoomShot(null)}
+                  className="rounded-lg bg-ink-800 p-1.5 text-white ring-1 ring-white/10 hover:bg-ink-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <img
+              src={zoomShot.src}
+              alt="Bug screenshot full"
+              className="max-h-[82vh] w-full rounded-2xl bg-black object-contain ring-1 ring-white/15"
+            />
+          </div>
+        </div>
+      )}
     </li>
   );
 }

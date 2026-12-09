@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { useState } from 'react';
 import {
   AlertTriangle,
   Bug,
@@ -7,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  ImagePlus,
   Lightbulb,
   Loader2,
   LogOut,
@@ -18,7 +18,8 @@ import {
   Share,
   Smartphone,
   Trash2,
-  Users
+  Users,
+  X
 } from 'lucide-react';
 import Sheet from '../Sheet';
 import Avatar from './Avatar';
@@ -27,12 +28,10 @@ import { ErrorNote, Field, PasswordInput, PrimaryButton, TextInput } from './fie
 import { useAuth } from '../../auth/context';
 import { useFriends } from '../../hooks/useFriends';
 import { triggerPwaInstall, usePwaInstall } from '../../hooks/usePwaInstall';
-import { db } from '../../lib/firebase';
 import { friendlyAuthError } from '../../lib/authErrors';
-import { BUG_CATEGORIES, BUG_STATUS, deleteBugReport, submitBugReport } from '../../lib/bugReports';
+import { compressProofImage } from '../../lib/avatar';
+import { BUG_CATEGORIES, MAX_BUG_SCREENSHOTS, submitBugReport } from '../../lib/bugReports';
 import { FEATURE_AREAS, submitFeatureRequest } from '../../lib/featureRequests';
-import { tsToMs } from '../../lib/bounty';
-import { timeAgo } from '../../lib/share';
 import { APP_VERSION, CHANGELOG } from '../../lib/changelog';
 
 const TAG_STYLE = {
@@ -41,33 +40,44 @@ const TAG_STYLE = {
   Fixed: 'bg-amber-400/15 text-amber-300 ring-amber-400/30'
 };
 
-const CAT_LABEL = Object.fromEntries(BUG_CATEGORIES.map((c) => [c.id, c.label]));
-
 function ReportBugView({ uid, username, onBack }) {
   const [category, setCategory] = useState('other');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [screenshots, setScreenshots] = useState([]);
+  const [imgBusy, setImgBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [sent, setSent] = useState(false);
-  const [myReports, setMyReports] = useState([]);
 
-  useEffect(() => {
-    if (!uid) return;
-    return onSnapshot(
-      query(collection(db, 'bugReports'), where('uid', '==', uid)),
-      (snap) => {
-        const list = snap.docs
-          .map((d) => {
-            const data = d.data({ serverTimestamps: 'estimate' });
-            return { id: d.id, ...data, createdMs: tsToMs(data.createdAt) };
-          })
-          .sort((a, b) => b.createdMs - a.createdMs);
-        setMyReports(list);
-      },
-      () => setMyReports([])
-    );
-  }, [uid]);
+  const onPickScreenshots = async (e) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (!files.length) return;
+    const remaining = MAX_BUG_SCREENSHOTS - screenshots.length;
+    if (remaining <= 0) return;
+
+    setImgBusy(true);
+    setError('');
+    try {
+      const added = [];
+      for (const file of files.slice(0, remaining)) {
+        const dataUrl = await compressProofImage(file);
+        added.push(dataUrl);
+      }
+      if (added.length) {
+        setScreenshots((prev) => [...prev, ...added].slice(0, MAX_BUG_SCREENSHOTS));
+      }
+    } catch (err) {
+      setError(err?.message || 'Couldn’t process one of those images. Try JPG, PNG, or WebP.');
+    } finally {
+      setImgBusy(false);
+    }
+  };
+
+  const removeScreenshot = (idx) => {
+    setScreenshots((prev) => prev.filter((_, i) => i !== idx));
+  };
 
   const onSubmit = async (e) => {
     e.preventDefault();
@@ -75,10 +85,11 @@ function ReportBugView({ uid, username, onBack }) {
     setSent(false);
     setBusy(true);
     try {
-      await submitBugReport({ uid, username, category, title, description });
+      await submitBugReport({ uid, username, category, title, description, screenshots });
       setTitle('');
       setDescription('');
       setCategory('other');
+      setScreenshots([]);
       setSent(true);
     } catch (err) {
       setError(err?.message || 'Couldn’t submit bug report. Please try again.');
@@ -145,6 +156,64 @@ function ReportBugView({ uid, username, onBack }) {
           />
         </Field>
 
+        {/* Optional Screenshots / Images Upload */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
+              Screenshots / images (optional)
+            </span>
+            <span className="text-[11px] font-bold text-zinc-500 tabular-nums">
+              {screenshots.length}/{MAX_BUG_SCREENSHOTS}
+            </span>
+          </div>
+
+          {screenshots.length > 0 && (
+            <div className="grid grid-cols-3 gap-2">
+              {screenshots.map((src, idx) => (
+                <div
+                  key={idx}
+                  className="relative aspect-[3/4] overflow-hidden rounded-2xl bg-ink-900 ring-1 ring-white/15"
+                >
+                  <img src={src} alt={`Screenshot ${idx + 1}`} className="h-full w-full object-cover" />
+                  <button
+                    type="button"
+                    aria-label={`Remove screenshot ${idx + 1}`}
+                    onClick={() => removeScreenshot(idx)}
+                    className="absolute right-1.5 top-1.5 grid h-6 w-6 place-items-center rounded-full bg-black/75 text-white ring-1 ring-white/20 backdrop-blur-sm hover:bg-blood-600"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {screenshots.length < MAX_BUG_SCREENSHOTS && (
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-white/15 bg-ink-850/80 px-4 py-3 text-xs font-bold text-zinc-300 transition hover:border-blood-400/50 hover:text-white active:scale-[0.99]">
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                disabled={imgBusy || busy}
+                onChange={onPickScreenshots}
+                className="hidden"
+              />
+              {imgBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin text-blood-400" />
+              ) : (
+                <ImagePlus className="h-4 w-4 text-blood-400" />
+              )}
+              <span>
+                {imgBusy
+                  ? 'Compressing image…'
+                  : screenshots.length
+                    ? 'Add another screenshot'
+                    : 'Attach screenshots or images'}
+              </span>
+            </label>
+          )}
+        </div>
+
         <ErrorNote>{error}</ErrorNote>
 
         {sent && (
@@ -153,53 +222,10 @@ function ReportBugView({ uid, username, onBack }) {
           </p>
         )}
 
-        <PrimaryButton type="submit" loading={busy} disabled={!title.trim() || !description.trim()}>
+        <PrimaryButton type="submit" loading={busy} disabled={imgBusy || !title.trim() || !description.trim()}>
           <Send className="h-4 w-4" /> Submit bug report
         </PrimaryButton>
       </form>
-
-      {myReports.length > 0 && (
-        <section className="space-y-2 border-t border-white/10 pt-4">
-          <h3 className="px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-zinc-500">
-            Your reports ({myReports.length})
-          </h3>
-          <ul className="space-y-2">
-            {myReports.map((r) => {
-              const badge = BUG_STATUS[r.status] ?? BUG_STATUS.open;
-              return (
-                <li key={r.id} className="rounded-2xl bg-ink-850/90 p-3.5 text-left ring-1 ring-white/10">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider ring-1 ${badge.cls}`}>
-                          {badge.label}
-                        </span>
-                        <span className="text-[10px] font-bold text-zinc-500">{CAT_LABEL[r.category] ?? r.category}</span>
-                        <span className="text-[10px] text-zinc-500">· {timeAgo(r.createdMs)}</span>
-                      </div>
-                      <p className="mt-1 text-sm font-black text-white">{r.title}</p>
-                      <p className="mt-0.5 line-clamp-3 whitespace-pre-line text-xs text-zinc-400">{r.description}</p>
-                      {r.adminNote && (
-                        <p className="mt-2 rounded-xl bg-ink-900/90 px-3 py-2 text-xs text-sky-200 ring-1 ring-sky-400/25">
-                          <span className="font-black text-sky-300">Dev note:</span> {r.adminNote}
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      aria-label="Delete report"
-                      onClick={() => confirm('Delete this bug report?') && deleteBugReport(r.id).catch(() => {})}
-                      className="shrink-0 rounded-lg p-1.5 text-zinc-500 hover:bg-white/5 hover:text-blood-300"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
     </div>
   );
 }

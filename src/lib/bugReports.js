@@ -40,13 +40,19 @@ function detectDeviceSummary() {
   return `${os} · ${pwa} · ${w}×${h}`.slice(0, 160);
 }
 
-export async function submitBugReport({ uid, username, category = 'other', title, description }) {
+export const MAX_BUG_SCREENSHOTS = 3;
+
+export async function submitBugReport({ uid, username, category = 'other', title, description, screenshots = [] }) {
   const cleanTitle = String(title ?? '').trim().slice(0, 100);
   const cleanDesc = String(description ?? '').trim().slice(0, 1000);
   if (!cleanTitle) throw new Error('Enter a short summary of the bug.');
   if (!cleanDesc) throw new Error('Please describe what happened.');
 
-  const ref = await addDoc(collection(db, 'bugReports'), {
+  const cleanShots = Array.isArray(screenshots)
+    ? screenshots.filter((s) => typeof s === 'string' && s.startsWith('data:image/')).slice(0, MAX_BUG_SCREENSHOTS)
+    : [];
+
+  const payload = {
     uid,
     username,
     category,
@@ -57,7 +63,12 @@ export async function submitBugReport({ uid, username, category = 'other', title
     status: 'open',
     adminNote: '',
     createdAt: serverTimestamp()
-  });
+  };
+  if (cleanShots.length > 0) {
+    payload.screenshots = cleanShots;
+  }
+
+  const ref = await addDoc(collection(db, 'bugReports'), payload);
   return ref.id;
 }
 

@@ -765,7 +765,10 @@ service cloud.firestore {
       allow read: if signedIn() && (isAdmin() || resource.data.uid == request.auth.uid);
       allow create: if signedIn()
         && notBanned()
-        && request.resource.data.keys().hasOnly(['uid', 'username', 'category', 'title', 'description', 'version', 'device', 'status', 'adminNote', 'createdAt'])
+        && request.resource.data.keys().hasOnly([
+          'uid', 'username', 'category', 'title', 'description',
+          'version', 'device', 'screenshots', 'status', 'adminNote', 'createdAt'
+        ])
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.username == myUsername()
         && request.resource.data.category in ['cards', 'inventory', 'decks', 'play', 'bounties', 'account', 'other']
@@ -779,6 +782,12 @@ service cloud.firestore {
         && request.resource.data.version.size() <= 20
         && request.resource.data.device is string
         && request.resource.data.device.size() <= 160
+        && (!('screenshots' in request.resource.data)
+            || (request.resource.data.screenshots is list
+                && request.resource.data.screenshots.size() <= 3
+                && (request.resource.data.screenshots.size() < 1 || (request.resource.data.screenshots[0] is string && request.resource.data.screenshots[0].size() <= 190000))
+                && (request.resource.data.screenshots.size() < 2 || (request.resource.data.screenshots[1] is string && request.resource.data.screenshots[1].size() <= 190000))
+                && (request.resource.data.screenshots.size() < 3 || (request.resource.data.screenshots[2] is string && request.resource.data.screenshots[2].size() <= 190000))))
         && request.resource.data.status == 'open'
         && request.resource.data.adminNote == ''
         && request.resource.data.createdAt == request.time;
