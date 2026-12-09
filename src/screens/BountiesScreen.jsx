@@ -11,6 +11,7 @@ import {
   berries,
   bountiesRef,
   claimRef,
+  deniedCooldownUntilMs,
   formatBanRemaining,
   freezeUntilMs,
   isBountyFrozen,
@@ -355,7 +356,7 @@ function ClaimSheet({ bounty, leader, leaders, onClose }) {
   );
 }
 
-function BountyCard({ bounty, leader, uid, onClaim }) {
+function BountyCard({ bounty, leader, uid, now, onClaim }) {
   const [claim, setClaim] = useState(undefined);
   useEffect(
     () =>
@@ -367,8 +368,11 @@ function BountyCard({ bounty, leader, uid, onClaim }) {
     [bounty.id, uid]
   );
   const status = claim?.status;
+  const deniedUntil = status === 'denied' ? deniedCooldownUntilMs(claim) : 0;
+  const deniedActive = status === 'denied' && deniedUntil > now;
   const lockedByOther = Boolean(bounty.lockedBy && bounty.lockedBy !== uid);
   const lockedByMe = Boolean(bounty.lockedBy && bounty.lockedBy === uid);
+  const canClaimNow = !claim || (status === 'denied' && !deniedActive);
   return (
     <li className={`${POSTER} flex gap-3 p-3`}>
       <div className="relative aspect-[63/88] w-20 shrink-0 self-start overflow-hidden rounded border-2 border-[#5b3a1a] bg-[#5b3a1a]">
@@ -385,7 +389,7 @@ function BountyCard({ bounty, leader, uid, onClaim }) {
               <Lock className="h-3 w-3 shrink-0" />
               Locked by {bounty.lockedByName || 'a player'} · Pending admin
             </span>
-          ) : claim === undefined ? null : !claim ? (
+          ) : claim === undefined ? null : canClaimNow ? (
             <button type="button" onClick={onClaim} className="flex items-center gap-1.5 rounded-full bg-[#3b2410] px-3.5 py-1.5 text-xs font-black text-[#e9d3a5] active:scale-95">
               <Swords className="h-3.5 w-3.5" /> I beat it
             </button>
@@ -409,8 +413,9 @@ function BountyCard({ bounty, leader, uid, onClaim }) {
               <CheckCircle2 className="h-3.5 w-3.5" /> Claimed! Paid out
             </span>
           ) : (
-            <span className="flex items-center gap-1.5 text-xs font-black text-red-800">
-              <XCircle className="h-3.5 w-3.5" /> Claim denied
+            <span className="flex flex-wrap items-center gap-1.5 text-xs font-black text-red-800">
+              <XCircle className="h-3.5 w-3.5 shrink-0" /> Claim denied
+              <span className="font-bold opacity-80">· Retry in {formatBanRemaining(deniedUntil, now)}</span>
             </span>
           )}
         </div>
@@ -419,7 +424,7 @@ function BountyCard({ bounty, leader, uid, onClaim }) {
   );
 }
 
-function BountyBoard({ uid, index, leaders }) {
+function BountyBoard({ uid, index, leaders, now }) {
   const [list, setList] = useState(null);
   const [claiming, setClaiming] = useState(null);
   useEffect(
@@ -448,7 +453,7 @@ function BountyBoard({ uid, index, leaders }) {
       ) : (
         <ul className="space-y-3 lg:grid lg:grid-cols-2 lg:gap-4 lg:space-y-0">
           {list.map((b) => (
-            <BountyCard key={b.id} bounty={b} leader={index.byId.get(b.leader)} uid={uid} onClaim={() => setClaiming(b)} />
+            <BountyCard key={b.id} bounty={b} leader={index.byId.get(b.leader)} uid={uid} now={now} onClaim={() => setClaiming(b)} />
           ))}
         </ul>
       )}
@@ -497,7 +502,7 @@ export default function BountiesScreen() {
           <TopTen me={user.uid} profile={profile} now={now} />
         </div>
         <div className="lg:col-span-7 xl:col-span-8">
-          <BountyBoard uid={user.uid} index={index} leaders={leaders} />
+          <BountyBoard uid={user.uid} index={index} leaders={leaders} now={now} />
         </div>
       </div>
     </div>

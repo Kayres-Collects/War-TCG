@@ -313,8 +313,20 @@ export async function claimPayout(code, matchId) {
 }
 
 // ---- Bounty Board (manual claims + auto-verified LGS claims with bounty lock) ----
+export const DENIED_COOLDOWN_MS = 60 * 60 * 1000; // 1 hour
 export const bountiesRef = () => collection(db, 'bounties');
 export const claimRef = (bountyId, uid) => doc(db, 'bounties', bountyId, 'claims', uid);
+
+export function deniedCooldownUntilMs(claim) {
+  if (!claim || claim.status !== 'denied') return 0;
+  const decided = tsToMs(claim.decidedAt) || tsToMs(claim.createdAt);
+  return decided ? decided + DENIED_COOLDOWN_MS : 0;
+}
+
+export function isClaimDeniedActive(claim, nowMs = Date.now()) {
+  const until = deniedCooldownUntilMs(claim);
+  return until > nowMs;
+}
 
 export function submitClaim(bountyId, uid, name, note, extra = {}) {
   return setDoc(claimRef(bountyId, uid), {
@@ -355,7 +367,13 @@ export async function autoClaimLgsBounty({
     if (!bData.active) return null;
     if (bData.lockedBy && bData.lockedBy !== winnerUid) return null;
     if (cSnap.exists()) {
-      return { alreadyClaimed: true, bountyId, reward: bData.reward, leader: bData.leader };
+      const existing = cSnap.data();
+      if (existing.status === 'pending' || existing.status === 'approved') {
+        return { alreadyClaimed: true, bountyId, reward: bData.reward, leader: bData.leader };
+      }
+      if (existing.status === 'denied' && isClaimDeniedActive(existing)) {
+        return null;
+      }
     }
 
     const modeTag = stakes === 'bounty' ? 'LGS Bounty Match' : 'LGS Match';
@@ -390,6 +408,20 @@ export async function autoClaimLgsBounty({
 }
 
 export const withdrawClaim = (bountyId, uid) => deleteDoc(claimRef(bountyId, uid));
+
+export async function clearDeniedClaim(bountyId, uid, meta = {}) {
+  const batch = writeBatch(db);
+  batch.delete(claimRef(bountyId, uid));
+  batch.set(doc(collection(db, 'adminLogs')), {
+    action: 'claim_clear_denied',
+    targetUid: uid,
+    targetName: meta.playerName || 'Player',
+    detail: `Cleared denied claim cooldown on ${meta.leaderName || 'Bounty'}`,
+    actorUid: meta.adminUid ?? null,
+    at: serverTimestamp()
+  });
+  await batch.commit();
+}
 
 // Admin-only (enforced by rules).
 export const isAdminUid = async (uid) => (await getDoc(doc(db, 'admins', uid)).catch(() => null))?.exists() ?? false;
