@@ -71,7 +71,7 @@ export default function WelcomeScreen({ invite = null }) {
         <div className="lg:mx-auto lg:w-full lg:max-w-md">
           <div className="lg:flex lg:items-center lg:gap-4">
             <img
-              src={`${import.meta.env.BASE_URL}logo.webp`}
+              src={`${import.meta.env.BASE_URL}${import.meta.env.VITE_LOGO_FILE || 'logo.webp'}`}
               alt=""
               width={80}
               height={80}

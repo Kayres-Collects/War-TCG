@@ -58,19 +58,28 @@ const TABS = [
 ];
 
 function Logo() {
+  const logoSrc = `${import.meta.env.BASE_URL}${import.meta.env.VITE_LOGO_FILE || 'logo.webp'}`;
+  const isTest = Boolean(import.meta.env.VITE_IS_TEST);
   return (
     <div className="flex items-center gap-2.5">
       <img
-        src={`${import.meta.env.BASE_URL}logo.webp`}
+        src={logoSrc}
         alt=""
         width={40}
         height={40}
         fetchPriority="high"
         className="h-10 w-10 object-contain drop-shadow-[0_4px_14px_color-mix(in_srgb,var(--color-blood-500)_45%,transparent)]"
       />
-      <h1 className="text-[17px] font-black leading-none tracking-tight">
-        WAR <span className="text-blood-500">TCG</span>
-      </h1>
+      <div className="flex items-center gap-1.5">
+        <h1 className="text-[17px] font-black leading-none tracking-tight">
+          WAR <span className="text-blood-500">TCG</span>
+        </h1>
+        {isTest && (
+          <span className="rounded-md bg-amber-400 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-ink-950 shadow-sm">
+            Test
+          </span>
+        )}
+      </div>
     </div>
   );
 }

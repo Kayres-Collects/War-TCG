@@ -5,7 +5,9 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-const REPO_NAME = 'War-TCG';
+const IS_TEST = process.env.WAR_ENV === 'test';
+const REPO_NAME = IS_TEST ? 'War-TCG-Test' : 'War-TCG';
+const ICON_PREFIX = IS_TEST ? 'test-icons/' : '';
 
 function fileHash(path) {
   try {
@@ -15,35 +17,55 @@ function fileHash(path) {
   }
 }
 
+function testHtmlBranding() {
+  return {
+    name: 'war-tcg-test-branding',
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html) {
+        if (!IS_TEST) return html;
+        return html
+          .replace('<title>War TCG</title>', '<title>War TCG Test</title>')
+          .replace('content="War TCG"', 'content="War TCG Test"')
+          .replace(/href="([^"]*\/)?favicon\.png"/, 'href="/test-icons/favicon.png"')
+          .replace(/href="([^"]*\/)?apple-touch-icon\.png"/, 'href="/test-icons/apple-touch-icon.png"');
+      }
+    }
+  };
+}
+
 export default defineConfig(({ command, isPreview }) => ({
   base: command === 'build' || isPreview ? `/${REPO_NAME}/` : '/',
   define: {
+    'import.meta.env.VITE_IS_TEST': JSON.stringify(IS_TEST),
+    'import.meta.env.VITE_LOGO_FILE': JSON.stringify(`${ICON_PREFIX}logo.webp`),
     'import.meta.env.VITE_CARDS_HASH': JSON.stringify(fileHash('public/data/cards.json')),
     'import.meta.env.VITE_PACKS_HASH': JSON.stringify(fileHash('public/data/packs.json')),
     'import.meta.env.VITE_SCAN_INDEX_HASH': JSON.stringify(fileHash('public/data/scan-index.bin'))
   },
   plugins: [
+    testHtmlBranding(),
     react(),
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.png', 'apple-touch-icon.png', 'logo.webp'],
+      includeAssets: [`${ICON_PREFIX}favicon.png`, `${ICON_PREFIX}apple-touch-icon.png`, `${ICON_PREFIX}logo.webp`],
       manifest: {
-        name: 'War TCG',
-        short_name: 'War TCG',
+        name: IS_TEST ? 'War TCG Test' : 'War TCG',
+        short_name: IS_TEST ? 'War TCG Test' : 'War TCG',
         description: 'Mobile One Piece TCG database, deck builder, and tournament tracker',
         theme_color: '#0a0a0b',
         background_color: '#0a0a0b',
         display: 'standalone',
         orientation: 'portrait',
         icons: [
-          { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' },
-          { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png' },
-          { src: 'maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+          { src: `${ICON_PREFIX}pwa-192x192.png`, sizes: '192x192', type: 'image/png' },
+          { src: `${ICON_PREFIX}pwa-512x512.png`, sizes: '512x512', type: 'image/png' },
+          { src: `${ICON_PREFIX}maskable-512x512.png`, sizes: '512x512', type: 'image/png', purpose: 'maskable' }
         ]
       },
       workbox: {
-        globIgnores: ['data/*.json', 'thumbs/**'],
+        globIgnores: ['data/*.json', 'thumbs/**', 'test-icons/**'],
         runtimeCaching: [
           {
             urlPattern: /\/thumbs\/.*\.webp$/,

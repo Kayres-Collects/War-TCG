@@ -27,7 +27,7 @@ export default function UsernameScreen() {
     <div className="flex min-h-dvh flex-col justify-center px-6 py-[max(2rem,env(safe-area-inset-top))] animate-rise">
       <div className="mx-auto w-full max-w-sm">
         <img
-          src={`${import.meta.env.BASE_URL}logo.webp`}
+          src={`${import.meta.env.BASE_URL}${import.meta.env.VITE_LOGO_FILE || 'logo.webp'}`}
           alt=""
           className="mx-auto h-16 w-16 object-contain drop-shadow-[0_8px_30px_color-mix(in_srgb,var(--color-blood-500)_55%,transparent)]"
         />

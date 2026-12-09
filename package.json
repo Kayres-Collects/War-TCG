@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:test": "WAR_ENV=test vite build",
     "preview": "vite preview",
     "sync-cards": "node scripts/sync-cards.mjs && node scripts/build-thumbs.mjs && node scripts/build-scan-index.mjs",
     "sync-don": "node scripts/sync-don.mjs && node scripts/build-thumbs.mjs && node scripts/build-scan-index.mjs",
@@ -14,7 +15,8 @@
     "build-thumbs": "node scripts/build-thumbs.mjs",
     "build-scan-index": "node scripts/build-scan-index.mjs",
     "build-icons": "node scripts/build-icons.mjs",
-    "deploy": "npm run build && gh-pages -d dist"
+    "deploy": "npm run build && gh-pages -d dist",
+    "deploy:test": "npm run build:test && gh-pages -d dist -r https://github.com/Kayres-Collects/War-TCG-Test.git"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
