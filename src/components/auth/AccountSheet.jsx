@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  DollarSign,
   Loader2,
   LogOut,
   Palette,
@@ -32,7 +31,7 @@ import { BUG_CATEGORIES, BUG_STATUS, deleteBugReport, submitBugReport } from '..
 import { tsToMs } from '../../lib/bounty';
 import { timeAgo } from '../../lib/share';
 import { APP_VERSION, CHANGELOG } from '../../lib/changelog';
-import { PRICE_MODES, useSettings } from '../../lib/settings';
+import { useSettings } from '../../lib/settings';
 import { getThemeLogoSrc, useTheme } from '../../lib/themes';
 
 const TAG_STYLE = {
@@ -42,105 +41,6 @@ const TAG_STYLE = {
 };
 
 const CAT_LABEL = Object.fromEntries(BUG_CATEGORIES.map((c) => [c.id, c.label]));
-
-function PriceModeToggle({ value, onChange, ariaLabel }) {
-  return (
-    <div
-      role="group"
-      aria-label={ariaLabel}
-      className="grid grid-cols-2 gap-1 rounded-xl bg-ink-900/90 p-1 ring-1 ring-white/10"
-    >
-      {PRICE_MODES.map((m) => {
-        const active = value === m.id;
-        return (
-          <button
-            key={m.id}
-            type="button"
-            aria-pressed={active}
-            onClick={() => onChange(m.id)}
-            className={`rounded-lg px-3 py-2 text-xs font-black transition active:scale-[0.98] ${
-              active
-                ? 'bg-gradient-to-b from-blood-500 to-blood-600 text-white shadow-md shadow-blood-600/30 ring-1 ring-white/15'
-                : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            {m.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function GeneralSettingsView({ onBack }) {
-  const { dbPriceMode, inventoryPriceMode, updateSettings } = useSettings();
-
-  return (
-    <div className="space-y-4 pt-1">
-      <button
-        type="button"
-        onClick={onBack}
-        className="inline-flex items-center gap-1 rounded-full py-1 pr-2 text-xs font-bold text-zinc-400 hover:text-zinc-200 transition"
-      >
-        <ChevronLeft className="h-4 w-4" /> Back to account
-      </button>
-
-      <div>
-        <h2 className="flex items-center gap-2 text-2xl font-black tracking-tight text-white">
-          <Settings className="h-6 w-6 text-blood-400" /> General Settings
-        </h2>
-        <p className="mt-0.5 text-xs text-zinc-400">
-          Customize how War TCG displays prices and app preferences on this device.
-        </p>
-      </div>
-
-      {/* Prices section */}
-      <section className="space-y-4 rounded-2xl bg-ink-850/90 p-4 ring-1 ring-white/10">
-        <div className="flex items-start gap-3">
-          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30">
-            <DollarSign className="h-5 w-5" />
-          </span>
-          <div className="min-w-0">
-            <h3 className="text-sm font-black tracking-tight text-white">Prices</h3>
-            <p className="mt-0.5 text-xs text-zinc-400">
-              Choose whether prices show TCGplayer Market or Current Low out of the gate.
-            </p>
-          </div>
-        </div>
-
-        <div className="space-y-3 border-t border-white/5 pt-3.5">
-          <div className="space-y-2">
-            <div>
-              <p className="text-xs font-black text-white">Card Database</p>
-              <p className="text-[11px] text-zinc-400">
-                Controls the price badge in the top-right corner of cards in the database and deck values.
-              </p>
-            </div>
-            <PriceModeToggle
-              value={dbPriceMode}
-              onChange={(dbPriceMode) => updateSettings({ dbPriceMode })}
-              ariaLabel="Card Database price display"
-            />
-          </div>
-
-          <div className="space-y-2 border-t border-white/5 pt-3">
-            <div>
-              <p className="text-xs font-black text-white">Inventory</p>
-              <p className="text-[11px] text-zinc-400">
-                Controls your overall collection value and the small price shown on each inventory card.
-              </p>
-            </div>
-            <PriceModeToggle
-              value={inventoryPriceMode}
-              onChange={(inventoryPriceMode) => updateSettings({ inventoryPriceMode })}
-              ariaLabel="Inventory price display"
-            />
-          </div>
-        </div>
-      </section>
-    </div>
-  );
-}
 
 function ThemesView({ onBack }) {
   const { themeId, theme, logoSrc, themes, setTheme } = useTheme();
@@ -411,14 +311,14 @@ function ReportBugView({ uid, username, onBack }) {
   );
 }
 
-export default function AccountSheet({ onClose }) {
+export default function AccountSheet({ onClose, onOpenSettings }) {
   const { user, profile, signOut, updateAvatar, deleteAccount } = useAuth();
   const { friends, incoming } = useFriends();
   const { theme } = useTheme();
   const { dbPriceMode, inventoryPriceMode } = useSettings();
   const fileRef = useRef(null);
 
-  const [view, setView] = useState('main'); // 'main' | 'friends' | 'settings' | 'themes' | 'crop' | 'changelog' | 'bug' | 'delete'
+  const [view, setView] = useState('main'); // 'main' | 'friends' | 'themes' | 'crop' | 'changelog' | 'bug' | 'delete'
   const [busy, setBusy] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState('');
@@ -511,15 +411,6 @@ export default function AccountSheet({ onClose }) {
       <Sheet label="Friends" onClose={onClose} size="lg">
         {fileInput}
         <FriendsView onBack={() => setView('main')} />
-      </Sheet>
-    );
-  }
-
-  if (view === 'settings') {
-    return (
-      <Sheet label="General Settings" onClose={onClose} size="lg">
-        {fileInput}
-        <GeneralSettingsView onBack={() => setView('main')} />
       </Sheet>
     );
   }
@@ -803,7 +694,7 @@ export default function AccountSheet({ onClose }) {
         <div className="space-y-2">
           <button
             type="button"
-            onClick={() => setView('settings')}
+            onClick={() => onOpenSettings?.()}
             className="flex w-full items-center gap-3 rounded-2xl bg-ink-850/90 px-4 py-3.5 text-left ring-1 ring-white/10 transition hover:bg-ink-800 active:scale-[0.98]"
           >
             <Settings className="h-4 w-4 shrink-0 text-emerald-400" />

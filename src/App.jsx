@@ -21,6 +21,7 @@ import { useDecks } from './hooks/useDecks';
 import PlayScreen from './screens/PlayScreen';
 import BountiesScreen from './screens/BountiesScreen';
 import ShopScreen from './screens/ShopScreen';
+import SettingsScreen from './screens/SettingsScreen';
 import GameView from './screens/GameView';
 import { closeGame, openGame, useOpenGame } from './play/pendingGame';
 import SharedInventoryView from './screens/SharedInventoryView';
@@ -195,6 +196,7 @@ export default function App() {
   const [inspectCard, setInspectCard] = useState(null);
   const [addCard, setAddCard] = useState(null);
   const [showCardScanner, setShowCardScanner] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const savedFilters = useSavedFilters();
 
   const swipeEnabled =
@@ -206,6 +208,7 @@ export default function App() {
     !addCard &&
     !showCardScanner &&
     !showAccount &&
+    !showSettings &&
     !showRequests &&
     !showQuickShare &&
     !openDeck &&
@@ -568,7 +571,17 @@ export default function App() {
         />
       )}
 
-      {showAccount && <AccountSheet onClose={() => setShowAccount(false)} />}
+      {showAccount && (
+        <AccountSheet
+          onClose={() => setShowAccount(false)}
+          onOpenSettings={() => {
+            setShowAccount(false);
+            setShowSettings(true);
+          }}
+        />
+      )}
+
+      {showSettings && <SettingsScreen onClose={() => setShowSettings(false)} />}
 
       {showRequests && (
         <RequestsSheet
