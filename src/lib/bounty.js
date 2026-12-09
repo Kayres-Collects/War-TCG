@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   limit,
   orderBy,
   query,
@@ -445,29 +446,35 @@ export const unlockBounty = (id) =>
     lockedMatchCode: null
   });
 
-export const deleteBounty = (id) => deleteDoc(doc(db, 'bounties', id));
+export async function deleteBounty(id) {
+  const bRef = doc(db, 'bounties', id);
+  const claimsSnap = await getDocs(collection(db, 'bounties', id, 'claims'));
+  const batch = writeBatch(db);
+  for (const d of claimsSnap.docs) batch.delete(d.ref);
+  batch.delete(bRef);
+  await batch.commit();
+}
 
 export async function decideClaim(bountyId, uid, approve, reward, meta = {}) {
   const batch = writeBatch(db);
   const bRef = doc(db, 'bounties', bountyId);
-  batch.update(claimRef(bountyId, uid), { status: approve ? 'approved' : 'denied', decidedAt: serverTimestamp() });
   const targetName = meta.playerName || 'Player';
   const leaderLabel = meta.leaderName || 'Bounty';
   const viaBit = meta.claimerLeaderName ? ` with ${meta.claimerLeaderName}` : '';
   const vsBit = meta.opponentName ? ` vs ${meta.opponentName}` : '';
 
-  const bountySnap = await getDoc(bRef);
-  const lockedByThis = bountySnap.exists() && bountySnap.data()?.lockedBy === uid;
-
   if (approve) {
-    const userSnap = await getDoc(doc(db, 'users', uid));
+    const [userSnap, claimsSnap] = await Promise.all([
+      getDoc(doc(db, 'users', uid)),
+      getDocs(collection(db, 'bounties', bountyId, 'claims'))
+    ]);
     const before = userSnap.data()?.berries ?? 0;
     const after = before + reward;
     const uname = userSnap.data()?.username || targetName;
     batch.update(doc(db, 'users', uid), { berries: after });
-    if (lockedByThis) {
-      batch.update(bRef, { active: false });
-    }
+    // Auto-delete the claimed bounty and its claims subcollection cleanly.
+    for (const d of claimsSnap.docs) batch.delete(d.ref);
+    batch.delete(bRef);
     batch.set(doc(collection(db, 'bountyEvents')), {
       uid,
       username: uname,
@@ -485,14 +492,26 @@ export async function decideClaim(bountyId, uid, approve, reward, meta = {}) {
       actorUid: meta.adminUid ?? null,
       at: serverTimestamp()
     });
-  } else if (lockedByThis) {
-    // Denied a locked LGS claim -> unlock the bounty so other players can still hunt it.
-    batch.update(bRef, {
-      lockedBy: null,
-      lockedByName: null,
-      lockedAt: null,
-      lockedMatchCode: null
+    batch.set(doc(collection(db, 'users', uid, 'notifications')), {
+      title: `Bounty Claim Paid! +${berries(reward)}`,
+      body: `Your claim on ${leaderLabel}${viaBit}${vsBit} was approved and paid out.`,
+      kind: 'event',
+      read: false,
+      createdAt: serverTimestamp()
     });
+  } else {
+    batch.update(claimRef(bountyId, uid), { status: 'denied', decidedAt: serverTimestamp() });
+    const bountySnap = await getDoc(bRef);
+    const lockedByThis = bountySnap.exists() && bountySnap.data()?.lockedBy === uid;
+    if (lockedByThis) {
+      // Denied a locked LGS claim -> unlock the bounty so other players can still hunt it.
+      batch.update(bRef, {
+        lockedBy: null,
+        lockedByName: null,
+        lockedAt: null,
+        lockedMatchCode: null
+      });
+    }
   }
 
   batch.set(doc(collection(db, 'adminLogs')), {
@@ -500,7 +519,7 @@ export async function decideClaim(bountyId, uid, approve, reward, meta = {}) {
     targetUid: uid,
     targetName,
     detail: approve
-      ? `Approved ${berries(reward)} claim on ${leaderLabel}${viaBit}${vsBit}`
+      ? `Approved ${berries(reward)} claim on ${leaderLabel}${viaBit}${vsBit} (bounty removed)`
       : `Denied claim on ${leaderLabel}${viaBit}${vsBit}`,
     actorUid: meta.adminUid ?? null,
     at: serverTimestamp()
