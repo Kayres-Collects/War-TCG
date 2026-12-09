@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:test": "WAR_ENV=test vite --mode test",
     "build": "vite build",
-    "build:test": "WAR_ENV=test vite build",
+    "build:test": "WAR_ENV=test vite build --mode test",
     "preview": "vite preview",
     "sync-cards": "node scripts/sync-cards.mjs && node scripts/build-thumbs.mjs && node scripts/build-scan-index.mjs",
     "sync-don": "node scripts/sync-don.mjs && node scripts/build-thumbs.mjs && node scripts/build-scan-index.mjs",
@@ -16,7 +17,11 @@
     "build-scan-index": "node scripts/build-scan-index.mjs",
     "build-icons": "node scripts/build-icons.mjs",
     "deploy": "npm run build && gh-pages -d dist",
-    "deploy:test": "npm run build:test && gh-pages -d dist -r https://github.com/Kayres-Collects/War-TCG-Test.git"
+    "deploy:test": "npm run build:test && gh-pages -d dist -r https://github.com/Kayres-Collects/War-TCG-Test.git",
+    "backup:live": "node scripts/clone-firestore.mjs backup-live",
+    "sync:live-to-test": "node scripts/clone-firestore.mjs live-to-test",
+    "restore:test-to-live": "node scripts/clone-firestore.mjs test-to-live",
+    "restore:from-backup": "node scripts/clone-firestore.mjs restore-backup"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
@@ -35,6 +40,7 @@
     "@vitejs/devtools-rolldown": "^0.8.3",
     "@vitejs/devtools-vite": "^0.8.3",
     "@vitejs/plugin-react": "^6.3.0",
+    "firebase-admin": "^14.6.0",
     "gh-pages": "^6.3.0",
     "oxlint": "^1.94.0",
     "sharp": "^0.35.6",

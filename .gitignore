@@ -29,3 +29,8 @@ public/thumbs
 # Personal collection exports
 *.csv
 !**/fixtures/*.csv
+
+# Firebase Admin service account keys & database backups (NEVER commit)
+secrets/
+backups/
+*firebase-adminsdk*.json
