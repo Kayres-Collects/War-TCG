@@ -7,6 +7,7 @@ import AuthSheet from '../components/auth/AuthSheet';
 import { clearPendingShare } from '../share/pendingShare';
 import { clearPendingDeckShare } from '../share/pendingDeckShare';
 import { closeGame } from '../play/pendingGame';
+import { useTheme } from '../lib/themes';
 
 const SHOWCASE_RARITIES = new Set(['Leader', 'SuperRare', 'SecretRare', 'Special', 'TreasureRare']);
 // Speeds in px/second; slightly different so the rows drift against each other.
@@ -33,6 +34,7 @@ function shuffle(list) {
 export default function WelcomeScreen({ invite = null }) {
   const { cards } = useCardDb();
   const { continueAsGuest, redirectError } = useAuth();
+  const { logoSrc } = useTheme();
   const [sheet, setSheet] = useState(null);
 
   const pool = useMemo(
@@ -71,7 +73,7 @@ export default function WelcomeScreen({ invite = null }) {
         <div className="lg:mx-auto lg:w-full lg:max-w-md">
           <div className="lg:flex lg:items-center lg:gap-4">
             <img
-              src={`${import.meta.env.BASE_URL}${import.meta.env.VITE_LOGO_FILE || 'logo.webp'}`}
+              src={logoSrc}
               alt=""
               width={80}
               height={80}

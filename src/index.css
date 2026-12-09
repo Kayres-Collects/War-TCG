@@ -54,89 +54,61 @@
     color-scheme: dark;
   }
 
-  /* Alternate app color schemes (selected under Account → Themes) */
+  /* Alternate app color schemes (selected under Account → Themes, matched to custom logos) */
   html[data-theme="ocean"] {
-    --color-ink-950: #04070b;
-    --color-ink-900: #070b10;
-    --color-ink-850: #0d131c;
-    --color-ink-800: #141c28;
-    --color-ink-700: #1e2938;
-    --color-ink-600: #2e3d52;
-    --color-blood-300: #7dd3fc;
-    --color-blood-400: #38bdf8;
-    --color-blood-500: #0284c7;
-    --color-blood-600: #0369a1;
-    --color-blood-700: #075985;
+    --color-ink-950: #04040a;
+    --color-ink-900: #080712;
+    --color-ink-850: #0f0d1c;
+    --color-ink-800: #161429;
+    --color-ink-700: #221e3b;
+    --color-ink-600: #332d54;
+    --color-blood-300: #a78bfa;
+    --color-blood-400: #7c4dff;
+    --color-blood-500: #662aff;
+    --color-blood-600: #4e1ed1;
+    --color-blood-700: #39149e;
   }
 
   html[data-theme="emerald"] {
-    --color-ink-950: #040706;
-    --color-ink-900: #080c0a;
-    --color-ink-850: #0e1411;
-    --color-ink-800: #151e1a;
-    --color-ink-700: #1f2b26;
-    --color-ink-600: #2f4038;
-    --color-blood-300: #6ee7b7;
-    --color-blood-400: #34d399;
-    --color-blood-500: #10b981;
-    --color-blood-600: #059669;
-    --color-blood-700: #047857;
+    --color-ink-950: #040704;
+    --color-ink-900: #070b07;
+    --color-ink-850: #0c130c;
+    --color-ink-800: #131d13;
+    --color-ink-700: #1d2b1d;
+    --color-ink-600: #2c402c;
+    --color-blood-300: #7dff80;
+    --color-blood-400: #2aff2f;
+    --color-blood-500: #1db922;
+    --color-blood-600: #148c18;
+    --color-blood-700: #0c6310;
   }
 
   html[data-theme="violet"] {
-    --color-ink-950: #06040a;
-    --color-ink-900: #0a080f;
-    --color-ink-850: #120e1a;
-    --color-ink-800: #1a1524;
-    --color-ink-700: #261f33;
-    --color-ink-600: #382e4a;
-    --color-blood-300: #d8b4fe;
-    --color-blood-400: #c084fc;
-    --color-blood-500: #9333ea;
-    --color-blood-600: #7e22ce;
-    --color-blood-700: #6b21a8;
+    --color-ink-950: #080408;
+    --color-ink-900: #0e070d;
+    --color-ink-850: #170d16;
+    --color-ink-800: #211320;
+    --color-ink-700: #301c2f;
+    --color-ink-600: #472a45;
+    --color-blood-300: #ff8ce6;
+    --color-blood-400: #ff2acb;
+    --color-blood-500: #d91ca8;
+    --color-blood-600: #af1686;
+    --color-blood-700: #820f64;
   }
 
   html[data-theme="gold"] {
-    --color-ink-950: #070604;
-    --color-ink-900: #0c0a07;
-    --color-ink-850: #14110c;
-    --color-ink-800: #1d1912;
-    --color-ink-700: #292319;
-    --color-ink-600: #3d3426;
-    --color-blood-300: #fcd34d;
-    --color-blood-400: #fbbf24;
-    --color-blood-500: #d97706;
-    --color-blood-600: #b45309;
-    --color-blood-700: #92400e;
-  }
-
-  html[data-theme="cyber"] {
-    --color-ink-950: #040707;
-    --color-ink-900: #070c0c;
-    --color-ink-850: #0d1515;
-    --color-ink-800: #142020;
-    --color-ink-700: #1e2e2e;
-    --color-ink-600: #2e4444;
-    --color-blood-300: #5eead4;
-    --color-blood-400: #2dd4bf;
-    --color-blood-500: #0d9488;
-    --color-blood-600: #0f766e;
-    --color-blood-700: #115e59;
-  }
-
-  html[data-theme="sakura"] {
-    --color-ink-950: #080406;
-    --color-ink-900: #0d080a;
-    --color-ink-850: #150e11;
-    --color-ink-800: #1e151a;
-    --color-ink-700: #2b1f26;
-    --color-ink-600: #402e38;
-    --color-blood-300: #fda4af;
-    --color-blood-400: #fb7185;
-    --color-blood-500: #e11d48;
-    --color-blood-600: #be123c;
-    --color-blood-700: #9f1239;
+    --color-ink-950: #070704;
+    --color-ink-900: #0c0c06;
+    --color-ink-850: #14140b;
+    --color-ink-800: #1e1d10;
+    --color-ink-700: #2b2a18;
+    --color-ink-600: #403e24;
+    --color-blood-300: #fffb73;
+    --color-blood-400: #fefa2a;
+    --color-blood-500: #c9a800;
+    --color-blood-600: #9e8200;
+    --color-blood-700: #735e00;
   }
 
   html[data-theme="obsidian"] {
@@ -146,11 +118,11 @@
     --color-ink-800: #161619;
     --color-ink-700: #222226;
     --color-ink-600: #34343b;
-    --color-blood-300: #e4e4e7;
+    --color-blood-300: #d4d4d8;
     --color-blood-400: #a1a1aa;
-    --color-blood-500: #52525b;
-    --color-blood-600: #3f3f46;
-    --color-blood-700: #27272a;
+    --color-blood-500: #6b6b73;
+    --color-blood-600: #4b4b52;
+    --color-blood-700: #2e2e33;
   }
 
   body {

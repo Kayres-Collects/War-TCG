@@ -37,6 +37,7 @@ import { clearPendingFriend, usePendingFriend } from './share/pendingFriend';
 import { cleanupExpiredShares } from './lib/share';
 import { cleanupExpiredDeckShares } from './lib/deckShare';
 import { useSavedFilters } from './hooks/useSavedFilters';
+import { useTheme } from './lib/themes';
 import {
   EMPTY_FILTER,
   buildPackLabels,
@@ -58,7 +59,7 @@ const TABS = [
 ];
 
 function Logo() {
-  const logoSrc = `${import.meta.env.BASE_URL}${import.meta.env.VITE_LOGO_FILE || 'logo.webp'}`;
+  const { logoSrc } = useTheme();
   const isTest = Boolean(import.meta.env.VITE_IS_TEST);
   return (
     <div className="flex items-center gap-2.5">

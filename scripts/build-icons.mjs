@@ -1,5 +1,6 @@
-// Generates the in-app logo, favicon, and PWA/home-screen icons from brand/logo.png
-// (and optional test-branch icons into public/test-icons/ from brand/logo-test.png).
+// Generates the in-app logo, favicon, and PWA/home-screen icons from brand/logo.png,
+// optional test-branch icons into public/test-icons/ from brand/logo-test.png,
+// and theme-matched in-app logos into public/theme-icons/ from brand/themes/*.png.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
@@ -78,6 +79,15 @@ async function loadTransparentSource(srcPath) {
   return sharp(data, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
 }
 
+async function renderLogoPng(srcPath, size) {
+  const transparentPng = await loadTransparentSource(srcPath);
+  return sharp(transparentPng)
+    .trim()
+    .resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+    .png()
+    .toBuffer();
+}
+
 async function buildIconSet(srcPath, outDir, accentStop) {
   await fs.mkdir(outDir, { recursive: true });
   const transparentPng = await loadTransparentSource(srcPath);
@@ -115,4 +125,21 @@ try {
   console.log('Test icons written to public/test-icons/');
 } catch {
   // Optional test logo not present
+}
+
+const themesDir = path.resolve('brand/themes');
+try {
+  const entries = (await fs.readdir(themesDir)).filter((f) => /\.(png|webp|jpe?g)$/i.test(f));
+  if (entries.length) {
+    const themeOut = path.join(OUT, 'theme-icons');
+    await fs.mkdir(themeOut, { recursive: true });
+    for (const file of entries) {
+      const name = path.parse(file).name.toLowerCase();
+      const pngBuf = await renderLogoPng(path.join(themesDir, file), 160);
+      await sharp(pngBuf).webp({ quality: 92 }).toFile(path.join(themeOut, `${name}.webp`));
+    }
+    console.log(`Theme logos (${entries.length}) written to public/theme-icons/`);
+  }
+} catch {
+  // Optional theme logos directory not present
 }
