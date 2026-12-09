@@ -1,5 +1,7 @@
 import {
+  addDoc,
   collection,
+  deleteDoc,
   doc,
   getDocs,
   onSnapshot,
@@ -8,6 +10,7 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
   writeBatch
 } from 'firebase/firestore';
@@ -39,6 +42,7 @@ export const ORDER_STATUS = {
 
 export const shopDocRef = () => doc(db, 'shop', 'proxy');
 export const proxyOrdersRef = () => collection(db, 'proxyOrders');
+export const shopProxiesRef = () => collection(db, 'shopProxies');
 
 export function sheetsForCards(totalCards) {
   const n = Math.max(0, Math.floor(Number(totalCards) || 0));
@@ -150,6 +154,27 @@ export function subscribeAllProxyOrders(cb) {
   );
 }
 
+export function subscribeShopProxies(cb) {
+  return onSnapshot(
+    query(shopProxiesRef(), orderBy('createdAt', 'desc')),
+    (snap) =>
+      cb(
+        snap.docs.map((d) => {
+          const data = d.data({ serverTimestamps: 'estimate' });
+          return {
+            id: d.id,
+            ...data,
+            quantity: Math.max(0, Math.floor(Number(data.quantity) || 0)),
+            price: Math.max(0, Number(data.price) || 0),
+            acceptingOrders: data.acceptingOrders !== false,
+            createdMs: tsToMs(data.createdAt)
+          };
+        })
+      ),
+    () => cb([])
+  );
+}
+
 export async function fetchOrderImages(orderId) {
   const snap = await getDocs(collection(db, 'proxyOrders', orderId, 'images'));
   return Object.fromEntries(snap.docs.map((d) => [d.id, d.data().dataUrl]));
@@ -249,7 +274,8 @@ export function parseProxyList(text, cardIndex = null) {
 }
 
 export function orderHasTxtList(order) {
-  return (order?.items ?? []).some((it) => it.kind !== 'custom');
+  if (order?.orderType === 'catalog') return false;
+  return (order?.items ?? []).some((it) => it.kind !== 'custom' && it.kind !== 'catalog');
 }
 
 export function formatOrderListTxt(order) {
@@ -388,14 +414,28 @@ export async function adminUpdateProxyOrder({
   adminUid
 }) {
   const cleanNote = String(adminNote || '').trim().slice(0, 300);
-  const shouldRestock = restock && order.materialsDeducted && !order.materialsRestocked && (order.sheets || 0) > 0;
+  const isCatalog = order.orderType === 'catalog' || Boolean(order.catalogDeducted);
+  const shouldRestockSheets = !isCatalog && restock && order.materialsDeducted && !order.materialsRestocked && (order.sheets || 0) > 0;
+  const shouldRestockCatalog = isCatalog && restock && order.catalogDeducted && !order.materialsRestocked && (order.items?.length || 0) > 0;
+  const shouldRestock = shouldRestockSheets || shouldRestockCatalog;
 
   await runTransaction(db, async (tx) => {
     const orderRef = doc(db, 'proxyOrders', order.id);
     let shopData = null;
-    if (shouldRestock) {
+    const catalogSnaps = [];
+
+    if (shouldRestockSheets) {
       const shopSnap = await tx.get(shopDocRef());
       shopData = normalizeShopSettings(shopSnap.exists() ? shopSnap.data() : DEFAULT_SHOP_SETTINGS);
+    } else if (shouldRestockCatalog) {
+      for (const it of order.items ?? []) {
+        if (!it.proxyId) continue;
+        const pRef = doc(db, 'shopProxies', it.proxyId);
+        const pSnap = await tx.get(pRef);
+        if (pSnap.exists()) {
+          catalogSnaps.push({ ref: pRef, curQty: Math.max(0, Math.floor(Number(pSnap.data().quantity) || 0)), qty: Math.max(1, Math.floor(Number(it.qty) || 1)) });
+        }
+      }
     }
 
     tx.update(orderRef, {
@@ -406,7 +446,7 @@ export async function adminUpdateProxyOrder({
       updatedBy: adminUid || ''
     });
 
-    if (shouldRestock && shopData) {
+    if (shouldRestockSheets && shopData) {
       tx.set(
         shopDocRef(),
         {
@@ -417,6 +457,14 @@ export async function adminUpdateProxyOrder({
         },
         { merge: true }
       );
+    } else if (shouldRestockCatalog) {
+      for (const entry of catalogSnaps) {
+        tx.update(entry.ref, {
+          quantity: entry.curQty + entry.qty,
+          updatedAt: serverTimestamp(),
+          updatedBy: adminUid || ''
+        });
+      }
     }
   });
 
@@ -436,10 +484,170 @@ export async function adminUpdateProxyOrder({
     action: 'proxy_order',
     targetUid: order.uid || null,
     targetName: order.username || 'Player',
-    detail: `Proxy order (${order.totalCards} cards, ${order.sheets} sh) → ${ORDER_STATUS[status]?.label ?? status}${shouldRestock ? ' + restocked' : ''}`,
+    detail: isCatalog
+      ? `Shop proxy order (${order.totalCards} cards) → ${ORDER_STATUS[status]?.label ?? status}${shouldRestock ? ' + restocked' : ''}`
+      : `Proxy order (${order.totalCards} cards, ${order.sheets} sh) → ${ORDER_STATUS[status]?.label ?? status}${shouldRestock ? ' + restocked' : ''}`,
     at: serverTimestamp()
   });
   await batch.commit();
+}
+
+// Atomically validate per-proxy stock & acceptingOrders flag, decrement each proxy's quantity, and create a catalog proxy order.
+export async function submitCatalogProxyOrder({ uid, username, items, note = '' }) {
+  if (!uid) throw new Error('Sign in to place a proxy order.');
+  if (!items?.length) throw new Error('Add at least one custom proxy to your order.');
+  if (items.length > 50) throw new Error('Orders can have at most 50 different custom proxies at a time.');
+
+  const orderRef = doc(proxyOrdersRef());
+
+  return runTransaction(db, async (tx) => {
+    const snaps = [];
+    for (const it of items) {
+      const ref = doc(db, 'shopProxies', it.proxyId);
+      const snap = await tx.get(ref);
+      snaps.push({ it, ref, snap });
+    }
+
+    const cleanItems = [];
+    let totalCards = 0;
+    let totalPrice = 0;
+
+    for (let i = 0; i < snaps.length; i++) {
+      const { it, ref, snap } = snaps[i];
+      const qty = Math.max(1, Math.min(99, Math.floor(Number(it.qty) || 1)));
+      if (!snap.exists()) {
+        throw new Error(`"${it.name || 'Custom proxy'}" is no longer available in the shop.`);
+      }
+      const data = snap.data();
+      if (data.acceptingOrders === false) {
+        throw new Error(`"${data.name || it.name}" is not accepting orders right now.`);
+      }
+      const avail = Math.max(0, Math.floor(Number(data.quantity) || 0));
+      if (avail < qty) {
+        throw new Error(
+          avail === 0
+            ? `"${data.name || it.name}" is sold out.`
+            : `Only ${avail} ${avail === 1 ? 'copy' : 'copies'} of "${data.name || it.name}" left in stock.`
+        );
+      }
+      const unitPrice = Math.max(0, Number(Number(data.price || 0).toFixed(2)));
+      tx.update(ref, {
+        quantity: avail - qty,
+        lastOrderId: orderRef.id,
+        updatedAt: serverTimestamp()
+      });
+
+      cleanItems.push({
+        itemId: it.itemId || `cat_${i + 1}`,
+        kind: 'catalog',
+        proxyId: snap.id,
+        cardId: String(data.cardId || '').slice(0, 40),
+        name: String(data.name || it.name || 'Custom proxy').slice(0, 80),
+        unitPrice,
+        qty
+      });
+      totalCards += qty;
+      totalPrice += unitPrice * qty;
+    }
+
+    totalPrice = Number(totalPrice.toFixed(2));
+    if (totalCards > 500) throw new Error('Orders are limited to 500 cards at a time.');
+
+    tx.set(orderRef, {
+      uid,
+      username: String(username || 'Player').slice(0, 40),
+      orderType: 'catalog',
+      items: cleanItems,
+      totalCards,
+      sheets: 0,
+      pricePerSheet: 0,
+      totalPrice,
+      note: String(note || '').trim().slice(0, 300),
+      status: 'pending',
+      materialsDeducted: false,
+      catalogDeducted: true,
+      materialsRestocked: false,
+      adminNote: '',
+      createdAt: serverTimestamp()
+    });
+
+    return { orderId: orderRef.id, orderType: 'catalog', sheets: 0, totalCards, totalPrice };
+  });
+}
+
+// Admin CRUD for curated Shop Custom Proxies.
+export async function adminCreateShopProxy({
+  name,
+  cardId = '',
+  note = '',
+  price = 0,
+  quantity = 0,
+  acceptingOrders = true,
+  imageDataUrl,
+  adminUid
+}) {
+  const cleanName = String(name || '').trim().slice(0, 80);
+  if (!cleanName) throw new Error('Enter a name for this custom proxy.');
+  if (!imageDataUrl) throw new Error('Upload a card art image first.');
+
+  const cleanQty = Math.max(0, Math.floor(Number(quantity) || 0));
+  const cleanPrice = Math.max(0, Number((Number(price) || 0).toFixed(2)));
+  const ref = await addDoc(shopProxiesRef(), {
+    name: cleanName,
+    cardId: String(cardId || '').trim().slice(0, 40),
+    note: String(note || '').trim().slice(0, 160),
+    price: cleanPrice,
+    quantity: cleanQty,
+    acceptingOrders: Boolean(acceptingOrders),
+    imageDataUrl,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    updatedBy: adminUid || ''
+  });
+
+  await addDoc(collection(db, 'adminLogs'), {
+    adminUid: adminUid || '',
+    action: 'shop_inventory',
+    targetUid: null,
+    targetName: cleanName,
+    detail: `Added shop proxy (${formatMoney(cleanPrice)}, qty ${cleanQty}${acceptingOrders ? '' : ', paused'})`,
+    at: serverTimestamp()
+  });
+  return ref.id;
+}
+
+export async function adminUpdateShopProxy(id, patch, { name = 'Custom proxy', logDetail = '', adminUid } = {}) {
+  const payload = { ...patch, updatedAt: serverTimestamp(), updatedBy: adminUid || '' };
+  if (payload.name !== undefined) payload.name = String(payload.name).trim().slice(0, 80);
+  if (payload.cardId !== undefined) payload.cardId = String(payload.cardId).trim().slice(0, 40);
+  if (payload.note !== undefined) payload.note = String(payload.note).trim().slice(0, 160);
+  if (payload.quantity !== undefined) payload.quantity = Math.max(0, Math.floor(Number(payload.quantity) || 0));
+  if (payload.price !== undefined) payload.price = Math.max(0, Number((Number(payload.price) || 0).toFixed(2)));
+  if (payload.acceptingOrders !== undefined) payload.acceptingOrders = Boolean(payload.acceptingOrders);
+
+  await updateDoc(doc(db, 'shopProxies', id), payload);
+  if (logDetail) {
+    await addDoc(collection(db, 'adminLogs'), {
+      adminUid: adminUid || '',
+      action: 'shop_inventory',
+      targetUid: null,
+      targetName: String(name || 'Custom proxy').slice(0, 60),
+      detail: logDetail.slice(0, 180),
+      at: serverTimestamp()
+    });
+  }
+}
+
+export async function adminDeleteShopProxy(id, { name = 'Custom proxy', adminUid } = {}) {
+  await deleteDoc(doc(db, 'shopProxies', id));
+  await addDoc(collection(db, 'adminLogs'), {
+    adminUid: adminUid || '',
+    action: 'shop_inventory',
+    targetUid: null,
+    targetName: String(name || 'Custom proxy').slice(0, 60),
+    detail: 'Removed custom proxy from shop',
+    at: serverTimestamp()
+  });
 }
 
 export async function adminDeleteProxyOrder(orderId) {

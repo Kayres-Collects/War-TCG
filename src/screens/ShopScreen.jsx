@@ -35,8 +35,10 @@ import {
   formatMoney,
   parseProxyList,
   sheetsForCards,
+  submitCatalogProxyOrder,
   submitProxyOrder,
   subscribeMyProxyOrders,
+  subscribeShopProxies,
   subscribeShopSettings
 } from '../lib/shop';
 
@@ -53,10 +55,18 @@ export default function ShopScreen({ onBack }) {
   const { cards } = useCardDb();
   const cardIndex = useMemo(() => buildCardIndex(cards), [cards]);
 
-  const [section, setSection] = useState('proxies'); // 'proxies' | 'orders'
+  const [section, setSection] = useState('proxies'); // 'proxies' | 'catalog' | 'orders'
   const [shop, setShop] = useState({ exists: false, ...DEFAULT_SHOP_SETTINGS });
   const [shopLoaded, setShopLoaded] = useState(false);
+  const [shopProxies, setShopProxies] = useState([]);
   const [myOrders, setMyOrders] = useState([]);
+
+  // Curated Shop Custom Proxies cart & lightbox state
+  const [catalogCart, setCatalogCart] = useState([]); // [{ proxyId, qty }]
+  const [catalogNote, setCatalogNote] = useState('');
+  const [catalogSubmitting, setCatalogSubmitting] = useState(false);
+  const [catalogError, setCatalogError] = useState('');
+  const [zoomProxy, setZoomProxy] = useState(null);
 
   // Proxy order builder state
   const [cart, setCart] = useState([]); // [{ itemId, kind: 'db'|'custom'|'list', cardId?, card?, dataUrl?, name, qty }]
@@ -86,10 +96,47 @@ export default function ShopScreen({ onBack }) {
     });
   }, []);
 
+  useEffect(() => subscribeShopProxies(setShopProxies), []);
+
   useEffect(() => {
     if (!user?.uid) return undefined;
     return subscribeMyProxyOrders(user.uid, setMyOrders);
   }, [user?.uid]);
+
+  const shopProxyMap = useMemo(() => new Map(shopProxies.map((p) => [p.id, p])), [shopProxies]);
+  const openCatalogCount = useMemo(
+    () => shopProxies.filter((p) => p.acceptingOrders && p.quantity > 0).length,
+    [shopProxies]
+  );
+
+  const resolvedCatalogCart = useMemo(() => {
+    return catalogCart
+      .map((entry) => {
+        const proxy = shopProxyMap.get(entry.proxyId);
+        if (!proxy) return null;
+        return {
+          proxyId: proxy.id,
+          proxy,
+          name: proxy.name,
+          unitPrice: proxy.price,
+          qty: entry.qty,
+          unavailable: !proxy.acceptingOrders || proxy.quantity <= 0,
+          overStock: entry.qty > proxy.quantity
+        };
+      })
+      .filter(Boolean);
+  }, [catalogCart, shopProxyMap]);
+
+  const catalogTotalCards = useMemo(() => resolvedCatalogCart.reduce((s, it) => s + it.qty, 0), [resolvedCatalogCart]);
+  const catalogTotalPrice = useMemo(
+    () => Number(resolvedCatalogCart.reduce((s, it) => s + it.unitPrice * it.qty, 0).toFixed(2)),
+    [resolvedCatalogCart]
+  );
+  const catalogHasIssue = useMemo(
+    () => resolvedCatalogCart.some((it) => it.unavailable || it.overStock),
+    [resolvedCatalogCart]
+  );
+  const canPlaceCatalogOrder = Boolean(resolvedCatalogCart.length > 0 && !catalogHasIssue && !catalogSubmitting);
 
   const searchResults = useMemo(() => {
     if (deferredSearch.length < 2) return [];
@@ -258,8 +305,50 @@ export default function ShopScreen({ onBack }) {
     }
   };
 
+  const updateCatalogQty = (proxyId, delta) => {
+    const proxy = shopProxyMap.get(proxyId);
+    const maxQty = proxy ? Math.max(0, proxy.quantity) : 0;
+    setCatalogError('');
+    setCatalogCart((prev) => {
+      const existing = prev.find((it) => it.proxyId === proxyId);
+      if (!existing) {
+        if (delta <= 0 || maxQty <= 0 || !proxy?.acceptingOrders) return prev;
+        return [...prev, { proxyId, qty: Math.min(maxQty, delta) }];
+      }
+      const nextQty = Math.min(maxQty, existing.qty + delta);
+      if (nextQty <= 0) return prev.filter((it) => it.proxyId !== proxyId);
+      return prev.map((it) => (it.proxyId === proxyId ? { ...it, qty: nextQty } : it));
+    });
+  };
+
+  const removeCatalogItem = (proxyId) => {
+    setCatalogCart((prev) => prev.filter((it) => it.proxyId !== proxyId));
+  };
+
+  const placeCatalogOrder = async () => {
+    if (!canPlaceCatalogOrder) return;
+    setCatalogSubmitting(true);
+    setCatalogError('');
+    try {
+      const result = await submitCatalogProxyOrder({
+        uid: user.uid,
+        username: profile?.username || 'Player',
+        items: resolvedCatalogCart.map((it) => ({ proxyId: it.proxyId, name: it.name, qty: it.qty })),
+        note: catalogNote
+      });
+      setPlacedOrder(result);
+      setCatalogCart([]);
+      setCatalogNote('');
+    } catch (err) {
+      setCatalogError(err?.message || 'Couldn’t place your order. Please try again.');
+    } finally {
+      setCatalogSubmitting(false);
+    }
+  };
+
   const SHOP_SECTIONS = [
-    { id: 'proxies', label: 'Custom Proxies', icon: Layers },
+    { id: 'catalog', label: 'Shop Proxies', icon: Sparkles, badge: openCatalogCount },
+    { id: 'proxies', label: 'Custom Sheets', icon: Layers },
     { id: 'orders', label: 'My Orders', icon: ClipboardList, badge: activeOrdersCount }
   ];
 
@@ -297,11 +386,11 @@ export default function ShopScreen({ onBack }) {
             <div className="skeleton h-8 w-32 rounded-full" />
           ) : ordersClosed ? (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/15 px-3 py-1.5 text-xs font-black text-amber-200 ring-1 ring-amber-400/40">
-              <AlertTriangle className="h-3.5 w-3.5" /> Not taking orders
+              <AlertTriangle className="h-3.5 w-3.5" /> Sheet orders paused
             </span>
           ) : outOfStock ? (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-blood-500/15 px-3 py-1.5 text-xs font-black text-blood-300 ring-1 ring-blood-500/40">
-              <AlertTriangle className="h-3.5 w-3.5" /> Out of stock
+              <AlertTriangle className="h-3.5 w-3.5" /> Sheets out of stock
             </span>
           ) : (
             <span className="inline-flex items-center gap-2 rounded-full bg-emerald-500/15 px-3.5 py-1.5 text-xs font-bold text-emerald-300 ring-1 ring-emerald-500/35">
@@ -320,7 +409,10 @@ export default function ShopScreen({ onBack }) {
             <button
               key={id}
               type="button"
-              onClick={() => setSection(id)}
+              onClick={() => {
+                setSection(id);
+                setPlacedOrder(null);
+              }}
               className={`flex flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-black transition ${
                 active
                   ? 'bg-gradient-to-b from-blood-500 to-blood-600 text-white shadow-md shadow-blood-600/35 ring-1 ring-white/15'
@@ -339,44 +431,287 @@ export default function ShopScreen({ onBack }) {
         })}
       </nav>
 
-      {/* ---- PROXIES SECTION ---- */}
-      {section === 'proxies' ? (
-        placedOrder ? (
-          <section className="mx-auto max-w-lg space-y-4 rounded-3xl bg-ink-850 p-7 text-center ring-1 ring-emerald-500/30 animate-rise">
-            <CheckCircle2 className="mx-auto h-14 w-14 text-emerald-400" />
+      {/* ---- ORDER PLACED CONFIRMATION ---- */}
+      {placedOrder ? (
+        <section className="mx-auto max-w-lg space-y-4 rounded-3xl bg-ink-850 p-7 text-center ring-1 ring-emerald-500/30 animate-rise">
+          <CheckCircle2 className="mx-auto h-14 w-14 text-emerald-400" />
+          <div>
+            <h3 className="text-xl font-black text-white">Proxy order sent!</h3>
+            <p className="mt-1.5 text-sm text-zinc-300">
+              {placedOrder.orderType === 'catalog' ? (
+                <>
+                  {placedOrder.totalCards} custom {placedOrder.totalCards === 1 ? 'proxy' : 'proxies'} ·{' '}
+                  <span className="font-black text-emerald-300">{formatMoney(placedOrder.totalPrice)}</span> due on pickup
+                </>
+              ) : (
+                <>
+                  {placedOrder.totalCards} {placedOrder.totalCards === 1 ? 'card' : 'cards'} · {placedOrder.sheets}{' '}
+                  {placedOrder.sheets === 1 ? 'sheet' : 'sheets'} ·{' '}
+                  <span className="font-black text-emerald-300">{formatMoney(placedOrder.totalPrice)}</span> due on pickup
+                </>
+              )}
+            </p>
+            <p className="mt-2 text-xs text-zinc-500">
+              Your order is now in the shop queue. Check My Orders or your Notifications bell for status updates.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                setPlacedOrder(null);
+                setSection('orders');
+              }}
+              className="rounded-2xl bg-ink-800 py-3 text-xs font-bold text-zinc-200 ring-1 ring-white/10 hover:bg-ink-700 active:scale-95"
+            >
+              View my orders
+            </button>
+            <button
+              type="button"
+              onClick={() => setPlacedOrder(null)}
+              className="rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 py-3 text-xs font-black text-white ring-1 ring-white/15 active:scale-95"
+            >
+              Start another order
+            </button>
+          </div>
+        </section>
+      ) : section === 'catalog' ? (
+        /* ---- SHOP CUSTOM PROXIES GALLERY ---- */
+        <div className="space-y-5 lg:grid lg:grid-cols-[1fr_360px] lg:items-start lg:gap-6 lg:space-y-0">
+          <section className="space-y-3 rounded-3xl bg-ink-850 p-4 lg:p-5 ring-1 ring-white/10">
             <div>
-              <h3 className="text-xl font-black text-white">Proxy order sent!</h3>
-              <p className="mt-1.5 text-sm text-zinc-300">
-                {placedOrder.totalCards} {placedOrder.totalCards === 1 ? 'card' : 'cards'} · {placedOrder.sheets}{' '}
-                {placedOrder.sheets === 1 ? 'sheet' : 'sheets'} ·{' '}
-                <span className="font-black text-emerald-300">{formatMoney(placedOrder.totalPrice)}</span> due on pickup
-              </p>
-              <p className="mt-2 text-xs text-zinc-500">
-                Your order is now in the shop queue. Check My Orders or your Notifications bell for status updates.
+              <h3 className="flex items-center gap-2 text-base font-black text-white">
+                <Sparkles className="h-4 w-4 text-violet-300" /> Shop Custom Proxies
+              </h3>
+              <p className="text-xs text-zinc-400">
+                Limited-run custom card arts added by the shop. Tap any card to view full art.
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setPlacedOrder(null);
-                  setSection('orders');
-                }}
-                className="rounded-2xl bg-ink-800 py-3 text-xs font-bold text-zinc-200 ring-1 ring-white/10 hover:bg-ink-700 active:scale-95"
-              >
-                View my orders
-              </button>
-              <button
-                type="button"
-                onClick={() => setPlacedOrder(null)}
-                className="rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 py-3 text-xs font-black text-white ring-1 ring-white/15 active:scale-95"
-              >
-                Start another order
-              </button>
-            </div>
+
+            {shopProxies.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-white/10 bg-ink-900/50 px-4 py-12 text-center">
+                <Sparkles className="mx-auto h-8 w-8 text-zinc-600" />
+                <p className="mt-2 text-sm font-bold text-zinc-300">No custom shop proxies available yet</p>
+                <p className="mt-1 text-xs text-zinc-500">
+                  Check back soon, or switch to Custom Sheets to print cards from the database or upload your own art.
+                </p>
+              </div>
+            ) : (
+              <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {shopProxies.map((p) => {
+                  const paused = !p.acceptingOrders;
+                  const soldOut = p.quantity <= 0;
+                  const orderable = !paused && !soldOut;
+                  const inCartQty = catalogCart.find((c) => c.proxyId === p.id)?.qty ?? 0;
+                  return (
+                    <li
+                      key={p.id}
+                      className={`flex flex-col overflow-hidden rounded-2xl bg-ink-900/90 ring-1 transition ${
+                        inCartQty > 0
+                          ? 'ring-violet-400/55'
+                          : paused || soldOut
+                            ? 'ring-white/5 opacity-75'
+                            : 'ring-white/10 hover:ring-white/20'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setZoomProxy(p)}
+                        className="relative aspect-[63/88] w-full overflow-hidden bg-black text-left"
+                      >
+                        <img src={p.imageDataUrl} alt={p.name} className="h-full w-full object-cover" />
+                        <span className="absolute right-2 top-2 rounded-lg bg-ink-950/85 px-2 py-0.5 text-xs font-black text-emerald-300 ring-1 ring-white/15 backdrop-blur-sm tabular-nums">
+                          {formatMoney(p.price)}
+                        </span>
+                        <span
+                          className={`absolute bottom-2 left-2 rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider ring-1 backdrop-blur-sm ${
+                            paused
+                              ? 'bg-ink-950/85 text-amber-200 ring-amber-400/45'
+                              : soldOut
+                                ? 'bg-ink-950/85 text-blood-300 ring-blood-500/45'
+                                : 'bg-ink-950/85 text-emerald-300 ring-emerald-500/45'
+                          }`}
+                        >
+                          {paused ? 'Paused' : soldOut ? 'Sold out' : `${p.quantity} left`}
+                        </span>
+                      </button>
+
+                      <div className="flex flex-1 flex-col justify-between gap-2 p-2.5">
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-black text-white">{p.name}</p>
+                          {p.cardId && <p className="truncate font-mono text-[10px] font-bold text-blood-400">{p.cardId}</p>}
+                          {p.note && <p className="mt-0.5 line-clamp-2 text-[11px] text-zinc-400">{p.note}</p>}
+                        </div>
+
+                        {!orderable ? (
+                          <div className="rounded-xl bg-ink-850 py-2 text-center text-[11px] font-bold text-zinc-500 ring-1 ring-white/5">
+                            {paused ? 'Not taking orders' : 'Sold out'}
+                          </div>
+                        ) : inCartQty > 0 ? (
+                          <div className="flex items-center justify-between gap-1 rounded-xl bg-ink-850 p-1 ring-1 ring-violet-400/35">
+                            <button
+                              type="button"
+                              onClick={() => updateCatalogQty(p.id, -1)}
+                              aria-label={`Remove one ${p.name}`}
+                              className="grid h-7 w-7 place-items-center rounded-lg bg-ink-800 text-zinc-200 ring-1 ring-white/10 active:scale-95"
+                            >
+                              {inCartQty === 1 ? <Trash2 className="h-3.5 w-3.5 text-blood-300" /> : <Minus className="h-3.5 w-3.5" />}
+                            </button>
+                            <span className="text-xs font-black tabular-nums text-white">{inCartQty}</span>
+                            <button
+                              type="button"
+                              disabled={inCartQty >= p.quantity}
+                              onClick={() => updateCatalogQty(p.id, 1)}
+                              aria-label={`Add one ${p.name}`}
+                              className="grid h-7 w-7 place-items-center rounded-lg bg-ink-800 text-white ring-1 ring-white/10 active:scale-95 disabled:opacity-35"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => updateCatalogQty(p.id, 1)}
+                            className="inline-flex w-full items-center justify-center gap-1 rounded-xl bg-gradient-to-b from-blood-500 to-blood-600 py-2 text-xs font-black text-white ring-1 ring-white/15 transition active:scale-95"
+                          >
+                            <Plus className="h-3.5 w-3.5" /> Add to order
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </section>
-        ) : (
-          <div className="space-y-5 lg:grid lg:grid-cols-[1fr_380px] lg:items-start lg:gap-6 lg:space-y-0">
+
+          {/* Right Column: Curated Shop Proxy Checkout */}
+          <aside className="space-y-3 rounded-3xl bg-ink-850 p-4 lg:sticky lg:top-24 lg:p-5 ring-1 ring-white/10">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-black text-white">
+                Shop Proxy Order{' '}
+                {catalogTotalCards > 0 && <span className="text-sm font-bold text-zinc-400">({catalogTotalCards})</span>}
+              </h3>
+              {resolvedCatalogCart.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCatalogCart([])}
+                  className="text-xs font-bold text-zinc-500 hover:text-blood-300"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+
+            {resolvedCatalogCart.length === 0 ? (
+              <div className="rounded-2xl bg-ink-900/60 px-4 py-8 text-center ring-1 ring-white/5">
+                <Sparkles className="mx-auto h-8 w-8 text-zinc-600" />
+                <p className="mt-2 text-sm font-bold text-zinc-300">No shop proxies selected</p>
+                <p className="mt-1 text-xs text-zinc-500">
+                  Add any available custom art card on the left to reserve it for pickup.
+                </p>
+              </div>
+            ) : (
+              <>
+                <ul className="max-h-72 space-y-2 overflow-y-auto overscroll-contain pr-0.5">
+                  {resolvedCatalogCart.map((it) => (
+                    <li
+                      key={it.proxyId}
+                      className={`flex items-center gap-2.5 rounded-2xl bg-ink-900/90 p-2 ring-1 ${
+                        it.unavailable || it.overStock ? 'ring-amber-400/45' : 'ring-white/10'
+                      }`}
+                    >
+                      <img
+                        src={it.proxy.imageDataUrl}
+                        alt={it.name}
+                        className="aspect-[63/88] w-10 shrink-0 rounded-lg bg-black object-cover ring-1 ring-white/15"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-bold text-white">{it.name}</p>
+                        <p className="mt-0.5 text-[11px] font-bold text-emerald-300 tabular-nums">
+                          {formatMoney(it.unitPrice)} each
+                          {it.unavailable ? (
+                            <span className="ml-1.5 text-amber-300">· Unavailable</span>
+                          ) : it.overStock ? (
+                            <span className="ml-1.5 text-amber-300">· Only {it.proxy.quantity} left</span>
+                          ) : null}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => updateCatalogQty(it.proxyId, -1)}
+                          aria-label="Decrease copies"
+                          className="grid h-7 w-7 place-items-center rounded-lg bg-ink-800 text-zinc-300 ring-1 ring-white/10 active:scale-95"
+                        >
+                          {it.qty === 1 ? <Trash2 className="h-3.5 w-3.5 text-blood-300" /> : <Minus className="h-3.5 w-3.5" />}
+                        </button>
+                        <span className="w-5 text-center text-xs font-black tabular-nums">{it.qty}</span>
+                        <button
+                          type="button"
+                          disabled={it.qty >= it.proxy.quantity || it.unavailable}
+                          onClick={() => updateCatalogQty(it.proxyId, 1)}
+                          aria-label="Increase copies"
+                          className="grid h-7 w-7 place-items-center rounded-lg bg-ink-800 text-white ring-1 ring-white/10 active:scale-95 disabled:opacity-35"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeCatalogItem(it.proxyId)}
+                          aria-label={`Remove ${it.name}`}
+                          className="grid h-7 w-7 place-items-center rounded-lg text-zinc-500 hover:bg-white/5 hover:text-blood-300"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+
+                <div className="space-y-1.5 rounded-2xl bg-ink-900/90 p-3.5 ring-1 ring-white/10">
+                  <div className="flex items-center justify-between text-xs text-zinc-400">
+                    <span>
+                      {catalogTotalCards} custom {catalogTotalCards === 1 ? 'proxy' : 'proxies'}
+                    </span>
+                    <span className="text-lg font-black text-white tabular-nums">{formatMoney(catalogTotalPrice)}</span>
+                  </div>
+                  <p className="text-[11px] text-zinc-500">Pay on pickup · no payment required upfront.</p>
+                </div>
+
+                {catalogHasIssue && (
+                  <div className="flex items-start gap-2 rounded-2xl bg-amber-400/15 p-3 text-xs font-semibold text-amber-200 ring-1 ring-amber-400/40">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                    <span>One or more items changed stock or paused. Adjust quantities above to place your order.</span>
+                  </div>
+                )}
+
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={catalogNote}
+                  onChange={(e) => setCatalogNote(e.target.value)}
+                  placeholder="Optional note (pickup day, requests…)"
+                  className="w-full rounded-2xl bg-ink-800/90 px-3.5 py-2.5 text-sm ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
+                />
+
+                <ErrorNote>{catalogError}</ErrorNote>
+
+                <PrimaryButton
+                  type="button"
+                  loading={catalogSubmitting}
+                  disabled={!canPlaceCatalogOrder}
+                  onClick={placeCatalogOrder}
+                >
+                  Place order · {formatMoney(catalogTotalPrice)}
+                </PrimaryButton>
+              </>
+            )}
+          </aside>
+        </div>
+      ) : section === 'proxies' ? (
+        /* ---- CUSTOM SHEETS SECTION ---- */
+        <div className="space-y-5 lg:grid lg:grid-cols-[1fr_380px] lg:items-start lg:gap-6 lg:space-y-0">
             {/* Left Column: Add Cards Workspace */}
             <div className="space-y-4">
               {ordersClosed ? (
@@ -912,7 +1247,6 @@ export default function ShopScreen({ onBack }) {
               )}
             </aside>
           </div>
-        )
       ) : (
         /* ---- MY ORDERS SECTION ---- */
         <section className="space-y-3 animate-fade-in">
@@ -933,6 +1267,7 @@ export default function ShopScreen({ onBack }) {
             <ul className="grid gap-3 md:grid-cols-2">
               {myOrders.map((o) => {
                 const badge = ORDER_STATUS[o.status] ?? ORDER_STATUS.pending;
+                const isCatalogOrder = o.orderType === 'catalog' || Boolean(o.catalogDeducted);
                 return (
                   <li key={o.id} className="space-y-2.5 rounded-3xl bg-ink-850 p-4 ring-1 ring-white/10">
                     <div className="flex items-start justify-between gap-2">
@@ -941,11 +1276,24 @@ export default function ShopScreen({ onBack }) {
                           <span className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider ring-1 ${badge.cls}`}>
                             {badge.label}
                           </span>
+                          {isCatalogOrder && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/20 px-2 py-0.5 text-[10px] font-black text-violet-200 ring-1 ring-violet-400/35">
+                              <Sparkles className="h-2.5 w-2.5" /> Shop Proxy
+                            </span>
+                          )}
                           <span className="text-[11px] text-zinc-500">{timeAgo(o.createdMs)}</span>
                         </div>
                         <p className="mt-1 text-base font-black text-white">
-                          {o.totalCards} {o.totalCards === 1 ? 'card' : 'cards'} · {o.sheets}{' '}
-                          {o.sheets === 1 ? 'sheet' : 'sheets'}
+                          {isCatalogOrder ? (
+                            <>
+                              {o.totalCards} custom {o.totalCards === 1 ? 'proxy' : 'proxies'}
+                            </>
+                          ) : (
+                            <>
+                              {o.totalCards} {o.totalCards === 1 ? 'card' : 'cards'} · {o.sheets}{' '}
+                              {o.sheets === 1 ? 'sheet' : 'sheets'}
+                            </>
+                          )}
                         </p>
                       </div>
                       <span className="rounded-xl bg-ink-900 px-3 py-1 text-sm font-black text-emerald-300 ring-1 ring-white/10 tabular-nums">
@@ -956,7 +1304,7 @@ export default function ShopScreen({ onBack }) {
                     <ul className="max-h-56 space-y-1 overflow-y-auto overscroll-contain border-t border-white/5 pt-2.5 text-xs text-zinc-300">
                       {(o.items ?? []).map((it) => {
                         const dbCard =
-                          it.kind !== 'custom' && it.cardId
+                          it.kind !== 'custom' && it.kind !== 'catalog' && it.cardId
                             ? cardIndex.byId.get(it.cardId) ??
                               cardIndex.byBase.get(it.cardId.split('_')[0])?.find((c) => !c.isAlt) ??
                               null
@@ -966,7 +1314,11 @@ export default function ShopScreen({ onBack }) {
                             <span className="truncate">
                               <span className="font-black text-blood-400">×{it.qty}</span>{' '}
                               {dbCard?.name || it.name}
-                              {it.kind === 'custom' ? (
+                              {it.kind === 'catalog' ? (
+                                <span className="ml-1 text-[10px] font-bold text-violet-300">
+                                  ({formatMoney(it.unitPrice)} ea)
+                                </span>
+                              ) : it.kind === 'custom' ? (
                                 <span className="ml-1 text-[10px] font-bold text-sky-300">(Custom)</span>
                               ) : it.cardId && (dbCard?.name || it.name) !== it.cardId ? (
                                 <span className="ml-1 font-mono text-[11px] text-zinc-500">{it.cardId.split('_')[0]}</span>
@@ -989,6 +1341,61 @@ export default function ShopScreen({ onBack }) {
             </ul>
           )}
         </section>
+      )}
+
+      {/* Full-Art Preview Lightbox for Shop Custom Proxies */}
+      {zoomProxy && (
+        <div
+          onClick={() => setZoomProxy(null)}
+          className="fixed inset-0 z-50 grid place-items-center bg-black/85 p-4 backdrop-blur-sm animate-fade-in"
+        >
+          <div className="w-full max-w-sm space-y-3" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between gap-2 text-white">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-black">{zoomProxy.name}</p>
+                {zoomProxy.cardId && <p className="font-mono text-xs font-bold text-blood-400">{zoomProxy.cardId}</p>}
+              </div>
+              <button
+                type="button"
+                aria-label="Close preview"
+                onClick={() => setZoomProxy(null)}
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-ink-800 text-white ring-1 ring-white/10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <img
+              src={zoomProxy.imageDataUrl}
+              alt={zoomProxy.name}
+              className="aspect-[63/88] w-full rounded-2xl bg-black object-cover shadow-2xl ring-1 ring-white/15"
+            />
+            {zoomProxy.note && <p className="text-center text-xs text-zinc-300">{zoomProxy.note}</p>}
+            <div className="flex items-center justify-between gap-2 rounded-2xl bg-ink-850 px-4 py-3 ring-1 ring-white/10">
+              <div>
+                <p className="text-sm font-black text-emerald-300">{formatMoney(zoomProxy.price)} each</p>
+                <p className="text-[11px] text-zinc-400">
+                  {!zoomProxy.acceptingOrders
+                    ? 'Not taking orders right now'
+                    : zoomProxy.quantity <= 0
+                      ? 'Sold out'
+                      : `${zoomProxy.quantity} in stock`}
+                </p>
+              </div>
+              {zoomProxy.acceptingOrders && zoomProxy.quantity > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateCatalogQty(zoomProxy.id, 1);
+                    setZoomProxy(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-b from-blood-500 to-blood-600 px-4 py-2 text-xs font-black text-white ring-1 ring-white/15 active:scale-95"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add to order
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

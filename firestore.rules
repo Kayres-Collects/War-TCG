@@ -921,6 +921,32 @@ service cloud.firestore {
       allow update: if isAdmin() || validOrderDeduction();
     }
 
+    // shopProxies/{proxyId} → admin-curated custom art proxies with individual stock counts and per-proxy order toggles.
+    // Non-admins can only decrement quantity atomically when creating a valid catalog proxyOrder.
+    match /shopProxies/{proxyId} {
+      function validCatalogOrderDeduction() {
+        let oid = request.resource.data.lastOrderId;
+        let orderPath = /databases/$(database)/documents/proxyOrders/$(oid);
+        let orderAfter = getAfter(orderPath).data;
+        return signedIn()
+          && notBanned()
+          && resource.data.acceptingOrders == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['quantity', 'lastOrderId', 'updatedAt'])
+          && oid is string
+          && !exists(orderPath)
+          && existsAfter(orderPath)
+          && orderAfter.uid == request.auth.uid
+          && orderAfter.orderType == 'catalog'
+          && request.resource.data.quantity is int
+          && request.resource.data.quantity >= 0
+          && request.resource.data.quantity < resource.data.quantity
+          && request.resource.data.updatedAt == request.time;
+      }
+      allow read: if signedIn();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || validCatalogOrderDeduction();
+    }
+
     // proxyOrders/{orderId} → customer proxy requests (no upfront payment) sent to the admin shop panel.
     match /proxyOrders/{orderId} {
       function shopPath() {
@@ -965,8 +991,39 @@ service cloud.firestore {
           && d.adminNote == ''
           && d.createdAt == request.time;
       }
+      function validCatalogOrderCreate() {
+        let d = request.resource.data;
+        return signedIn()
+          && notBanned()
+          && d.keys().hasOnly([
+            'uid', 'username', 'orderType', 'items', 'totalCards', 'sheets',
+            'pricePerSheet', 'totalPrice', 'note', 'status', 'materialsDeducted',
+            'catalogDeducted', 'materialsRestocked', 'adminNote', 'createdAt'
+          ])
+          && d.uid == request.auth.uid
+          && d.username == myUsername()
+          && d.orderType == 'catalog'
+          && d.items is list
+          && d.items.size() > 0
+          && d.items.size() <= 50
+          && d.totalCards is int
+          && d.totalCards >= 1
+          && d.totalCards <= 500
+          && d.sheets == 0
+          && d.pricePerSheet == 0
+          && d.totalPrice is number
+          && d.totalPrice >= 0
+          && d.note is string
+          && d.note.size() <= 300
+          && d.status == 'pending'
+          && d.materialsDeducted == false
+          && d.catalogDeducted == true
+          && d.materialsRestocked == false
+          && d.adminNote == ''
+          && d.createdAt == request.time;
+      }
       allow read: if signedIn() && (isAdmin() || resource.data.uid == request.auth.uid);
-      allow create: if validOrderCreate();
+      allow create: if validOrderCreate() || validCatalogOrderCreate();
       allow update: if isAdmin()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'status', 'adminNote', 'materialsRestocked', 'updatedAt', 'updatedBy'
