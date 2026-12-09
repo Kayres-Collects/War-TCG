@@ -58,16 +58,22 @@ export function initPwaInstall() {
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
   installed = isRunningStandalone();
+  if (!installed && window.__warPwaPrompt) {
+    deferredPrompt = window.__warPwaPrompt;
+    window.__warPwaPrompt = null;
+  }
   updateSnapshot();
 
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferredPrompt = e;
+    window.__warPwaPrompt = null;
     updateSnapshot();
   });
 
   window.addEventListener('appinstalled', () => {
     deferredPrompt = null;
+    window.__warPwaPrompt = null;
     installed = true;
     updateSnapshot();
   });

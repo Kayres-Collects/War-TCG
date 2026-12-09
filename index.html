@@ -22,6 +22,11 @@
           document.documentElement.setAttribute('data-theme', t);
         }
       } catch (e) {}
+      window.__warPwaPrompt = null;
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault();
+        window.__warPwaPrompt = e;
+      });
     </script>
   </head>
   <body>

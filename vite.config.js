@@ -56,6 +56,7 @@ export default defineConfig(({ command, isPreview }) => ({
         'theme-icons/*.webp'
       ],
       manifest: {
+        id: `/${REPO_NAME}/`,
         name: IS_TEST ? 'War TCG Test' : 'War TCG',
         short_name: IS_TEST ? 'War TCG Test' : 'War TCG',
         description: 'Mobile One Piece TCG database, deck builder, and tournament tracker',
@@ -64,8 +65,8 @@ export default defineConfig(({ command, isPreview }) => ({
         display: 'standalone',
         orientation: 'portrait',
         icons: [
-          { src: `${ICON_PREFIX}pwa-192x192.png`, sizes: '192x192', type: 'image/png' },
-          { src: `${ICON_PREFIX}pwa-512x512.png`, sizes: '512x512', type: 'image/png' },
+          { src: `${ICON_PREFIX}pwa-192x192.png`, sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: `${ICON_PREFIX}pwa-512x512.png`, sizes: '512x512', type: 'image/png', purpose: 'any' },
           { src: `${ICON_PREFIX}maskable-512x512.png`, sizes: '512x512', type: 'image/png', purpose: 'maskable' }
         ]
       },
