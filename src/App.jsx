@@ -4,7 +4,8 @@ import { useCardDb } from './hooks/useCardDb';
 import { useInfiniteScroll } from './hooks/useInfiniteScroll';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { useTabSwipe } from './hooks/useTabSwipe';
-import { formatCompactPrice, getCardPrice, usePrices } from './hooks/usePrices';
+import { formatCompactPrice, getCardPrice, pickCardPrice, usePrices } from './hooks/usePrices';
+import { useSettings } from './lib/settings';
 import { useAuth } from './auth/context';
 import Avatar from './components/auth/Avatar';
 import AccountSheet from './components/auth/AccountSheet';
@@ -86,10 +87,11 @@ function Logo() {
 }
 
 function CardGrid({ cards, prices, onSelect }) {
+  const { dbPriceMode } = useSettings();
   return (
     <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 sm:gap-3 lg:gap-4">
       {cards.map((card, i) => {
-        const tag = formatCompactPrice(getCardPrice(prices, card.id)?.effective);
+        const tag = formatCompactPrice(pickCardPrice(getCardPrice(prices, card.id), dbPriceMode));
         return (
           <button
             key={card.uid}

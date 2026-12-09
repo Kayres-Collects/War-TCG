@@ -4,6 +4,7 @@ import { useCardDb } from '../hooks/useCardDb';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { inventoryUnitPrice, usePrices } from '../hooks/usePrices';
 import { useInventory } from '../inventory/context';
+import { useSettings } from '../lib/settings';
 import { buildCardIndex, conditionShort, money } from '../lib/inventory';
 import AddCardSheet from '../components/inventory/AddCardSheet';
 import ImportSheet from '../components/inventory/ImportSheet';
@@ -62,6 +63,7 @@ function ActionButton({ icon: Icon, children, primary, className = '', ...props 
 
 function InventoryBody({ inv, index, prices, setSheet, selected, onSelect, search }) {
   const { text, setText, filter, setFilter, filterOpen, setFilterOpen, packLabels, suggestionIndex, savedFilters } = search;
+  const { inventoryPriceMode } = useSettings();
   const q = useDeferredValue(text.trim().toLowerCase());
   const deferredFilter = useDeferredValue(filter);
   const filtering = Boolean(q) || !isEmptyFilter({ ...filter, alts: false });
@@ -74,11 +76,11 @@ function InventoryBody({ inv, index, prices, setSheet, selected, onSelect, searc
     const list = section ? [section] : inv.sections;
     return list.flatMap((s) =>
       s.items.map((it) => {
-        const { unitPrice, isLive } = inventoryUnitPrice(prices, it);
+        const { unitPrice, isLive } = inventoryUnitPrice(prices, it, inventoryPriceMode);
         return { ...it, unitPrice, isLivePrice: isLive, sectionId: s.id, sectionName: s.name };
       })
     );
-  }, [inv.sections, section, prices]);
+  }, [inv.sections, section, prices, inventoryPriceMode]);
 
   const totalAllQty = useMemo(
     () => inv.sections.reduce((n, s) => n + s.items.reduce((m, it) => m + it.qty, 0), 0),
@@ -229,7 +231,7 @@ function InventoryBody({ inv, index, prices, setSheet, selected, onSelect, searc
         <div className="grid grid-cols-3 gap-2 lg:gap-3">
           <Stat label="Cards" value={stats.qty.toLocaleString()} />
           <Stat label="Unique" value={stats.unique.toLocaleString()} />
-          <Stat label="Value" value={money(stats.value)} />
+          <Stat label={inventoryPriceMode === 'market' ? 'Value · Market' : 'Value · Low'} value={money(stats.value)} />
         </div>
 
         <button

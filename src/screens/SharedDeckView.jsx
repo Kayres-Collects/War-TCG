@@ -4,8 +4,9 @@ import { useAuth } from '../auth/context';
 import { useBackClose } from '../hooks/useBackClose';
 import { useCardDb } from '../hooks/useCardDb';
 import { useNow } from '../hooks/useNow';
-import { formatPrice, getCardPrice, usePrices } from '../hooks/usePrices';
+import { formatPrice, getCardPrice, pickCardPrice, usePrices } from '../hooks/usePrices';
 import { useInventory } from '../inventory/context';
+import { useSettings } from '../lib/settings';
 import { buildCardIndex, leaderDisplay } from '../lib/inventory';
 import { COLOR_DOT, DECK_SIZE, copiesOfBase, deckStats } from '../lib/deck';
 import { openDeckShare, stopDeckShare } from '../lib/deckShare';
@@ -35,6 +36,7 @@ export default function SharedDeckView({ code, decksApi, onCopied, onClose }) {
   const { user } = useAuth();
   const { cards: allCards } = useCardDb();
   const { prices } = usePrices();
+  const { dbPriceMode } = useSettings();
   const { ownedByCard } = useInventory();
   const now = useNow(15_000);
   const index = useMemo(() => buildCardIndex(allCards), [allCards]);
@@ -105,7 +107,7 @@ export default function SharedDeckView({ code, decksApi, onCopied, onClose }) {
     let totalCost = 0;
     let missingCost = 0;
     let missingCount = 0;
-    const leaderUnit = getCardPrice(prices, share.leaderArt || share.leader)?.effective ?? 0;
+    const leaderUnit = pickCardPrice(getCardPrice(prices, share.leaderArt || share.leader), dbPriceMode) ?? 0;
     totalCost += leaderUnit;
     if (stats.leader && (ownedByBase.get(stats.leader.baseId) ?? 0) < 1) {
       missingCost += leaderUnit;
@@ -113,7 +115,7 @@ export default function SharedDeckView({ code, decksApi, onCopied, onClose }) {
     }
     const usedByBase = new Map();
     for (const e of stats.entries) {
-      const unit = getCardPrice(prices, e.id)?.effective ?? 0;
+      const unit = pickCardPrice(getCardPrice(prices, e.id), dbPriceMode) ?? 0;
       totalCost += unit * e.qty;
       const base = e.card?.baseId ?? e.id.split('_')[0];
       const owned = ownedByBase.get(base) ?? 0;
@@ -127,7 +129,7 @@ export default function SharedDeckView({ code, decksApi, onCopied, onClose }) {
       }
     }
     return { totalCost, missingCost, missingCount };
-  }, [share, prices, stats.leader, stats.entries, ownedByBase]);
+  }, [share, prices, dbPriceMode, stats.leader, stats.entries, ownedByBase]);
 
   const copyToMyDecks = async () => {
     if (!share || copying) return;

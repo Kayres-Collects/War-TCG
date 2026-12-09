@@ -20,9 +20,10 @@ import {
 import { useBackClose } from '../hooks/useBackClose';
 import { useCardDb } from '../hooks/useCardDb';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
-import { formatPrice, getCardPrice, usePrices } from '../hooks/usePrices';
+import { formatPrice, getCardPrice, pickCardPrice, usePrices } from '../hooks/usePrices';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useInventory } from '../inventory/context';
+import { useSettings } from '../lib/settings';
 import { buildCardIndex, leaderDisplay } from '../lib/inventory';
 import { matchesSearch } from '../lib/cardFilter';
 import {
@@ -284,6 +285,7 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
   useBackClose(onClose);
   const { cards: allCards } = useCardDb();
   const { prices } = usePrices();
+  const { dbPriceMode } = useSettings();
   const { ownedByCard } = useInventory();
   const isDesktop = useMediaQuery('(min-width: 1024px)');
   const index = useMemo(() => buildCardIndex(allCards), [allCards]);
@@ -334,7 +336,7 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
     let totalCost = 0;
     let missingCost = 0;
     let missingCount = 0;
-    const leaderUnit = getCardPrice(prices, leaderArt || leaderId)?.effective ?? 0;
+    const leaderUnit = pickCardPrice(getCardPrice(prices, leaderArt || leaderId), dbPriceMode) ?? 0;
     totalCost += leaderUnit;
     if (leader && (ownedByBase.get(leader.baseId) ?? 0) < 1) {
       missingCost += leaderUnit;
@@ -342,7 +344,7 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
     }
     const usedByBase = new Map();
     for (const e of stats.entries) {
-      const unit = getCardPrice(prices, e.id)?.effective ?? 0;
+      const unit = pickCardPrice(getCardPrice(prices, e.id), dbPriceMode) ?? 0;
       totalCost += unit * e.qty;
       const base = e.card?.baseId ?? e.id.split('_')[0];
       const owned = ownedByBase.get(base) ?? 0;
@@ -356,7 +358,7 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
       }
     }
     return { totalCost, missingCost, missingCount };
-  }, [prices, leaderArt, leaderId, leader, stats.entries, ownedByBase]);
+  }, [prices, dbPriceMode, leaderArt, leaderId, leader, stats.entries, ownedByBase]);
 
   // ---- autosave (debounced) ----
   // Compares against the last version *we* saved (not the Firestore copy), so echoes don't trigger re-saves.

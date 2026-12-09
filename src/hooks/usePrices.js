@@ -179,14 +179,19 @@ export function getCardPrice(prices, cardId, variant = 'Normal') {
   };
 }
 
-// Inventory pricing always tracks live Current Low (falling back to Market, then any saved price).
+export function pickCardPrice(info, mode = 'market') {
+  if (!info) return null;
+  return mode === 'low' ? info.liveLow : info.effective;
+}
+
+// Inventory pricing tracks live Current Low or Market (per General Settings, falling back to the other tier or saved price).
 // Graded slabs with a custom price keep their custom value.
-export function inventoryUnitPrice(prices, item) {
+export function inventoryUnitPrice(prices, item, mode = 'low') {
   const info = getCardPrice(prices, item.card || item.num, item.variant);
-  const live = info?.liveLow ?? 0;
-  if (item.grade && item.price > 0) return { unitPrice: item.price, isLive: false, info };
-  if (live > 0) return { unitPrice: live, isLive: true, info };
-  return { unitPrice: item.price || 0, isLive: false, info };
+  const live = pickCardPrice(info, mode) ?? 0;
+  if (item.grade && item.price > 0) return { unitPrice: item.price, isLive: false, info, mode };
+  if (live > 0) return { unitPrice: live, isLive: true, info, mode };
+  return { unitPrice: item.price || 0, isLive: false, info, mode };
 }
 
 export function tcgplayerUrl(entry, card) {

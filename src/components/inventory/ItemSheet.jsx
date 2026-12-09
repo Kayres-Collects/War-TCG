@@ -3,14 +3,16 @@ import { Maximize2, Trash2 } from 'lucide-react';
 import CardSheet from '../CardSheet';
 import Sheet from '../Sheet';
 import { useInventory } from '../../inventory/context';
-import { formatPrice, inventoryUnitPrice, usePrices } from '../../hooks/usePrices';
+import { formatPrice, inventoryUnitPrice, pickCardPrice, usePrices } from '../../hooks/usePrices';
 import { CONDITIONS, VARIANTS, money } from '../../lib/inventory';
+import { useSettings } from '../../lib/settings';
 import { ErrorNote, PrimaryButton } from '../auth/fields';
 import { ChoicePills, FieldLabel, ItemThumb, QtyStepper, SectionPicker } from './parts';
 
 export default function ItemSheet({ sectionId, item, index, onClose }) {
   const inv = useInventory();
   const { prices } = usePrices();
+  const { inventoryPriceMode } = useSettings();
   const [cardId, setCardId] = useState(item.card);
   const [qty, setQty] = useState(item.qty);
   const [variant, setVariant] = useState(item.variant);
@@ -28,7 +30,13 @@ export default function ItemSheet({ sectionId, item, index, onClose }) {
       ? index.byDonGroup?.get(card.donGroup) ?? []
       : index.byBase.get(card.baseId) ?? []
     : [];
-  const { unitPrice: effectiveUnit, isLive, info: liveInfo } = inventoryUnitPrice(prices, { ...item, card: cardId, variant });
+  const { unitPrice: effectiveUnit, isLive, info: liveInfo } = inventoryUnitPrice(
+    prices,
+    { ...item, card: cardId, variant },
+    inventoryPriceMode
+  );
+  const livePreferred = pickCardPrice(liveInfo, inventoryPriceMode);
+  const modeLabel = inventoryPriceMode === 'market' ? 'live market' : 'live low';
 
   const run = async (kind, fn) => {
     setBusy(kind);
@@ -84,7 +92,7 @@ export default function ItemSheet({ sectionId, item, index, onClose }) {
               <h2 className="truncate text-xl font-black tracking-tight">{card?.name ?? item.name}</h2>
               <p className="text-xs text-zinc-500">
                 {effectiveUnit > 0
-                  ? `${money(effectiveUnit)} each · ${money(effectiveUnit * qty)} total${isLive ? ' (live low)' : ''}`
+                  ? `${money(effectiveUnit)} each · ${money(effectiveUnit * qty)} total${isLive ? ` (${modeLabel})` : ''}`
                   : 'No price set'}
               </p>
               {liveInfo && (
@@ -157,7 +165,7 @@ export default function ItemSheet({ sectionId, item, index, onClose }) {
             min="0"
             value={price}
             onChange={(e) => setPrice(e.target.value)}
-            placeholder={liveInfo?.liveLow ? `Live low: ${liveInfo.liveLow.toFixed(2)}` : '0.00'}
+            placeholder={livePreferred ? `${inventoryPriceMode === 'market' ? 'Live market' : 'Live low'}: ${livePreferred.toFixed(2)}` : '0.00'}
             className="w-full rounded-2xl bg-ink-800/90 px-4 py-3 text-base ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-blood-500/70"
           />
         </div>

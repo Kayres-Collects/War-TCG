@@ -29,8 +29,9 @@ import {
 } from 'lucide-react';
 import { useBackClose } from '../hooks/useBackClose';
 import { useCardDb } from '../hooks/useCardDb';
-import { formatPrice, getCardPrice, usePrices } from '../hooks/usePrices';
+import { formatPrice, getCardPrice, pickCardPrice, usePrices } from '../hooks/usePrices';
 import { useInventory } from '../inventory/context';
+import { useSettings } from '../lib/settings';
 import { CONDITIONS, buildCardIndex, conditionShort, money, today } from '../lib/inventory';
 import {
   computeVideoGuideRect,
@@ -262,6 +263,7 @@ export default function CardScanner({
   const isBulk = mode === 'bulk';
   const { cards, customCards } = useCardDb();
   const { prices } = usePrices();
+  const { inventoryPriceMode } = useSettings();
   const inv = useInventory();
   const cardIndex = useMemo(() => buildCardIndex(cards), [cards]);
 
@@ -1007,11 +1009,10 @@ export default function CardScanner({
   const totalQueuedValue = useMemo(
     () =>
       queue.reduce((sum, it) => {
-        const p = getCardPrice(prices, it.card.id);
-        const unit = (it.variant === 'Foil' ? p?.foilLow ?? p?.foilMarket : null) ?? p?.effective ?? 0;
+        const unit = pickCardPrice(getCardPrice(prices, it.card.id, it.variant), inventoryPriceMode) ?? 0;
         return sum + unit * it.qty;
       }, 0),
-    [queue, prices]
+    [queue, prices, inventoryPriceMode]
   );
   const lastScanned = useMemo(
     () => queue.find((it) => it.key === lastScannedKey) ?? queue[0] ?? null,
@@ -1600,8 +1601,7 @@ export default function CardScanner({
                 </div>
                 <ul className="space-y-1.5">
                   {queue.map((it) => {
-                    const p = getCardPrice(prices, it.card.id);
-                    const unit = (it.variant === 'Foil' ? p?.foilLow ?? p?.foilMarket : null) ?? p?.effective ?? 0;
+                    const unit = pickCardPrice(getCardPrice(prices, it.card.id, it.variant), inventoryPriceMode) ?? 0;
                     return (
                       <li key={it.key} className="flex items-center gap-2.5 rounded-2xl bg-ink-850 p-2 ring-1 ring-white/5">
                         <div className="relative aspect-[63/88] w-10 shrink-0 overflow-hidden rounded-lg">
@@ -1680,9 +1680,9 @@ export default function CardScanner({
                       >
                         {lastScanned.variant}
                       </button>
-                      {getCardPrice(prices, lastScanned.card.id)?.effective != null && (
+                      {pickCardPrice(getCardPrice(prices, lastScanned.card.id, lastScanned.variant), inventoryPriceMode) != null && (
                         <span className="font-bold text-emerald-300">
-                          {formatPrice(getCardPrice(prices, lastScanned.card.id).effective)}
+                          {formatPrice(pickCardPrice(getCardPrice(prices, lastScanned.card.id, lastScanned.variant), inventoryPriceMode))}
                         </span>
                       )}
                     </p>
