@@ -123,7 +123,7 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
 
           {card.isLeaked && (
             <p className="rounded-2xl bg-fuchsia-500/12 px-3.5 py-2.5 text-xs font-semibold text-fuchsia-200 ring-1 ring-fuchsia-400/30">
-              Temporary leaked / upcoming card — art, stats, and text may change before official release. Automatically replaced once the official set syncs.
+              Temporary leaked / upcoming card — art, stats, and text may change before official release.
             </p>
           )}
 
