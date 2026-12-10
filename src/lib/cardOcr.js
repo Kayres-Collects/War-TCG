@@ -858,6 +858,179 @@ function formatEffectText(raw) {
   return text.trim();
 }
 
+// Locally stretch pixel contrast (min..max -> 0..255) on a grayscale canvas so small bottom-right glyphs pop cleanly.
+function stretchCanvasContrast(canvas, pad = 14) {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const w = canvas.width - pad * 2;
+  const h = canvas.height - pad * 2;
+  if (w <= 0 || h <= 0) return canvas;
+  const imgData = ctx.getImageData(pad, pad, w, h);
+  const d = imgData.data;
+  let lo = 255;
+  let hi = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    const v = d[i];
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  const span = Math.max(1, hi - lo);
+  for (let i = 0; i < d.length; i += 4) {
+    let v = ((d[i] - lo) / span) * 255;
+    v = (v - 128) * 1.45 + 128;
+    const c = Math.max(0, Math.min(255, Math.round(v)));
+    d[i] = c;
+    d[i + 1] = c;
+    d[i + 2] = c;
+    d[i + 3] = 255;
+  }
+  ctx.putImageData(imgData, pad, pad);
+  return canvas;
+}
+
+function parseRarityToken(raw) {
+  const clean = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!clean) return '';
+  // Direct exact matches first (longest to shortest)
+  for (const r of VALID_RARITIES) {
+    if (clean === r) return r;
+  }
+  // Common single-box OCR confusions
+  if (clean.includes('SEC') || clean === '5EC' || clean === 'SEO') return 'SEC';
+  if (clean.includes('SR') || clean === '5R' || clean === 'SB') return 'SR';
+  if (clean.includes('UC') || clean === 'U0' || clean === 'UG' || clean === 'VO') return 'UC';
+  if (clean.includes('SP') || clean === '5P') return 'SP';
+  if (clean.includes('TR')) return 'TR';
+  if (clean === 'I' || clean === '1') return 'L';
+  if (clean === '0' || clean === 'O' || clean === 'G') return 'C';
+  for (const r of VALID_RARITIES) {
+    if (clean.includes(r)) return r;
+  }
+  return '';
+}
+
+// Read the bottom-right Card ID (e.g. OP18-001, EB05-002, ST36-001, PRB02-001, P-161).
+// Strictly cropped left of the white rarity box and above the bottom border, ALWAYS inverted (white-on-dark).
+async function readBottomRightCardId(worker, img, category) {
+  const passes = [
+    { x: 0.725, y: 0.936, w: 0.148, h: 0.036, scale: 5, invert: true, contrast: 1.5 },
+    { x: 0.742, y: 0.94, w: 0.132, h: 0.03, scale: 6, invert: true, contrast: 1.8, binarize: 155 }
+  ];
+
+  let partialSetCode = '';
+  for (const rect of passes) {
+    const canvas = stretchCanvasContrast(cropZone(img, rect));
+    const raw = await recognizeCanvas(worker, canvas, {
+      psm: 7,
+      whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-'
+    });
+    const parsed = parseCardIdAndRarity(raw, category);
+    if (parsed.id) return { id: parsed.id, setCode: parsed.id.split('-')[0] };
+
+    // Capture set code prefix (e.g. OP19, EB06, ST37, PRB03) even if the 3-digit suffix was blurry.
+    if (!partialSetCode) {
+      const m = raw.toUpperCase().match(/\b([0O]P|EB|ST|PRB)\s*[-–—]?\s*([0-9OIL|SB]{2})\b/);
+      if (m) {
+        const prefix = m[1].replace(/^0/, 'O');
+        const num = fixDigits(m[2]);
+        if (/^\d{2}$/.test(num)) partialSetCode = `${prefix}${num}`;
+      }
+    }
+  }
+  return { id: '', setCode: partialSetCode };
+}
+
+// Read the tiny solid WHITE rarity box right next to the Card ID (x: 0.866..0.912, y: 0.936..0.972).
+// Opposite polarity from Card ID: DARK bold letters on a solid WHITE rectangle -> NEVER inverted!
+// Automatically detects the inner white rectangle and trims inward so dark outer borders vanish completely.
+async function readBottomRightRarity(worker, img, category, cardId) {
+  if (category === 'Leader') return 'L';
+  if (category === 'DON!!') return 'DON!!';
+
+  const sx = Math.max(0, Math.round(img.naturalWidth * 0.866));
+  const sy = Math.max(0, Math.round(img.naturalHeight * 0.936));
+  const sw = Math.max(4, Math.round(img.naturalWidth * 0.046));
+  const sh = Math.max(4, Math.round(img.naturalHeight * 0.036));
+
+  const scale = Math.max(2, Math.min(8, Math.round(240 / Math.max(sw, sh))));
+  const dw = sw * scale;
+  const dh = sh * scale;
+
+  const work = document.createElement('canvas');
+  work.width = dw;
+  work.height = dh;
+  const wCtx = work.getContext('2d', { willReadFrequently: true });
+  wCtx.imageSmoothingEnabled = true;
+  wCtx.imageSmoothingQuality = 'high';
+  wCtx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
+
+  const { data } = wCtx.getImageData(0, 0, dw, dh);
+  // Locate the bounding box of bright white pixels (the solid white rarity pill itself).
+  let x0 = dw;
+  let y0 = dh;
+  let x1 = 0;
+  let y1 = 0;
+  for (let y = 0; y < dh; y++) {
+    for (let x = 0; x < dw; x++) {
+      const idx = (y * dw + x) * 4;
+      const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+      if (lum > 165) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+
+  // Fallback to full inner crop if white box detection didn't find a clean rectangle
+  if (x1 <= x0 + 8 || y1 <= y0 + 8) {
+    x0 = Math.round(dw * 0.12);
+    y0 = Math.round(dh * 0.15);
+    x1 = Math.round(dw * 0.88);
+    y1 = Math.round(dh * 0.85);
+  }
+
+  // Trim slightly inward so the dark outer card frame around the white box is 100% gone.
+  const insetX = Math.max(2, Math.round((x1 - x0) * 0.07));
+  const insetY = Math.max(2, Math.round((y1 - y0) * 0.1));
+  const tx = Math.min(dw - 4, x0 + insetX);
+  const ty = Math.min(dh - 4, y0 + insetY);
+  const tw = Math.max(6, x1 - x0 - insetX * 2);
+  const th = Math.max(6, y1 - y0 - insetY * 2);
+
+  const pad = 20;
+  const out = document.createElement('canvas');
+  out.width = tw + pad * 2;
+  out.height = th + pad * 2;
+  const oCtx = out.getContext('2d', { willReadFrequently: true });
+  oCtx.fillStyle = '#ffffff';
+  oCtx.fillRect(0, 0, out.width, out.height);
+  oCtx.drawImage(work, tx, ty, tw, th, pad, pad, tw, th);
+
+  // Convert to grayscale and stretch contrast cleanly (dark letter -> pure black, white box -> pure white)
+  const oImg = oCtx.getImageData(pad, pad, tw, th);
+  const od = oImg.data;
+  for (let i = 0; i < od.length; i += 4) {
+    const lum = Math.round(0.299 * od[i] + 0.587 * od[i + 1] + 0.114 * od[i + 2]);
+    od[i] = lum;
+    od[i + 1] = lum;
+    od[i + 2] = lum;
+    od[i + 3] = 255;
+  }
+  oCtx.putImageData(oImg, pad, pad);
+  stretchCanvasContrast(out, pad);
+
+  // Try single-word mode (SR, UC, SEC, SP, TR) first, then single-char mode (C, R, L, P).
+  const rawWord = await recognizeCanvas(worker, out, { psm: 8, whitelist: 'CLPRSEUT' });
+  let rarity = parseRarityToken(rawWord);
+  if (!rarity) {
+    const rawChar = await recognizeCanvas(worker, out, { psm: 10, whitelist: 'CLPRSEUT' });
+    rarity = parseRarityToken(rawChar);
+  }
+  if (!rarity && cardId?.startsWith('P-')) rarity = 'P';
+  return rarity;
+}
+
 export async function readCardFromImage(imgSrc, onProgress = () => {}) {
   onProgress(5, 'Preparing image…');
   const img = await loadImageElement(imgSrc);
@@ -868,7 +1041,7 @@ export async function readCardFromImage(imgSrc, onProgress = () => {}) {
   const attrColorFallback = detectAttributeByColor(img);
 
   // 1) Category pill
-  onProgress(48, 'Reading category & card ID…');
+  onProgress(48, 'Reading category, set code & rarity…');
   const catCanvas = cropZone(img, { x: 0.3, y: 0.82, w: 0.4, h: 0.055, scale: 3, invert: 'auto', contrast: 1.6 });
   const catRaw = await recognizeCanvas(worker, catCanvas, { psm: 7, whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ ' });
   const category = parseCategory(catRaw) || 'Character';
@@ -876,13 +1049,9 @@ export async function readCardFromImage(imgSrc, onProgress = () => {}) {
   const isDon = category === 'DON!!';
   const hasCombatStats = isLeader || category === 'Character';
 
-  // 2) Bottom-right Card ID + Rarity
-  const idCanvas = cropZone(img, { x: 0.72, y: 0.928, w: 0.245, h: 0.054, scale: 4, invert: 'auto', contrast: 1.7 });
-  const idRaw = await recognizeCanvas(worker, idCanvas, {
-    psm: 7,
-    whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789- '
-  });
-  const { id, rarity } = parseCardIdAndRarity(idRaw, category);
+  // 2) Bottom-right Card ID (inverted white-on-dark) & Rarity box (non-inverted black-on-white)
+  const { id, setCode } = await readBottomRightCardId(worker, img, category);
+  const rarity = await readBottomRightRarity(worker, img, category, id);
 
   // 3) Card Name
   onProgress(58, 'Reading name & traits…');
@@ -1033,6 +1202,7 @@ export async function readCardFromImage(imgSrc, onProgress = () => {}) {
 
   return {
     id,
+    setCode,
     name,
     category,
     rarity,

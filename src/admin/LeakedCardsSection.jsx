@@ -240,6 +240,18 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
       if (result.id) {
         patch.id = result.id;
         filled.push('ID');
+      } else if (result.setCode && !form.id.trim()) {
+        patch.id = `${result.setCode}-`;
+        filled.push('Set Code');
+      }
+      if (result.setCode && !form.leakGroupId) {
+        const matchedGroup = leakedGroups.find(
+          (g) => g.setCode && g.setCode.toUpperCase() === result.setCode.toUpperCase()
+        );
+        if (matchedGroup) {
+          patch.leakGroupId = matchedGroup.id;
+          filled.push('Group');
+        }
       }
       if (result.name) {
         patch.name = result.name;
