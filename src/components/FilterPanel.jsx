@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Bookmark, BookmarkPlus, Check, Plus, Sparkles, X, Zap } from 'lucide-react';
 import { CATEGORY_NAMES, COLOR_NAMES, EMPTY_FILTER, isEmptyFilter, suggest } from '../lib/cardFilter';
+import { useSettings } from '../lib/settings';
 
 const COLOR_DOT = {
   Red: 'bg-red-500',
@@ -15,6 +16,7 @@ const toggle = (list, value) => (list.includes(value) ? list.filter((v) => v !==
 
 const sameFilter = (a, b) =>
   a.alts === b.alts &&
+  Boolean(a.leaked) === Boolean(b.leaked) &&
   (a.don || 'off') === (b.don || 'off') &&
   [a.keywords, a.colors, a.categories].every((list, i) => {
     const other = [b.keywords, b.colors, b.categories][i] ?? [];
@@ -49,6 +51,7 @@ function Pill({ active, onClick, children }) {
 }
 
 export default function FilterPanel({ open, filter, onChange, onClose, suggestionIndex, savedFilters, showAlts = true }) {
+  const { hideLeakedCards } = useSettings();
   const [text, setText] = useState('');
   const [naming, setNaming] = useState(false);
   const [saveName, setSaveName] = useState('');
@@ -124,7 +127,8 @@ export default function FilterPanel({ open, filter, onChange, onClose, suggestio
                             colors: s.colors ?? [],
                             categories: s.categories ?? [],
                             alts: !!s.alts,
-                            don: s.don || 'off'
+                            don: s.don || 'off',
+                            leaked: hideLeakedCards ? false : !!s.leaked
                           })
                         }
                         className="flex items-center gap-1.5 py-2 pl-3.5 pr-1 text-xs font-bold"
@@ -307,26 +311,28 @@ export default function FilterPanel({ open, filter, onChange, onClose, suggestio
                   </div>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => set({ leaked: !filter.leaked })}
-                aria-pressed={Boolean(filter.leaked)}
-                className="flex w-full items-center justify-between rounded-2xl bg-ink-800/80 px-4 py-3 ring-1 ring-white/10"
-              >
-                <span className="flex items-center gap-2 text-sm font-semibold">
-                  <Sparkles className="h-4 w-4 text-fuchsia-400" />
-                  Leaked cards only
-                </span>
-                <span
-                  className={`relative h-6 w-11 rounded-full transition ${filter.leaked ? 'bg-fuchsia-500' : 'bg-ink-600'}`}
+              {!hideLeakedCards && (
+                <button
+                  type="button"
+                  onClick={() => set({ leaked: !filter.leaked })}
+                  aria-pressed={Boolean(filter.leaked)}
+                  className="flex w-full items-center justify-between rounded-2xl bg-ink-800/80 px-4 py-3 ring-1 ring-white/10"
                 >
+                  <span className="flex items-center gap-2 text-sm font-semibold">
+                    <Sparkles className="h-4 w-4 text-fuchsia-400" />
+                    Leaked cards only
+                  </span>
                   <span
-                    className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all duration-200 ease-smooth ${
-                      filter.leaked ? 'left-[22px]' : 'left-0.5'
-                    }`}
-                  />
-                </span>
-              </button>
+                    className={`relative h-6 w-11 rounded-full transition ${filter.leaked ? 'bg-fuchsia-500' : 'bg-ink-600'}`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all duration-200 ease-smooth ${
+                        filter.leaked ? 'left-[22px]' : 'left-0.5'
+                      }`}
+                    />
+                  </span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="flex items-center justify-between rounded-2xl bg-ink-800/80 px-4 py-3 ring-1 ring-white/10">

@@ -234,14 +234,24 @@ export default function App() {
     setVisibleCount(PAGE_SIZE);
   };
 
+  const { hideLeakedCards } = useSettings();
+  const effectiveFilter = useMemo(
+    () => (hideLeakedCards && filter.leaked ? { ...filter, leaked: false } : filter),
+    [filter, hideLeakedCards]
+  );
+  const effectiveDeferredFilter = useMemo(
+    () => (hideLeakedCards && deferredFilter.leaked ? { ...deferredFilter, leaked: false } : deferredFilter),
+    [deferredFilter, hideLeakedCards]
+  );
+
   const packLabels = useMemo(() => buildPackLabels(packs), [packs]);
   const suggestionIndex = useMemo(() => buildSuggestions(cards, packs), [cards, packs]);
-  const activeCount = countActive(filter);
+  const activeCount = countActive(effectiveFilter);
 
   const filteredCards = useMemo(() => {
     const q = deferredQuery.trim().toLowerCase();
-    return cards.filter((card) => matchesFilter(card, deferredFilter, packLabels) && matchesSearch(card, q));
-  }, [cards, deferredQuery, deferredFilter, packLabels]);
+    return cards.filter((card) => matchesFilter(card, effectiveDeferredFilter, packLabels) && matchesSearch(card, q));
+  }, [cards, deferredQuery, effectiveDeferredFilter, packLabels]);
 
   const displayedCards = filteredCards.slice(0, visibleCount);
   const hasMore = visibleCount < filteredCards.length;
@@ -356,7 +366,7 @@ export default function App() {
               setQuery(v);
               setVisibleCount(PAGE_SIZE);
             }}
-            filter={filter}
+            filter={effectiveFilter}
             onFilter={setFilter}
             open={filterOpen}
             onOpenChange={setFilterOpen}

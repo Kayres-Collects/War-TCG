@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   Clock,
   DollarSign,
+  Eye,
+  EyeOff,
   KeyRound,
   Loader2,
   Palette,
@@ -14,6 +16,7 @@ import {
   PanelLeftOpen,
   Search,
   Settings,
+  Sparkles,
   User,
   X
 } from 'lucide-react';
@@ -53,6 +56,13 @@ const SETTING_GROUPS = [
         hint: 'Market vs. Current Low',
         description: 'Choose whether cards in the database and your inventory display TCGplayer Market or Current Low out of the gate.',
         icon: DollarSign
+      },
+      {
+        id: 'database',
+        label: 'Database',
+        hint: 'Leaked cards & spoilers',
+        description: 'Control whether temporary leaked/upcoming cards appear in your card browser, deck builder, and filters.',
+        icon: EyeOff
       },
       {
         id: 'appearance',
@@ -584,6 +594,77 @@ function PricesSection() {
   );
 }
 
+function DatabaseSection() {
+  const { hideLeakedCards, updateSettings } = useSettings();
+
+  return (
+    <div className="space-y-4">
+      <section className="rounded-3xl bg-ink-850/95 p-5 ring-1 ring-white/10 space-y-4">
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <span
+              className={`grid h-10 w-10 shrink-0 place-items-center rounded-2xl ring-1 transition ${
+                hideLeakedCards
+                  ? 'bg-emerald-500/15 text-emerald-400 ring-emerald-500/30'
+                  : 'bg-fuchsia-500/15 text-fuchsia-300 ring-fuchsia-500/30'
+              }`}
+            >
+              {hideLeakedCards ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-black tracking-tight text-white">Hide leaked cards</h2>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider ring-1 ${
+                    hideLeakedCards
+                      ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'
+                      : 'bg-fuchsia-500/15 text-fuchsia-200 ring-fuchsia-400/30'
+                  }`}
+                >
+                  {hideLeakedCards ? 'Spoiler-free' : 'Shown first'}
+                </span>
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+                Hide temporary leaked and unreleased spoiler cards from the card database, deck builder, search, and filters.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={hideLeakedCards}
+            aria-label="Hide leaked cards"
+            onClick={() => updateSettings({ hideLeakedCards: !hideLeakedCards })}
+            className={`relative mt-1 h-7 w-12 shrink-0 rounded-full transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blood-500 ${
+              hideLeakedCards ? 'bg-blood-500' : 'bg-ink-700 ring-1 ring-white/10'
+            }`}
+          >
+            <span
+              className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow-md transition-all duration-200 ease-smooth ${
+                hideLeakedCards ? 'left-[26px]' : 'left-1'
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className="rounded-2xl bg-ink-900/90 px-4 py-3 ring-1 ring-white/[0.06] flex items-start gap-2.5">
+          <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-fuchsia-400" />
+          <p className="text-xs leading-relaxed text-zinc-400">
+            {hideLeakedCards
+              ? 'Leaked cards are hidden on this device. You’ll only see officially released sets (newest first) until you turn this off.'
+              : 'Leaked cards are shown at the very top of the database with a LEAKED tag, followed by the newest official sets. Once an official set releases, leaked entries swap seamlessly to the official cards.'}
+          </p>
+        </div>
+      </section>
+
+      <p className="px-1 text-xs text-zinc-500">
+        This preference saves automatically on this device and updates your card database immediately.
+      </p>
+    </div>
+  );
+}
+
 function AppearanceSection() {
   const { themeId, theme, logoSrc, themes, setTheme } = useTheme();
 
@@ -680,7 +761,7 @@ export default function SettingsScreen({ initialCategory = 'account', onClose })
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
-  const { dbPriceMode, inventoryPriceMode } = useSettings();
+  const { dbPriceMode, inventoryPriceMode, hideLeakedCards } = useSettings();
   const { theme } = useTheme();
 
   const activeMeta = ALL_ITEMS.find((item) => item.id === activeCategory) ?? ALL_ITEMS[0];
@@ -749,9 +830,13 @@ export default function SettingsScreen({ initialCategory = 'account', onClose })
                 const badge =
                   item.id === 'prices'
                     ? `${dbPriceMode === 'market' ? 'Mkt' : 'Low'}/${inventoryPriceMode === 'market' ? 'Mkt' : 'Low'}`
-                    : item.id === 'appearance'
-                      ? theme.name.split(' ')[0]
-                      : null;
+                    : item.id === 'database'
+                      ? hideLeakedCards
+                        ? 'Hidden'
+                        : 'Shown'
+                      : item.id === 'appearance'
+                        ? theme.name.split(' ')[0]
+                        : null;
                 return (
                   <li key={item.id}>
                     <button
@@ -899,6 +984,7 @@ export default function SettingsScreen({ initialCategory = 'account', onClose })
 
             {activeCategory === 'account' && <AccountSection />}
             {activeCategory === 'prices' && <PricesSection />}
+            {activeCategory === 'database' && <DatabaseSection />}
             {activeCategory === 'appearance' && <AppearanceSection />}
           </div>
         </main>

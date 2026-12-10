@@ -1478,7 +1478,7 @@ export default function AdminApp() {
   const [proxyOrders, setProxyOrders] = useState([]);
 
   const now = useNow(30_000);
-  const { cards, baseCards, customCards, leakedCards, leakedGroups } = useCardDb();
+  const { cards, baseCards, customCards, leakedCards, leakedGroups } = useCardDb({ includeHiddenLeaks: true });
   const index = useMemo(() => buildCardIndex(cards), [cards]);
   const leaders = useMemo(() => cards.filter((c) => c.category === 'Leader' && !c.isAlt), [cards]);
 

@@ -11,7 +11,8 @@ const VALID_PRICE_MODES = new Set(PRICE_MODES.map((m) => m.id));
 
 export const DEFAULT_SETTINGS = Object.freeze({
   dbPriceMode: 'market',
-  inventoryPriceMode: 'low'
+  inventoryPriceMode: 'low',
+  hideLeakedCards: false
 });
 
 function sanitizeSettings(raw) {
@@ -19,6 +20,7 @@ function sanitizeSettings(raw) {
   if (raw && typeof raw === 'object') {
     if (VALID_PRICE_MODES.has(raw.dbPriceMode)) next.dbPriceMode = raw.dbPriceMode;
     if (VALID_PRICE_MODES.has(raw.inventoryPriceMode)) next.inventoryPriceMode = raw.inventoryPriceMode;
+    if (typeof raw.hideLeakedCards === 'boolean') next.hideLeakedCards = raw.hideLeakedCards;
   }
   return Object.freeze(next);
 }
@@ -61,6 +63,7 @@ export function useSettings() {
     settings,
     dbPriceMode: settings.dbPriceMode,
     inventoryPriceMode: settings.inventoryPriceMode,
+    hideLeakedCards: settings.hideLeakedCards,
     updateSettings
   };
 }
