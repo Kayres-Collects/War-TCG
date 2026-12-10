@@ -9,6 +9,7 @@ import {
   Minimize2,
   Pencil,
   Plus,
+  ScanText,
   Search,
   Sparkles,
   Trash2,
@@ -91,6 +92,8 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_LEAK_FORM);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrStatus, setOcrStatus] = useState('');
   const [originalPhotoUrl, setOriginalPhotoUrl] = useState(null);
   const [largePreview, setLargePreview] = useState(false);
   const [fullView, setFullView] = useState(null); // { src, title, fromComposer } | null
@@ -217,6 +220,83 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
       setError(err?.message || 'Could not process image.');
     } finally {
       setPhotoBusy(false);
+    }
+  };
+
+  const handleAutoRead = async () => {
+    if (!highResImg || ocrBusy) return;
+    setOcrBusy(true);
+    setOcrStatus('Starting OCR…');
+    setError('');
+    setNotice('');
+    try {
+      const { readCardFromImage } = await import('../lib/cardOcr');
+      const result = await readCardFromImage(highResImg, (pct, step) => {
+        setOcrStatus(pct > 0 && pct < 100 ? `${step} (${pct}%)` : step);
+      });
+
+      const patch = {};
+      const filled = [];
+      if (result.id) {
+        patch.id = result.id;
+        filled.push('ID');
+      }
+      if (result.name) {
+        patch.name = result.name;
+        filled.push('Name');
+      }
+      if (result.category) {
+        patch.category = result.category;
+        filled.push('Category');
+      }
+      if (result.rarity) {
+        patch.rarity = result.rarity;
+        filled.push('Rarity');
+      }
+      if (result.colors?.length) {
+        patch.colors = result.colors;
+        filled.push('Colors');
+      }
+      if (result.cost !== '') {
+        patch.cost = result.cost;
+        filled.push(result.category === 'Leader' ? 'Life' : 'Cost');
+      }
+      if (result.power !== '') {
+        patch.power = result.power;
+        filled.push('Power');
+      }
+      if (result.counter !== '') {
+        patch.counter = result.counter;
+        filled.push('Counter');
+      }
+      if (result.attributes?.length) {
+        patch.attributes = result.attributes;
+        filled.push('Attribute');
+      }
+      if (result.typesText) {
+        patch.typesText = result.typesText;
+        filled.push('Types');
+      }
+      if (result.effect) {
+        patch.effect = result.effect;
+        filled.push('Effect');
+      }
+      if (result.trigger) {
+        patch.trigger = result.trigger;
+        filled.push('Trigger');
+      }
+
+      if (filled.length) {
+        setForm((prev) => ({ ...prev, ...patch }));
+        setNotice(`Auto-read filled ${filled.length} fields (${filled.join(', ')}) — double-check and save.`);
+      } else {
+        setError('Could not read clear text from that image. Try a sharper English card image or fill manually.');
+      }
+    } catch (err) {
+      setError(err?.message || 'Auto-read failed on this image.');
+    } finally {
+      setOcrBusy(false);
+      setOcrStatus('');
     }
   };
 
@@ -569,28 +649,49 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
             </div>
 
             {highResImg && (
-              <div className="grid grid-cols-2 gap-1.5">
+              <>
                 <button
                   type="button"
-                  onClick={openComposerFullView}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-fuchsia-500/15 px-2.5 py-2 text-[11px] font-black text-fuchsia-200 ring-1 ring-fuchsia-400/35 hover:bg-fuchsia-500/25"
+                  disabled={ocrBusy || photoBusy}
+                  onClick={handleAutoRead}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-500 to-fuchsia-500 px-3 py-2 text-xs font-black text-white shadow-md shadow-sky-600/20 ring-1 ring-white/15 transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
                 >
-                  <ZoomIn className="h-3.5 w-3.5" />
-                  Full view
+                  {ocrBusy ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span className="truncate">{ocrStatus || 'Reading card…'}</span>
+                    </>
+                  ) : (
+                    <>
+                      <ScanText className="h-3.5 w-3.5" />
+                      Auto-read card
+                    </>
+                  )}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setLargePreview((v) => !v)}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-black ring-1 transition ${
-                    largePreview
-                      ? 'bg-white text-ink-950 ring-white'
-                      : 'bg-ink-900 text-zinc-300 ring-white/10 hover:bg-ink-800 hover:text-white'
-                  }`}
-                >
-                  {largePreview ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                  {largePreview ? 'Compact' : 'Large side'}
-                </button>
-              </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={openComposerFullView}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-fuchsia-500/15 px-2.5 py-2 text-[11px] font-black text-fuchsia-200 ring-1 ring-fuchsia-400/35 hover:bg-fuchsia-500/25"
+                  >
+                    <ZoomIn className="h-3.5 w-3.5" />
+                    Full view
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLargePreview((v) => !v)}
+                    className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-black ring-1 transition ${
+                      largePreview
+                        ? 'bg-white text-ink-950 ring-white'
+                        : 'bg-ink-900 text-zinc-300 ring-white/10 hover:bg-ink-800 hover:text-white'
+                    }`}
+                  >
+                    {largePreview ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                    {largePreview ? 'Compact' : 'Large side'}
+                  </button>
+                </div>
+              </>
             )}
 
             <button
