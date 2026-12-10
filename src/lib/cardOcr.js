@@ -369,7 +369,7 @@ async function recognizeEffectWithPills(worker, img, { x, y, w, h, scale = 3.5, 
     ctx.fillText(pill.keyword, px + pw / 2, py + ph / 2 + 1, Math.max(12, pw - 2));
   }
 
-  return recognizeCanvas(worker, canvas, { psm: 6 });
+  return recognizeCanvas(worker, canvas, { psm: 6, minConfidence: 52 });
 }
 
 let workerPromise = null;
@@ -647,12 +647,62 @@ function findTriggerBarY(img) {
   return null;
 }
 
-async function recognizeCanvas(worker, canvas, { psm = '7', whitelist = '' } = {}) {
+// Check whether the effect zone actually contains a light translucent OPTCG text box
+// (vanilla cards have raw card art here instead of a text box, which causes Tesseract to hallucinate random letters).
+function hasLightEffectBox(img, topFrac = 0.6, bottomFrac = 0.81) {
+  const w = 180;
+  const h = Math.round((img.naturalHeight / img.naturalWidth) * w) || 252;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(img, 0, 0, w, h);
+
+  const x0 = Math.round(w * 0.08);
+  const x1 = Math.round(w * 0.92);
+  const y0 = Math.max(0, Math.round(h * topFrac));
+  const y1 = Math.min(h - 1, Math.round(h * bottomFrac));
+  if (x1 <= x0 || y1 <= y0) return false;
+
+  const { data } = ctx.getImageData(x0, y0, x1 - x0, y1 - y0);
+  let lightNeutral = 0;
+  const total = data.length / 4;
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    const { s } = rgbToHsv(r, g, b);
+    if (lum >= 145 && s <= 0.38) lightNeutral++;
+  }
+  return lightNeutral / total >= 0.34;
+}
+
+async function recognizeCanvas(worker, canvas, { psm = '7', whitelist = '', minConfidence = 0 } = {}) {
   await worker.setParameters({
     tessedit_pageseg_mode: String(psm),
     tessedit_char_whitelist: whitelist
   });
   const { data } = await worker.recognize(canvas);
+  if (minConfidence > 0 && Array.isArray(data?.lines) && data.lines.length) {
+    const cleanLines = [];
+    for (const line of data.lines) {
+      const words = (line.words || [])
+        .filter((w) => {
+          const txt = (w.text || '').trim();
+          if (!txt) return false;
+          // Drop low-confidence art hallucinations and tiny stray symbol noise
+          if ((w.confidence ?? 0) < minConfidence && txt.length <= 2) return false;
+          if ((w.confidence ?? 0) < minConfidence - 12) return false;
+          if (/^[^A-Za-z0-9[\]{}()+\-.,:'"!?]+$/.test(txt)) return false;
+          return true;
+        })
+        .map((w) => w.text.trim());
+      if (words.length) cleanLines.push(words.join(' '));
+    }
+    return cleanLines.join('\n').trim();
+  }
+  if (minConfidence > 0 && (data?.confidence ?? 100) < minConfidence - 15) return '';
   return (data?.text || '').trim();
 }
 
@@ -1155,8 +1205,8 @@ export async function readCardFromImage(imgSrc, onProgress = () => {}) {
   if (!isDon) {
     const triggerBar = findTriggerBarY(img);
     if (triggerBar) {
-      // Read effect text above the Trigger bar (pill-aware so colored/black flags read cleanly)
-      if (triggerBar.topFrac > 0.635) {
+      // Read effect text above the Trigger bar ONLY if an actual light text box exists above it
+      if (triggerBar.topFrac > 0.635 && hasLightEffectBox(img, 0.6, triggerBar.topFrac)) {
         const effRaw = await recognizeEffectWithPills(worker, img, {
           x: 0.055,
           y: 0.6,
@@ -1177,10 +1227,10 @@ export async function readCardFromImage(imgSrc, onProgress = () => {}) {
         invert: true,
         contrast: 1.55
       });
-      const trigRaw = await recognizeCanvas(worker, trigCanvas, { psm: 6 });
+      const trigRaw = await recognizeCanvas(worker, trigCanvas, { psm: 6, minConfidence: 46 });
       const cleanedTrig = formatEffectText(trigRaw).replace(/^\[?Trigger\]?\s*/i, '').trim();
       if (cleanedTrig) trigger = `[Trigger] ${cleanedTrig}`;
-    } else {
+    } else if (hasLightEffectBox(img, 0.6, 0.81)) {
       const effRaw = await recognizeEffectWithPills(worker, img, {
         x: 0.055,
         y: 0.6,

@@ -2,8 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  ExternalLink,
   FolderPlus,
   ImagePlus,
+  KeyRound,
   Loader2,
   Maximize2,
   Minimize2,
@@ -26,6 +28,13 @@ import {
   adminDeleteLeakedCardsBatch,
   adminSaveLeakedCard
 } from '../lib/leakedCards';
+import {
+  GEMINI_MODELS,
+  getSavedGeminiKey,
+  getSavedGeminiModel,
+  saveGeminiKey,
+  saveGeminiModel
+} from '../lib/cardVision';
 import { parseTcgplayerProductId } from '../lib/priceOverrides';
 import { CATEGORY_NAMES, COLOR_NAMES } from '../lib/cardFilter';
 
@@ -94,6 +103,10 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
   const [photoBusy, setPhotoBusy] = useState(false);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrStatus, setOcrStatus] = useState('');
+  const [geminiKey, setGeminiKey] = useState(() => getSavedGeminiKey());
+  const [geminiDraft, setGeminiDraft] = useState(() => getSavedGeminiKey());
+  const [geminiModel, setGeminiModel] = useState(() => getSavedGeminiModel());
+  const [showAiSettings, setShowAiSettings] = useState(false);
   const [originalPhotoUrl, setOriginalPhotoUrl] = useState(null);
   const [largePreview, setLargePreview] = useState(false);
   const [fullView, setFullView] = useState(null); // { src, title, fromComposer } | null
@@ -223,17 +236,40 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
     }
   };
 
+  const handleSaveAiKey = (e) => {
+    e.preventDefault();
+    const saved = saveGeminiKey(geminiDraft);
+    saveGeminiModel(geminiModel);
+    setGeminiKey(saved);
+    setGeminiDraft(saved);
+    setShowAiSettings(false);
+    setNotice(saved ? 'Google AI Studio key saved on this browser — Auto-read will now use Gemini Vision.' : 'API key cleared — Auto-read will use local Tesseract OCR.');
+  };
+
   const handleAutoRead = async () => {
     if (!highResImg || ocrBusy) return;
+    const useGemini = Boolean(geminiKey);
     setOcrBusy(true);
-    setOcrStatus('Starting OCR…');
+    setOcrStatus(useGemini ? 'Contacting Gemini AI…' : 'Starting OCR…');
     setError('');
     setNotice('');
     try {
-      const { readCardFromImage } = await import('../lib/cardOcr');
-      const result = await readCardFromImage(highResImg, (pct, step) => {
-        setOcrStatus(pct > 0 && pct < 100 ? `${step} (${pct}%)` : step);
-      });
+      let result;
+      if (useGemini) {
+        const { readCardWithGemini } = await import('../lib/cardVision');
+        result = await readCardWithGemini(highResImg, {
+          apiKey: geminiKey,
+          model: geminiModel,
+          onProgress: (pct, step) => {
+            setOcrStatus(pct > 0 && pct < 100 ? `${step} (${pct}%)` : step);
+          }
+        });
+      } else {
+        const { readCardFromImage } = await import('../lib/cardOcr');
+        result = await readCardFromImage(highResImg, (pct, step) => {
+          setOcrStatus(pct > 0 && pct < 100 ? `${step} (${pct}%)` : step);
+        });
+      }
 
       const patch = {};
       const filled = [];
@@ -264,6 +300,9 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
       if (result.rarity) {
         patch.rarity = result.rarity;
         filled.push('Rarity');
+      }
+      if (useGemini && typeof result.isAlt === 'boolean') {
+        patch.isAlt = result.isAlt;
       }
       if (result.colors?.length) {
         patch.colors = result.colors;
@@ -300,9 +339,10 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
 
       if (filled.length) {
         setForm((prev) => ({ ...prev, ...patch }));
-        setNotice(`Auto-read filled ${filled.length} fields (${filled.join(', ')}) — double-check and save.`);
+        const engineLabel = useGemini ? 'Gemini AI' : 'Local OCR';
+        setNotice(`${engineLabel} filled ${filled.length} fields (${filled.join(', ')}) — double-check and save.`);
       } else {
-        setError('Could not read clear text from that image. Try a sharper English card image or fill manually.');
+        setError('Could not read clear text from that image. Try a sharper card image or add a free Google AI Studio key.');
       }
     } catch (err) {
       setError(err?.message || 'Auto-read failed on this image.');
@@ -592,7 +632,7 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
 
       {/* ---- Add / Edit Leaked Card Composer ---- */}
       <section className="space-y-4 rounded-3xl bg-ink-850 p-4 sm:p-5 ring-1 ring-white/10">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h2 className="text-base font-black text-white">
               {editingId ? `Edit Leaked Card · ${editingId}` : 'Add Temporary Leaked Card'}
@@ -601,20 +641,132 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
               Use the upcoming card’s real ID (e.g. <code className="font-mono text-fuchsia-300">OP14-001</code>) so it automatically swaps to the official card when you run <code className="font-mono">npm run sync-cards</code>. TCGplayer link is optional.
             </p>
           </div>
-          {editingId && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => {
-                setEditingId(null);
-                setOriginalPhotoUrl(null);
-                setForm(EMPTY_LEAK_FORM);
+                setGeminiDraft(geminiKey);
+                setShowAiSettings((v) => !v);
               }}
-              className="inline-flex items-center gap-1 rounded-xl bg-ink-800 px-3 py-1.5 text-xs font-bold text-zinc-300 ring-1 ring-white/10 hover:text-white"
+              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-black ring-1 transition ${
+                geminiKey
+                  ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/35 hover:bg-emerald-500/25'
+                  : 'bg-ink-800 text-zinc-300 ring-white/10 hover:text-white'
+              }`}
             >
-              <X className="h-3.5 w-3.5" /> Cancel edit
+              <KeyRound className="h-3.5 w-3.5" />
+              {geminiKey ? 'Gemini AI Active' : 'Add Google AI Key'}
             </button>
-          )}
+            {editingId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingId(null);
+                  setOriginalPhotoUrl(null);
+                  setForm(EMPTY_LEAK_FORM);
+                }}
+                className="inline-flex items-center gap-1 rounded-xl bg-ink-800 px-3 py-1.5 text-xs font-bold text-zinc-300 ring-1 ring-white/10 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" /> Cancel edit
+              </button>
+            )}
+          </div>
         </div>
+
+        {showAiSettings && (
+          <form
+            onSubmit={handleSaveAiKey}
+            className="space-y-3 rounded-2xl bg-ink-900/95 p-4 ring-1 ring-sky-400/30"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <p className="flex items-center gap-1.5 text-xs font-black text-white">
+                  <Sparkles className="h-3.5 w-3.5 text-sky-400" />
+                  Google AI Studio (Gemini Vision) Reader
+                </p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-400">
+                  Saved <strong className="text-zinc-200">only in this browser</strong> (never uploaded to GitHub or visible to players). When set, <strong className="text-zinc-200">Auto-read card</strong> uses Gemini Vision (~99% accurate, reads bottom-right ID/rarity &amp; translates Japanese leaks). Leave blank to use free local Tesseract OCR.
+                </p>
+              </div>
+              <a
+                href="https://aistudio.google.com/apikey"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-black text-sky-300 ring-1 ring-sky-400/35 hover:bg-sky-500/25"
+              >
+                Get free API key <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+
+            <div className="grid gap-2.5 sm:grid-cols-[1fr_240px]">
+              <label className="space-y-1">
+                <span className="block text-[10px] font-black uppercase tracking-wider text-zinc-400">
+                  Google AI Studio API Key
+                </span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={geminiDraft}
+                  onChange={(e) => setGeminiDraft(e.target.value)}
+                  placeholder="AIza…"
+                  className={`${fieldCls} font-mono`}
+                />
+              </label>
+
+              <label className="space-y-1">
+                <span className="block text-[10px] font-black uppercase tracking-wider text-zinc-400">
+                  Gemini Model
+                </span>
+                <select
+                  value={geminiModel}
+                  onChange={(e) => setGeminiModel(e.target.value)}
+                  className={fieldCls}
+                >
+                  {GEMINI_MODELS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {geminiKey ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    saveGeminiKey('');
+                    setGeminiKey('');
+                    setGeminiDraft('');
+                    setShowAiSettings(false);
+                    setNotice('Google AI key removed — Auto-read will fall back to local Tesseract OCR.');
+                  }}
+                  className="rounded-xl bg-blood-500/15 px-3 py-1.5 text-xs font-bold text-blood-300 ring-1 ring-blood-500/30 hover:bg-blood-500/25"
+                >
+                  Clear saved key
+                </button>
+              ) : (
+                <span className="text-[11px] text-zinc-500">Currently using local Tesseract OCR fallback</span>
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAiSettings(false)}
+                  className="rounded-xl bg-ink-800 px-3 py-1.5 text-xs font-bold text-zinc-300 ring-1 ring-white/10"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-xl bg-sky-500 px-4 py-1.5 text-xs font-black text-ink-950 hover:bg-sky-400"
+                >
+                  Save key locally
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
 
         <div className={`grid gap-5 ${largePreview && highResImg ? 'lg:grid-cols-[360px_1fr]' : 'lg:grid-cols-[200px_1fr]'}`}>
           {/* Card Preview & Photo Upload */}
@@ -666,7 +818,11 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
                   type="button"
                   disabled={ocrBusy || photoBusy}
                   onClick={handleAutoRead}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-sky-500 to-fuchsia-500 px-3 py-2 text-xs font-black text-white shadow-md shadow-sky-600/20 ring-1 ring-white/15 transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60"
+                  className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-black text-white shadow-md ring-1 ring-white/15 transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60 ${
+                    geminiKey
+                      ? 'bg-gradient-to-r from-emerald-500 to-sky-500 shadow-emerald-600/20'
+                      : 'bg-gradient-to-r from-sky-500 to-fuchsia-500 shadow-sky-600/20'
+                  }`}
                 >
                   {ocrBusy ? (
                     <>
@@ -675,8 +831,8 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
                     </>
                   ) : (
                     <>
-                      <ScanText className="h-3.5 w-3.5" />
-                      Auto-read card
+                      {geminiKey ? <Sparkles className="h-3.5 w-3.5" /> : <ScanText className="h-3.5 w-3.5" />}
+                      {geminiKey ? 'Auto-read (Gemini AI)' : 'Auto-read (Local OCR)'}
                     </>
                   )}
                 </button>
