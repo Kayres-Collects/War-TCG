@@ -3,6 +3,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocs,
   onSnapshot,
   orderBy,
   query,
@@ -13,6 +14,7 @@ import {
 import { db } from './firebase';
 import { sanitizeCardId, tcgplayerImageUrl } from './customCards';
 import { parseTcgplayerProductId } from './priceOverrides';
+import { toDecklist } from './deck';
 
 export const leakedGroupsRef = () => (db ? collection(db, 'leakedGroups') : null);
 export const leakedCardsRef = () => (db ? collection(db, 'leakedCards') : null);
@@ -204,22 +206,140 @@ export async function adminSaveLeakedCard({ card, adminUid, isEdit = false, prev
   return normalizeLeakedCard(cleanId, record);
 }
 
-export async function adminDeleteLeakedCard(cardId, { name = '', adminUid } = {}) {
-  if (!db || !cardId) return;
+// Remove any player decks whose leader is one of the deleted leaked leaders (unless an official/custom card
+// with that same ID already exists) and send each affected player a copyable backup decklist notification.
+export async function cleanupDecksForDeletedLeakedLeaders({
+  deletedCards = [],
+  protectedIdSet = null,
+  cardIndex = null
+} = {}) {
+  const empty = { removedDecks: 0, notifiedUsers: 0, blockedDecks: 0 };
+  if (!db || !deletedCards.length) return empty;
+
+  const deletedLeaders = new Map();
+  for (const c of deletedCards) {
+    if (!c?.id || c.category !== 'Leader') continue;
+    if (protectedIdSet?.has(c.id)) continue;
+    deletedLeaders.set(c.id, c);
+  }
+  if (!deletedLeaders.size) return empty;
+
+  let usersSnap;
+  try {
+    usersSnap = await getDocs(collection(db, 'users'));
+  } catch {
+    return empty;
+  }
+
+  const userIds = usersSnap.docs.map((d) => d.id);
+  const affectedByUser = new Map();
+  const READ_CONCURRENCY = 12;
+
+  for (let i = 0; i < userIds.length; i += READ_CONCURRENCY) {
+    const slice = userIds.slice(i, i + READ_CONCURRENCY);
+    await Promise.all(
+      slice.map(async (uid) => {
+        try {
+          const decksSnap = await getDocs(collection(db, 'users', uid, 'decks'));
+          const hits = [];
+          for (const d of decksSnap.docs) {
+            const data = d.data();
+            if (data?.leader && deletedLeaders.has(data.leader)) {
+              hits.push({
+                deckId: d.id,
+                deck: data,
+                leaderCard: deletedLeaders.get(data.leader)
+              });
+            }
+          }
+          if (hits.length) affectedByUser.set(uid, hits);
+        } catch {
+          // Skip unreadable user subcollection rather than failing the whole cleanup.
+        }
+      })
+    );
+  }
+
+  if (!affectedByUser.size) return empty;
+
+  const safeIndex = cardIndex || { byId: new Map(), byBase: new Map() };
+  let removedDecks = 0;
+  let blockedDecks = 0;
+  const notifiedUsers = new Set();
+
+  for (const [uid, items] of affectedByUser.entries()) {
+    const CHUNK = 200; // 2 writes per deck (notification + delete) = max 400 ops per batch
+    for (let i = 0; i < items.length; i += CHUNK) {
+      const slice = items.slice(i, i + CHUNK);
+      const batch = writeBatch(db);
+      for (const { deckId, deck, leaderCard } of slice) {
+        const deckName = String(deck.name || 'Untitled Deck').trim();
+        const leaderLabel = leaderCard?.name ? `${leaderCard.name} (${leaderCard.id})` : deck.leader;
+        const cardsMap = deck.cards && typeof deck.cards === 'object' ? deck.cards : {};
+        const cardCount = Object.values(cardsMap).reduce((n, q) => n + (Number(q) > 0 ? Number(q) : 0), 0);
+        const decklist = toDecklist({ leader: deck.leader, cards: cardsMap }, safeIndex);
+
+        batch.set(doc(collection(db, 'users', uid, 'notifications')), {
+          kind: 'deck_removed',
+          title: `Deck removed: ${deckName}`,
+          body: `Your deck "${deckName}" (${cardCount} ${cardCount === 1 ? 'card' : 'cards'}) was removed because its leaked leader ${leaderLabel} was deleted. Copy your decklist below to save or re-import it later.`,
+          deckName,
+          leaderId: deck.leader,
+          leaderName: leaderCard?.name || deck.leader,
+          decklist,
+          read: false,
+          createdAt: serverTimestamp()
+        });
+        batch.delete(doc(db, 'users', uid, 'decks', deckId));
+      }
+      try {
+        await batch.commit();
+        removedDecks += slice.length;
+        notifiedUsers.add(uid);
+      } catch {
+        blockedDecks += slice.length;
+      }
+    }
+  }
+
+  return { removedDecks, notifiedUsers: notifiedUsers.size, blockedDecks };
+}
+
+function cleanupLogSuffix(cleanup) {
+  if (!cleanup?.removedDecks) return '';
+  return ` · removed ${cleanup.removedDecks} ${cleanup.removedDecks === 1 ? 'deck' : 'decks'} & sent backup ${cleanup.removedDecks === 1 ? 'list' : 'lists'} to ${cleanup.notifiedUsers} ${cleanup.notifiedUsers === 1 ? 'player' : 'players'}`;
+}
+
+export async function adminDeleteLeakedCard(
+  cardId,
+  { name = '', category = '', card = null, protectedIdSet = null, cardIndex = null, adminUid } = {}
+) {
+  if (!db || !cardId) return { removedDecks: 0, notifiedUsers: 0, blockedDecks: 0 };
+  const targetCard = card || { id: cardId, name, category };
   await deleteDoc(doc(db, 'leakedCards', cardId));
+  const cleanup = await cleanupDecksForDeletedLeakedLeaders({
+    deletedCards: [targetCard],
+    protectedIdSet,
+    cardIndex
+  });
   await addDoc(collection(db, 'adminLogs'), {
     action: 'leaked_card',
     targetUid: null,
     targetName: cardId,
-    detail: `Deleted leaked card${name ? ` "${name}"` : ''}`,
+    detail: `Deleted leaked card${name ? ` "${name}"` : ''}${cleanupLogSuffix(cleanup)}`,
     actorUid: adminUid || null,
     at: serverTimestamp()
   });
+  return cleanup;
 }
 
 // Atomically delete a leak group AND every leaked card inside it (chunked for large sets).
-export async function adminDeleteLeakGroup(groupId, cardsInGroup = [], { groupName = 'Leak group', adminUid } = {}) {
-  if (!db || !groupId) return;
+export async function adminDeleteLeakGroup(
+  groupId,
+  cardsInGroup = [],
+  { groupName = 'Leak group', protectedIdSet = null, cardIndex = null, adminUid } = {}
+) {
+  if (!db || !groupId) return { removedDecks: 0, notifiedUsers: 0, blockedDecks: 0 };
   const targets = [...cardsInGroup];
   const CHUNK = 400;
   for (let i = 0; i < targets.length; i += CHUNK) {
@@ -229,21 +349,30 @@ export async function adminDeleteLeakGroup(groupId, cardsInGroup = [], { groupNa
     }
     await batch.commit();
   }
+  const cleanup = await cleanupDecksForDeletedLeakedLeaders({
+    deletedCards: targets,
+    protectedIdSet,
+    cardIndex
+  });
   const finalBatch = writeBatch(db);
   finalBatch.delete(doc(db, 'leakedGroups', groupId));
   finalBatch.set(doc(collection(db, 'adminLogs')), {
     action: 'leaked_card',
     targetUid: null,
     targetName: groupName,
-    detail: `Deleted leak group & ${targets.length} leaked ${targets.length === 1 ? 'card' : 'cards'}`,
+    detail: `Deleted leak group & ${targets.length} leaked ${targets.length === 1 ? 'card' : 'cards'}${cleanupLogSuffix(cleanup)}`,
     actorUid: adminUid || null,
     at: serverTimestamp()
   });
   await finalBatch.commit();
+  return cleanup;
 }
 
-export async function adminDeleteLeakedCardsBatch(cardsToDelete = [], { label = 'official cleanup', adminUid } = {}) {
-  if (!db || !cardsToDelete.length) return;
+export async function adminDeleteLeakedCardsBatch(
+  cardsToDelete = [],
+  { label = 'official cleanup', protectedIdSet = null, cardIndex = null, adminUid } = {}
+) {
+  if (!db || !cardsToDelete.length) return { removedDecks: 0, notifiedUsers: 0, blockedDecks: 0 };
   const CHUNK = 400;
   for (let i = 0; i < cardsToDelete.length; i += CHUNK) {
     const batch = writeBatch(db);
@@ -252,12 +381,18 @@ export async function adminDeleteLeakedCardsBatch(cardsToDelete = [], { label = 
     }
     await batch.commit();
   }
+  const cleanup = await cleanupDecksForDeletedLeakedLeaders({
+    deletedCards: cardsToDelete,
+    protectedIdSet,
+    cardIndex
+  });
   await addDoc(collection(db, 'adminLogs'), {
     action: 'leaked_card',
     targetUid: null,
     targetName: 'Leaked Cards',
-    detail: `Cleaned up ${cardsToDelete.length} leaked ${cardsToDelete.length === 1 ? 'card' : 'cards'} (${label})`,
+    detail: `Cleaned up ${cardsToDelete.length} leaked ${cardsToDelete.length === 1 ? 'card' : 'cards'} (${label})${cleanupLogSuffix(cleanup)}`,
     actorUid: adminUid || null,
     at: serverTimestamp()
   });
+  return cleanup;
 }

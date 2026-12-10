@@ -45,6 +45,13 @@ const KIND_STYLE = {
     badge: 'bg-sky-500/20 text-sky-300 ring-sky-400/35',
     iconWrap: 'bg-sky-500/20 text-sky-300',
     unreadCard: 'bg-sky-500/10 ring-sky-400/40'
+  },
+  deck_removed: {
+    label: 'Deck Backup',
+    icon: Layers,
+    badge: 'bg-fuchsia-500/20 text-fuchsia-300 ring-fuchsia-400/35',
+    iconWrap: 'bg-fuchsia-500/20 text-fuchsia-300',
+    unreadCard: 'bg-fuchsia-500/10 ring-fuchsia-400/40'
   }
 };
 
@@ -170,8 +177,38 @@ function FriendInviteCard({ item, onOpen, onDismiss }) {
 }
 
 function NotificationCard({ item, onDismiss }) {
+  const [copied, setCopied] = useState(false);
   const style = KIND_STYLE[item.kind] ?? KIND_STYLE.message;
   const Icon = style.icon;
+  const decklist = typeof item.decklist === 'string' ? item.decklist.trim() : '';
+
+  const copyDecklist = async () => {
+    if (!decklist) return;
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(decklist);
+      ok = true;
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = decklist;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    }
+  };
+
   return (
     <li className={`overflow-hidden rounded-2xl ring-1 ${item.read ? 'bg-ink-850 ring-white/10' : style.unreadCard}`}>
       <div className="flex items-start gap-3 px-4 pt-3.5 pb-3">
@@ -190,15 +227,50 @@ function NotificationCard({ item, onDismiss }) {
           <p className="mt-1 whitespace-pre-line text-xs leading-relaxed text-zinc-300">{item.body}</p>
         </div>
       </div>
-      <div className="border-t border-white/5">
-        <button
-          type="button"
-          onClick={onDismiss}
-          className="flex w-full items-center justify-center gap-1.5 py-2.5 text-xs font-bold text-zinc-400 hover:text-blood-300 active:bg-white/5"
-        >
-          <Trash2 className="h-3.5 w-3.5" /> Dismiss
-        </button>
-      </div>
+      {decklist && (
+        <div className="px-4 pb-3">
+          <div className="rounded-xl bg-black/35 p-2.5 ring-1 ring-white/10">
+            <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
+              <span>Saved decklist</span>
+              <span className="tabular-nums text-zinc-500">
+                {decklist.split('\n').filter(Boolean).length} lines
+              </span>
+            </div>
+            <pre className="max-h-36 overflow-y-auto select-all whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-zinc-200">
+              {decklist}
+            </pre>
+          </div>
+        </div>
+      )}
+      {decklist ? (
+        <div className="grid grid-cols-2 border-t border-white/5">
+          <button
+            type="button"
+            onClick={copyDecklist}
+            className="flex items-center justify-center gap-1.5 py-2.5 text-xs font-black text-fuchsia-200 hover:bg-fuchsia-500/10 active:bg-white/5"
+          >
+            {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+            {copied ? 'Copied!' : 'Copy decklist'}
+          </button>
+          <button
+            type="button"
+            onClick={onDismiss}
+            className="flex items-center justify-center gap-1.5 border-l border-white/5 py-2.5 text-xs font-bold text-zinc-400 hover:text-blood-300 active:bg-white/5"
+          >
+            <Trash2 className="h-3.5 w-3.5" /> Dismiss
+          </button>
+        </div>
+      ) : (
+        <div className="border-t border-white/5">
+          <button
+            type="button"
+            onClick={onDismiss}
+            className="flex w-full items-center justify-center gap-1.5 py-2.5 text-xs font-bold text-zinc-400 hover:text-blood-300 active:bg-white/5"
+          >
+            <Trash2 className="h-3.5 w-3.5" /> Dismiss
+          </button>
+        </div>
+      )}
     </li>
   );
 }

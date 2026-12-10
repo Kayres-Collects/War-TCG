@@ -421,7 +421,9 @@ export default function CustomCardsTab({ cards, baseCards = [], customCards, lea
 
       {section === 'leaked' ? (
         <LeakedCardsSection
+          cards={cards}
           baseCards={baseCards}
+          customCards={customCards}
           leakedCards={leakedCards}
           leakedGroups={leakedGroups}
           adminUid={adminUid}

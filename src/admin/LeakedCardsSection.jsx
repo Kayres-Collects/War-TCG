@@ -37,6 +37,7 @@ import {
 } from '../lib/cardVision';
 import { parseTcgplayerProductId } from '../lib/priceOverrides';
 import { CATEGORY_NAMES, COLOR_NAMES } from '../lib/cardFilter';
+import { buildCardIndex } from '../lib/inventory';
 
 const RARITY_OPTIONS = ['L', 'C', 'UC', 'R', 'SR', 'SEC', 'SP', 'TR', 'P', 'DON!!'];
 const ATTRIBUTE_OPTIONS = ['Strike', 'Slash', 'Ranged', 'Special', 'Wisdom'];
@@ -86,7 +87,14 @@ function formFromLeakedCard(c) {
   };
 }
 
-export default function LeakedCardsSection({ baseCards = [], leakedCards = [], leakedGroups = [], adminUid }) {
+export default function LeakedCardsSection({
+  cards = [],
+  baseCards = [],
+  customCards = [],
+  leakedCards = [],
+  leakedGroups = [],
+  adminUid
+}) {
   const [groupFilter, setGroupFilter] = useState('all'); // 'all' | 'ungrouped' | groupId
   const [listQuery, setListQuery] = useState('');
 
@@ -114,6 +122,7 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [deleteBanner, setDeleteBanner] = useState(null); // { where: 'group' | 'card', ok: boolean, text: string } | null
   const photoInputRef = useRef(null);
 
   useEffect(() => {
@@ -132,6 +141,11 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
   }, [fullView]);
 
   const officialIdSet = useMemo(() => new Set(baseCards.map((c) => c.id)), [baseCards]);
+  const protectedIdSet = useMemo(
+    () => new Set([...baseCards, ...customCards].map((c) => c.id)),
+    [baseCards, customCards]
+  );
+  const cardIndex = useMemo(() => buildCardIndex(cards), [cards]);
   const groupMap = useMemo(() => new Map(leakedGroups.map((g) => [g.id, g])), [leakedGroups]);
 
   const cardsByGroup = useMemo(() => {
@@ -381,16 +395,47 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
     }
   };
 
+  const reportCleanup = (where, actionLabel, cleanup) => {
+    if (cleanup?.blockedDecks > 0) {
+      setDeleteBanner({
+        where,
+        ok: false,
+        text: `${actionLabel}, but Firestore blocked removing ${cleanup.blockedDecks} player ${cleanup.blockedDecks === 1 ? 'deck' : 'decks'} — publish the updated firestore.rules in Firebase Console first.`
+      });
+      return;
+    }
+    if (cleanup?.removedDecks > 0) {
+      setDeleteBanner({
+        where,
+        ok: true,
+        text: `${actionLabel} — removed ${cleanup.removedDecks} ${cleanup.removedDecks === 1 ? 'deck' : 'decks'} using that leader and sent copyable backup ${cleanup.removedDecks === 1 ? 'decklist' : 'decklists'} to ${cleanup.notifiedUsers} ${cleanup.notifiedUsers === 1 ? 'player' : 'players'}' Notifications.`
+      });
+    } else {
+      setDeleteBanner({ where, ok: true, text: `${actionLabel}.` });
+    }
+  };
+
   const handleDeleteGroup = async (g) => {
     const cardsIn = cardsByGroup.byId.get(g.id) ?? [];
+    const unreplacedLeaders = cardsIn.filter((c) => c.category === 'Leader' && !protectedIdSet.has(c.id));
+    const deckNote = unreplacedLeaders.length
+      ? `\n\nAny player decks using ${unreplacedLeaders.length === 1 ? 'the unreplaced leaked leader' : `${unreplacedLeaders.length} unreplaced leaked leaders`} in this group will be removed and backed up to their owners' Notifications.`
+      : '';
     const msg = cardsIn.length
-      ? `Delete leak group "${g.name}" AND permanently remove all ${cardsIn.length} leaked ${cardsIn.length === 1 ? 'card' : 'cards'} inside it?`
+      ? `Delete leak group "${g.name}" AND permanently remove all ${cardsIn.length} leaked ${cardsIn.length === 1 ? 'card' : 'cards'} inside it?${deckNote}`
       : `Delete empty leak group "${g.name}"?`;
     if (!confirm(msg)) return;
+    setDeleteBanner(null);
     try {
-      await adminDeleteLeakGroup(g.id, cardsIn, { groupName: g.name, adminUid });
+      const cleanup = await adminDeleteLeakGroup(g.id, cardsIn, {
+        groupName: g.name,
+        protectedIdSet,
+        cardIndex,
+        adminUid
+      });
       if (groupFilter === g.id) setGroupFilter('all');
       if (form.leakGroupId === g.id) setForm((prev) => ({ ...prev, leakGroupId: '' }));
+      reportCleanup('group', `Deleted leak group "${g.name}"`, cleanup);
     } catch (err) {
       alert(err?.message || 'Could not delete leak group.');
     }
@@ -399,10 +444,39 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
   const handleCleanupReplaced = async () => {
     if (!replacedCards.length) return;
     if (!confirm(`Delete all ${replacedCards.length} leaked cards that have already been officially released?`)) return;
+    setDeleteBanner(null);
     try {
-      await adminDeleteLeakedCardsBatch(replacedCards, { label: 'officially released', adminUid });
+      const cleanup = await adminDeleteLeakedCardsBatch(replacedCards, {
+        label: 'officially released',
+        protectedIdSet,
+        cardIndex,
+        adminUid
+      });
+      reportCleanup('group', `Cleaned up ${replacedCards.length} officially released leaked ${replacedCards.length === 1 ? 'card' : 'cards'}`, cleanup);
     } catch (err) {
       alert(err?.message || 'Could not clean up replaced leaked cards.');
+    }
+  };
+
+  const handleDeleteCard = async (c) => {
+    const willRemoveDecks = c.category === 'Leader' && !protectedIdSet.has(c.id);
+    const msg = willRemoveDecks
+      ? `Delete leaked leader ${c.id} (${c.name})?\n\nAny player decks using this leader will be removed and their owners will receive a copyable decklist in Notifications.`
+      : `Delete leaked card ${c.id} (${c.name})?`;
+    if (!confirm(msg)) return;
+    setDeleteBanner(null);
+    try {
+      const cleanup = await adminDeleteLeakedCard(c.id, {
+        name: c.name,
+        category: c.category,
+        card: c,
+        protectedIdSet,
+        cardIndex,
+        adminUid
+      });
+      reportCleanup('card', `Deleted leaked card ${c.id} (${c.name})`, cleanup);
+    } catch (err) {
+      alert(err?.message || 'Could not delete leaked card.');
     }
   };
 
@@ -528,6 +602,26 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
             <FolderPlus className="h-3.5 w-3.5" /> New Leak Group
           </button>
         </div>
+
+        {deleteBanner?.where === 'group' && (
+          <div
+            className={`flex items-start justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-semibold ring-1 ${
+              deleteBanner.ok
+                ? 'bg-emerald-500/15 text-emerald-200 ring-emerald-500/35'
+                : 'bg-blood-500/15 text-blood-200 ring-blood-500/35'
+            }`}
+          >
+            <span>{deleteBanner.text}</span>
+            <button
+              type="button"
+              onClick={() => setDeleteBanner(null)}
+              aria-label="Dismiss notice"
+              className="shrink-0 opacity-70 hover:opacity-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         {showGroupForm && (
           <form
@@ -1170,6 +1264,26 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
           </div>
         </div>
 
+        {deleteBanner?.where === 'card' && (
+          <div
+            className={`flex items-start justify-between gap-2 rounded-2xl px-3.5 py-2.5 text-xs font-semibold ring-1 ${
+              deleteBanner.ok
+                ? 'bg-emerald-500/15 text-emerald-200 ring-emerald-500/35'
+                : 'bg-blood-500/15 text-blood-200 ring-blood-500/35'
+            }`}
+          >
+            <span>{deleteBanner.text}</span>
+            <button
+              type="button"
+              onClick={() => setDeleteBanner(null)}
+              aria-label="Dismiss notice"
+              className="shrink-0 opacity-70 hover:opacity-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {filteredCards.length === 0 ? (
           <p className="rounded-2xl bg-ink-900/60 py-8 text-center text-xs text-zinc-500">
             {leakedCards.length ? 'No leaked cards match this filter.' : 'No leaked cards added yet.'}
@@ -1234,10 +1348,7 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          confirm(`Delete leaked card ${c.id} (${c.name})?`) &&
-                          adminDeleteLeakedCard(c.id, { name: c.name, adminUid }).catch((e) => alert(e.message))
-                        }
+                        onClick={() => handleDeleteCard(c)}
                         className="inline-flex items-center gap-1 rounded-lg bg-ink-800 px-2.5 py-1 text-[11px] font-bold text-zinc-400 ring-1 ring-white/10 hover:text-blood-300"
                       >
                         <Trash2 className="h-3 w-3" /> Delete

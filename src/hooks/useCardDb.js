@@ -130,7 +130,7 @@ function ensureLeakGroupsSub() {
   });
 }
 
-function mergeCardsWithCustom(baseCards, customCards, leakedCards, { hideLeaked = false } = {}) {
+export function mergeCardsWithCustom(baseCards, customCards, leakedCards, { hideLeaked = false } = {}) {
   const customById = new Map((customCards || []).map((c) => [c.id, c]));
   const merged = [];
   const placed = new Set();
