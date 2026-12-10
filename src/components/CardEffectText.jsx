@@ -70,7 +70,7 @@ export default function CardEffectText({ text }) {
   if (!text) return null;
 
   const parts = [];
-  const re = /\[([^\]]+)\]/g;
+  const re = /\[([^[\]\n]+)\]/g;
   let lastIdx = 0;
   let match;
 
