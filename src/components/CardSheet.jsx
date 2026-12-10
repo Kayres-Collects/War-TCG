@@ -100,7 +100,7 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
               </span>
               {card.isLeaked && (
                 <span className="rounded-full bg-fuchsia-500/20 px-2.5 py-0.5 font-black uppercase tracking-wider text-fuchsia-200 ring-1 ring-fuchsia-400/40">
-                  Leaked{card.leakGroupName ? ` · ${card.leakGroupName}` : ''}
+                  Leaked
                 </span>
               )}
               <span className="text-zinc-400">

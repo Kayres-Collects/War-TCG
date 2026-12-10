@@ -221,7 +221,7 @@ export function useCardDb({ includeHiddenLeaks = false } = {}) {
       .map((g) => ({
         id: `leak:${g.id}`,
         label: g.setCode,
-        title: `${g.name} (Leaked)`
+        title: 'Leaked Set'
       }));
     return leakPacks.length ? [...leakPacks, ...sortedBase] : sortedBase;
   }, [base.packs, leakedGroups, hideLeaked]);
