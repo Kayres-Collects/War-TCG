@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Archive, Check, ExternalLink, Flag, Zap } from 'lucide-react';
 import CardImage from './CardImage';
+import CardEffectText from './CardEffectText';
 import Sheet from './Sheet';
 import { proxyUrl } from '../lib/images';
 import { useAuth } from '../auth/context';
@@ -259,16 +260,16 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
 
           {card.effect && (
             <div className="rounded-2xl bg-ink-850 ring-1 ring-white/5 p-4 text-[13px] leading-relaxed text-zinc-200 whitespace-pre-line">
-              {card.effect}
+              <CardEffectText text={card.effect} />
             </div>
           )}
 
           {card.trigger && (
-            <div className="rounded-2xl bg-gradient-to-br from-blood-600/25 to-blood-700/10 ring-1 ring-blood-500/30 p-4 text-[13px] text-zinc-100">
-              <span className="mb-1 flex items-center gap-1 text-[11px] font-black uppercase tracking-[0.16em] text-blood-300">
+            <div className="rounded-2xl bg-gradient-to-br from-blood-600/25 to-blood-700/10 ring-1 ring-blood-500/30 p-4 text-[13px] leading-relaxed text-zinc-100">
+              <span className="mb-1.5 flex items-center gap-1 text-[11px] font-black uppercase tracking-[0.16em] text-blood-300">
                 <Zap className="h-3.5 w-3.5" /> Trigger
               </span>
-              {card.trigger}
+              <CardEffectText text={card.trigger} />
             </div>
           )}
         </div>
