@@ -1,17 +1,21 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
   FolderPlus,
   ImagePlus,
   Loader2,
+  Maximize2,
+  Minimize2,
   Pencil,
   Plus,
   Search,
   Sparkles,
   Trash2,
   Upload,
-  X
+  X,
+  ZoomIn,
+  ZoomOut
 } from 'lucide-react';
 import { compressCardPhoto, sanitizeCardId, tcgplayerImageUrl } from '../lib/customCards';
 import {
@@ -87,10 +91,29 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_LEAK_FORM);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [originalPhotoUrl, setOriginalPhotoUrl] = useState(null);
+  const [largePreview, setLargePreview] = useState(false);
+  const [fullView, setFullView] = useState(null); // { src, title, fromComposer } | null
+  const [fullViewZoom, setFullViewZoom] = useState(1);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const photoInputRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (originalPhotoUrl) URL.revokeObjectURL(originalPhotoUrl);
+    };
+  }, [originalPhotoUrl]);
+
+  useEffect(() => {
+    if (!fullView) return;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setFullView(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [fullView]);
 
   const officialIdSet = useMemo(() => new Set(baseCards.map((c) => c.id)), [baseCards]);
   const groupMap = useMemo(() => new Map(leakedGroups.map((g) => [g.id, g])), [leakedGroups]);
@@ -130,9 +153,21 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
 
   const parsedPid = parseTcgplayerProductId(form.tcgInput);
   const resolvedImg = form.imgInput.trim() || (parsedPid ? tcgplayerImageUrl(parsedPid) : '');
+  const highResImg = originalPhotoUrl || resolvedImg;
   const isDon = form.category === 'DON!!';
 
+  const openComposerFullView = () => {
+    if (!highResImg) return;
+    setFullViewZoom(1);
+    setFullView({
+      src: highResImg,
+      title: [sanitizeCardId(form.id), form.name.trim()].filter(Boolean).join(' · ') || 'Leaked Card Reference',
+      fromComposer: true
+    });
+  };
+
   const setField = (patch) => {
+    if ('imgInput' in patch) setOriginalPhotoUrl(null);
     setForm((prev) => ({ ...prev, ...patch }));
     setError('');
     setNotice('');
@@ -147,6 +182,7 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
 
   const selectGroupForNewCard = (g) => {
     setEditingId(null);
+    setOriginalPhotoUrl(null);
     setError('');
     setNotice('');
     setForm({
@@ -159,6 +195,7 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
 
   const startEdit = (c) => {
     setEditingId(c.id);
+    setOriginalPhotoUrl(null);
     setForm(formFromLeakedCard(c));
     setError('');
     setNotice('');
@@ -173,6 +210,8 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
     setError('');
     try {
       const dataUrl = await compressCardPhoto(file);
+      const hiRes = URL.createObjectURL(file);
+      setOriginalPhotoUrl(hiRes);
       setForm((prev) => ({ ...prev, imgInput: dataUrl }));
     } catch (err) {
       setError(err?.message || 'Could not process image.');
@@ -288,6 +327,7 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
       });
 
       setEditingId(null);
+      setOriginalPhotoUrl(null);
       if (keepAdding) {
         setForm({
           ...EMPTY_LEAK_FORM,
@@ -474,6 +514,7 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
               type="button"
               onClick={() => {
                 setEditingId(null);
+                setOriginalPhotoUrl(null);
                 setForm(EMPTY_LEAK_FORM);
               }}
               className="inline-flex items-center gap-1 rounded-xl bg-ink-800 px-3 py-1.5 text-xs font-bold text-zinc-300 ring-1 ring-white/10 hover:text-white"
@@ -483,12 +524,33 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
           )}
         </div>
 
-        <div className="grid gap-5 lg:grid-cols-[200px_1fr]">
+        <div className={`grid gap-5 ${largePreview && highResImg ? 'lg:grid-cols-[360px_1fr]' : 'lg:grid-cols-[200px_1fr]'}`}>
           {/* Card Preview & Photo Upload */}
-          <div className="space-y-2.5">
-            <div className="relative mx-auto aspect-[63/88] w-44 lg:w-full overflow-hidden rounded-2xl bg-ink-900 ring-1 ring-white/15">
-              {resolvedImg ? (
-                <img src={resolvedImg} alt={form.name || 'Leaked preview'} className="h-full w-full object-cover" />
+          <div className={`space-y-2.5 ${largePreview && highResImg ? 'lg:sticky lg:top-20 lg:self-start' : ''}`}>
+            <div
+              className={`relative mx-auto aspect-[63/88] overflow-hidden rounded-2xl bg-ink-900 ring-1 ring-white/15 ${
+                largePreview && highResImg ? 'w-full max-w-[360px]' : 'w-44 lg:w-full'
+              }`}
+            >
+              {highResImg ? (
+                <button
+                  type="button"
+                  onClick={openComposerFullView}
+                  title="Click to inspect full card"
+                  className="group relative block h-full w-full cursor-zoom-in focus-visible:outline-2 focus-visible:outline-fuchsia-400"
+                >
+                  <img
+                    src={highResImg}
+                    alt={form.name || 'Leaked preview'}
+                    className="h-full w-full object-contain bg-black"
+                  />
+                  <span className="pointer-events-none absolute inset-x-0 bottom-2.5 flex justify-center opacity-0 transition group-hover:opacity-100">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-black/85 px-2.5 py-1 text-[10px] font-black text-white shadow-lg ring-1 ring-white/20 backdrop-blur-sm">
+                      <ZoomIn className="h-3 w-3 text-fuchsia-300" />
+                      Click for full view
+                    </span>
+                  </span>
+                </button>
               ) : (
                 <button
                   type="button"
@@ -499,16 +561,37 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
                   <span className="text-xs font-bold">{photoBusy ? 'Compressing…' : 'Upload Leaked Art'}</span>
                 </button>
               )}
-              <span className="pointer-events-none absolute left-2 top-2 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white ring-1 ring-white/25">
-                Leaked
-              </span>
-              {(form.id || form.name) && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/75 to-transparent px-2 pb-2 pt-6">
-                  <p className="text-[9px] font-black tracking-wider text-blood-400">{sanitizeCardId(form.id) || 'ID'}</p>
-                  <p className="truncate text-xs font-bold text-white">{form.name || 'Card Name'}</p>
-                </div>
+              {!highResImg && (
+                <span className="pointer-events-none absolute left-2 top-2 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white ring-1 ring-white/25">
+                  Leaked
+                </span>
               )}
             </div>
+
+            {highResImg && (
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={openComposerFullView}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-fuchsia-500/15 px-2.5 py-2 text-[11px] font-black text-fuchsia-200 ring-1 ring-fuchsia-400/35 hover:bg-fuchsia-500/25"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                  Full view
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLargePreview((v) => !v)}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2 text-[11px] font-black ring-1 transition ${
+                    largePreview
+                      ? 'bg-white text-ink-950 ring-white'
+                      : 'bg-ink-900 text-zinc-300 ring-white/10 hover:bg-ink-800 hover:text-white'
+                  }`}
+                >
+                  {largePreview ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                  {largePreview ? 'Compact' : 'Large side'}
+                </button>
+              </div>
+            )}
 
             <button
               type="button"
@@ -833,12 +916,24 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
                     isOfficial ? 'ring-emerald-500/40' : 'ring-white/10'
                   }`}
                 >
-                  <div className="relative aspect-[63/88] w-16 shrink-0 overflow-hidden rounded-xl bg-black ring-1 ring-white/15">
+                  <button
+                    type="button"
+                    disabled={!c.img}
+                    onClick={() => {
+                      if (!c.img) return;
+                      setFullViewZoom(1);
+                      setFullView({ src: c.img, title: `${c.id} · ${c.name}`, fromComposer: false });
+                    }}
+                    title={c.img ? 'Click to inspect full card' : undefined}
+                    className={`relative aspect-[63/88] w-16 shrink-0 overflow-hidden rounded-xl bg-black ring-1 ring-white/15 ${
+                      c.img ? 'cursor-zoom-in transition hover:ring-fuchsia-400/60' : ''
+                    }`}
+                  >
                     {c.img && <img src={c.img} alt={c.name} className="h-full w-full object-cover" />}
                     <span className="absolute left-1 top-1 rounded bg-fuchsia-500/95 px-1 py-0.5 text-[8px] font-black uppercase text-white">
                       Leak
                     </span>
-                  </div>
+                  </button>
                   <div className="flex min-w-0 flex-1 flex-col justify-between gap-1.5">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1">
@@ -886,6 +981,89 @@ export default function LeakedCardsSection({ baseCards = [], leakedCards = [], l
           </ul>
         )}
       </section>
+
+      {/* ---- Full Card Reference Lightbox ---- */}
+      {fullView && (
+        <div
+          role="dialog"
+          aria-label={fullView.title}
+          onClick={() => setFullView(null)}
+          className="fixed inset-0 z-50 flex flex-col bg-black/90 p-3 sm:p-5 backdrop-blur-md animate-fade-in"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="mx-auto flex w-full max-w-4xl flex-wrap items-center justify-between gap-2 pb-3"
+          >
+            <div className="min-w-0">
+              <p className="truncate text-sm font-black text-white">{fullView.title}</p>
+              <p className="text-[11px] text-zinc-400">Click image to cycle zoom · Press Esc or click outside to close</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center rounded-xl bg-ink-900 p-1 ring-1 ring-white/15">
+                {[1, 1.5, 2].map((z) => (
+                  <button
+                    key={z}
+                    type="button"
+                    onClick={() => setFullViewZoom(z)}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-black transition ${
+                      fullViewZoom === z ? 'bg-fuchsia-500 text-white' : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    {z}×
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setFullViewZoom((z) => (z >= 2 ? 1 : z === 1 ? 1.5 : 2))}
+                aria-label={fullViewZoom >= 2 ? 'Zoom out' : 'Zoom in'}
+                className="grid h-8 w-8 place-items-center rounded-xl bg-ink-900 text-zinc-200 ring-1 ring-white/15 hover:bg-ink-800"
+              >
+                {fullViewZoom >= 2 ? <ZoomOut className="h-4 w-4" /> : <ZoomIn className="h-4 w-4" />}
+              </button>
+              {fullView.fromComposer && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLargePreview(true);
+                    setFullView(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-ink-900 px-3 py-1.5 text-xs font-black text-fuchsia-200 ring-1 ring-fuchsia-400/35 hover:bg-ink-800"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                  Pin large next to form
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setFullView(null)}
+                aria-label="Close full view"
+                className="inline-flex items-center gap-1 rounded-xl bg-white px-3 py-1.5 text-xs font-black text-ink-950 hover:bg-zinc-200"
+              >
+                <X className="h-3.5 w-3.5" /> Close
+              </button>
+            </div>
+          </div>
+
+          <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto">
+            <img
+              src={fullView.src}
+              alt={fullView.title}
+              onClick={(e) => {
+                e.stopPropagation();
+                setFullViewZoom((z) => (z === 1 ? 1.5 : z === 1.5 ? 2 : 1));
+              }}
+              style={{
+                maxHeight: fullViewZoom === 1 ? '82vh' : 'none',
+                width: fullViewZoom === 1 ? 'auto' : `${Math.round(460 * fullViewZoom)}px`
+              }}
+              className={`max-w-full rounded-2xl object-contain shadow-2xl shadow-black ring-1 ring-white/20 transition-all ${
+                fullViewZoom >= 2 ? 'cursor-zoom-out' : 'cursor-zoom-in'
+              }`}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
