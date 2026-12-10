@@ -730,6 +730,7 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
           leaderArt={leaderArt}
           cards={cards}
           stats={stats}
+          deckValueLabel={deckPricing.totalCost > 0 ? formatPrice(deckPricing.totalCost) : ''}
           cardOpen={Boolean(info)}
           onInspectCard={setInfo}
           onClose={() => setSheet(null)}

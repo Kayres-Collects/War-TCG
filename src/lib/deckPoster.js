@@ -1,6 +1,7 @@
-// Renders a crisp high-resolution shareable PNG deck poster on an offscreen HTML5 canvas
-// matching the Deck View screen (Leader + Title + QR code, 6-column card grid with ×N badges,
-// Cost Curve, Color breakdown, Types & Counter breakdown, and War TCG footer).
+// Renders a signature War TCG high-resolution shareable PNG deck poster on an offscreen HTML5 canvas.
+// Matches the player's active War TCG theme (accent palette + matching theme logo), includes builder
+// avatar & username, War TCG themed ×N badges, Bento analytics cards (Cost Curve, Card & Color Split,
+// Counter Power), optional scannable QR code, and estimated deck value.
 
 import { proxyUrl, thumbUrl } from './images';
 
@@ -55,7 +56,7 @@ function drawCoverImage(ctx, img, x, y, w, h, r) {
   ctx.save();
   roundRectPath(ctx, x, y, w, h, r);
   ctx.clip();
-  ctx.fillStyle = '#090d16';
+  ctx.fillStyle = '#09090b';
   ctx.fillRect(x, y, w, h);
   if (img) {
     const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
@@ -66,27 +67,22 @@ function drawCoverImage(ctx, img, x, y, w, h, r) {
   ctx.restore();
 }
 
-function drawCompassWatermark(ctx, cx, cy, radius) {
+function drawTacticalGrid(ctx, W, H, accentMid) {
   ctx.save();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.045)';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.arc(cx, cy, radius * 0.84, 0, Math.PI * 2);
-  ctx.stroke();
-
-  for (let i = 0; i < 16; i++) {
-    const a = (i * Math.PI) / 8;
-    const inner = i % 4 === 0 ? radius * 0.62 : radius * 0.78;
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
-    ctx.lineTo(cx + Math.cos(a) * radius * 0.96, cy + Math.sin(a) * radius * 0.96);
-    ctx.stroke();
+  // Subtle technical dot-grid across top banner area
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.04)';
+  for (let y = 24; y < 380; y += 28) {
+    for (let x = 24; x < W; x += 28) {
+      ctx.fillRect(x, y, 2, 2);
+    }
   }
+  // Crisp War TCG top accent bar
+  const barGrad = ctx.createLinearGradient(0, 0, W, 0);
+  barGrad.addColorStop(0, accentMid);
+  barGrad.addColorStop(0.55, `${accentMid}aa`);
+  barGrad.addColorStop(1, 'rgba(255,255,255,0.06)');
+  ctx.fillStyle = barGrad;
+  ctx.fillRect(0, 0, W, 6);
   ctx.restore();
 }
 
@@ -103,32 +99,43 @@ export async function renderDeckPosterBlob({
   counters,
   setTag,
   hasLeaked,
+  deckValueLabel,
+  builderName,
+  builderPhoto,
+  theme,
   qrDataUrl,
   shareCode,
   logoSrc,
   siteLabel
 }) {
+  const accentLight = theme?.swatches?.[0] || '#ff4d4d';
+  const accentMid = theme?.swatches?.[1] || '#ef2b2d';
+  const accentDark = theme?.swatches?.[2] || '#9b0f16';
+  const surfaceBg = theme?.surface || '#111113';
+  const baseBg = theme?.metaColor || '#09090b';
+
   const W = 1440;
-  const PAD = 68;
+  const PAD = 56;
   const COLS = 6;
-  const GAP = 20;
-  const cardW = Math.floor((W - PAD * 2 - GAP * (COLS - 1)) / COLS);
+  const GAP = 18;
+  const trayPad = 24;
+  const cardW = Math.floor((W - PAD * 2 - trayPad * 2 - GAP * (COLS - 1)) / COLS);
   const cardH = Math.round((cardW * 88) / 63);
   const rows = Math.max(1, Math.ceil(entries.length / COLS));
 
-  const headerH = 290;
-  const gridTop = PAD + headerH + 34;
-  const gridH = rows * cardH + Math.max(0, rows - 1) * GAP;
-  const statsTop = gridTop + gridH + 46;
-  const statsH = 195;
-  const footerH = 74;
-  const H = statsTop + statsH + footerH + 36;
+  const headerH = 296;
+  const trayTop = PAD + headerH + 28;
+  const trayH = trayPad * 2 + rows * cardH + Math.max(0, rows - 1) * GAP;
+  const bentoTop = trayTop + trayH + 28;
+  const bentoH = 212;
+  const footerH = 60;
+  const H = bentoTop + bentoH + footerH + 20;
 
-  // Load all card art, leader art, QR code, and logo in parallel.
-  const [leaderImg, qrImg, logoImg, ...cardImgs] = await Promise.all([
+  const [leaderImg, qrImg, logoImg, avatarImg, ...cardImgs] = await Promise.all([
     loadCardBitmap(leaderShown || leader),
     loadImg(qrDataUrl),
     loadImg(logoSrc),
+    loadImg(builderPhoto),
     ...entries.map((e) => loadCardBitmap(e.card))
   ]);
 
@@ -137,35 +144,60 @@ export async function renderDeckPosterBlob({
   canvas.height = H;
   const ctx = canvas.getContext('2d');
 
-  // Deep obsidian-navy background with subtle top-left leader glow
-  const bgGrad = ctx.createLinearGradient(0, 0, W, H);
-  bgGrad.addColorStop(0, '#0f1626');
-  bgGrad.addColorStop(0.45, '#0b101b');
-  bgGrad.addColorStop(1, '#080c15');
+  // War TCG obsidian canvas with active theme ambient glow
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+  bgGrad.addColorStop(0, surfaceBg);
+  bgGrad.addColorStop(0.35, baseBg);
+  bgGrad.addColorStop(1, '#060608');
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, W, H);
 
-  const primaryHex = COLOR_HEX[leader?.colors?.[0]] || '#dc2626';
-  const glow = ctx.createRadialGradient(220, 180, 20, 220, 180, 560);
-  glow.addColorStop(0, `${primaryHex}2b`);
-  glow.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = glow;
+  const glow1 = ctx.createRadialGradient(180, 160, 20, 180, 160, 560);
+  glow1.addColorStop(0, `${accentMid}33`);
+  glow1.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow1;
   ctx.fillRect(0, 0, W, H);
 
-  // Faint compass rose watermark in bottom-right
-  drawCompassWatermark(ctx, W - 150, H - 150, 290);
+  const glow2 = ctx.createRadialGradient(W - 220, H - 200, 10, W - 220, H - 200, 480);
+  glow2.addColorStop(0, `${accentDark}28`);
+  glow2.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow2;
+  ctx.fillRect(0, 0, W, H);
 
-  // ---- Header: Leader Card + Title + Pills + QR Code ----
-  const leadW = 198;
-  const leadH = Math.round((leadW * 88) / 63);
-  const leadX = PAD;
-  const leadY = PAD;
+  drawTacticalGrid(ctx, W, H, accentMid);
+
+  // ---- Header Card (War TCG glass hero banner) ----
+  roundRectPath(ctx, PAD, PAD, W - PAD * 2, headerH, 28);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.032)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Framed Leader Card on the left
+  const leadH = headerH - 36;
+  const leadW = Math.round((leadH * 63) / 88);
+  const leadX = PAD + 20;
+  const leadY = PAD + 18;
 
   drawCoverImage(ctx, leaderImg, leadX, leadY, leadW, leadH, 16);
-  ctx.strokeStyle = 'rgba(234, 198, 122, 0.55)';
-  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = `${accentLight}99`;
+  ctx.lineWidth = 3;
   roundRectPath(ctx, leadX, leadY, leadW, leadH, 16);
   ctx.stroke();
+
+  // LEADER tag at bottom-center of leader card
+  roundRectPath(ctx, leadX + 12, leadY + leadH - 32, 78, 22, 7);
+  ctx.fillStyle = 'rgba(9, 9, 11, 0.88)';
+  ctx.fill();
+  ctx.strokeStyle = `${accentLight}99`;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = accentLight;
+  ctx.font = '900 11px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('LEADER', leadX + 51, leadY + leadH - 21);
 
   if (leaderShown?.isLeaked) {
     roundRectPath(ctx, leadX + 10, leadY + 10, 74, 24, 7);
@@ -173,113 +205,193 @@ export async function renderDeckPosterBlob({
     ctx.fill();
     ctx.fillStyle = '#ffffff';
     ctx.font = '900 12px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
     ctx.fillText('LEAKED', leadX + 47, leadY + 22);
   }
 
-  // Center title block
-  const infoX = leadX + leadW + 36;
-  const qrSize = 184;
-  const qrX = W - PAD - qrSize;
-  const maxTitleW = qrImg ? qrX - infoX - 36 : W - PAD - infoX;
+  // Right QR card inside hero banner
+  const qrCardW = qrImg ? 204 : 0;
+  const qrCardX = W - PAD - 20 - qrCardW;
+  const infoX = leadX + leadW + 34;
+  const maxTitleW = qrImg ? qrCardX - infoX - 28 : W - PAD - 24 - infoX;
 
+  // Top brand badge: Theme Logo + WAR TCG DECK SHEET
+  let brandCursor = infoX;
+  if (logoImg) {
+    ctx.drawImage(logoImg, brandCursor, leadY + 4, 34, 34);
+    brandCursor += 44;
+  }
   ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = '#d4b26a';
-  ctx.fillRect(infoX, leadY + 26, 26, 2);
-  ctx.fillStyle = '#cbd5e1';
-  ctx.font = '700 16px system-ui, -apple-system, sans-serif';
-  ctx.fillText('WAR TCG  ·  ONE PIECE CARD GAME', infoX + 36, leadY + 32);
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 20px system-ui, -apple-system, sans-serif';
+  ctx.fillText('WAR', brandCursor, leadY + 21);
+  const warW = ctx.measureText('WAR').width;
+  ctx.fillStyle = accentLight;
+  ctx.fillText(' TCG', brandCursor + warW, leadY + 21);
+  const tcgW = ctx.measureText(' TCG').width;
+  ctx.fillStyle = '#71717a';
+  ctx.font = '800 14px system-ui, -apple-system, sans-serif';
+  ctx.fillText('  ·  DECK SHEET', brandCursor + warW + tcgW, leadY + 21);
 
-  // Deck / Leader title
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = '800 54px Georgia, "Times New Roman", serif';
+  // Big bold modern sans-serif deck title
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 50px system-ui, -apple-system, sans-serif';
   const displayTitle = name?.trim() || leader?.name || 'War TCG Deck';
   ctx.fillText(displayTitle, infoX, leadY + 102, maxTitleW);
 
-  // Leader subtitle (if deck has a custom name different from leader name)
-  let metaY = leadY + 144;
-  if (leader?.name && displayTitle.toLowerCase() !== leader.name.toLowerCase()) {
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '600 20px system-ui, -apple-system, sans-serif';
-    ctx.fillText(`${leader.name} (${leader.baseId})`, infoX, metaY, maxTitleW);
-    metaY += 34;
+  // Leader line + Builder credit
+  let subY = leadY + 138;
+  ctx.fillStyle = '#a1a1aa';
+  ctx.font = '700 20px system-ui, -apple-system, sans-serif';
+  const leaderLine = leader ? `${leader.name}  ·  ${leader.baseId}` : '';
+  if (leaderLine) {
+    ctx.fillText(leaderLine, infoX, subY, maxTitleW);
+    subY += 38;
   }
 
-  // Color dots + card count
-  let dotX = infoX + 8;
-  for (const col of leader?.colors || []) {
-    ctx.beginPath();
-    ctx.arc(dotX, metaY - 6, 8, 0, Math.PI * 2);
-    ctx.fillStyle = COLOR_HEX[col] || '#94a3b8';
+  // Builder avatar + username chip
+  if (builderName) {
+    const chipH = 34;
+    ctx.font = '700 15px system-ui, -apple-system, sans-serif';
+    const labelText = `Built by ${builderName}`;
+    const chipW = Math.ceil(ctx.measureText(labelText).width) + (avatarImg ? 50 : 28);
+    roundRectPath(ctx, infoX, subY - 24, chipW, chipH, 17);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
     ctx.fill();
-    dotX += 22;
-  }
-  ctx.fillStyle = '#cbd5e1';
-  ctx.font = '600 22px system-ui, -apple-system, sans-serif';
-  ctx.fillText(`${total} cards`, dotX + 6, metaY);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
 
-  // Gold-outlined metadata pills (Standard, Set tag, Leaked)
-  const pills = [];
-  pills.push({ text: 'Standard', stroke: 'rgba(234, 198, 122, 0.5)', fill: 'rgba(234, 198, 122, 0.08)', color: '#f3d58d' });
+    if (avatarImg) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(infoX + 18, subY - 7, 12, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(avatarImg, infoX + 6, subY - 19, 24, 24);
+      ctx.restore();
+    }
+    ctx.fillStyle = '#e4e4e7';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(labelText, infoX + (avatarImg ? 38 : 14), subY - 7);
+    subY += 30;
+  }
+
+  // Bottom stat chips in hero header
+  const chips = [
+    { text: `${total} / 50 Cards`, bg: `${accentMid}2a`, stroke: `${accentLight}88`, color: '#ffffff' }
+  ];
+  if (leader?.colors?.length) {
+    chips.push({
+      text: leader.colors.join(' / '),
+      bg: 'rgba(255,255,255,0.06)',
+      stroke: 'rgba(255,255,255,0.14)',
+      color: '#e4e4e7',
+      dots: leader.colors
+    });
+  }
   if (setTag) {
-    pills.push({ text: setTag, stroke: 'rgba(234, 198, 122, 0.5)', fill: 'rgba(234, 198, 122, 0.08)', color: '#f3d58d' });
+    chips.push({ text: setTag, bg: 'rgba(255,255,255,0.06)', stroke: 'rgba(255,255,255,0.14)', color: '#e4e4e7' });
+  }
+  if (deckValueLabel) {
+    chips.push({
+      text: deckValueLabel,
+      bg: 'rgba(16, 185, 129, 0.14)',
+      stroke: 'rgba(52, 211, 153, 0.4)',
+      color: '#6ee7b7'
+    });
   }
   if (hasLeaked) {
-    pills.push({ text: 'Includes Leaked', stroke: 'rgba(232, 121, 249, 0.6)', fill: 'rgba(217, 70, 239, 0.18)', color: '#f5d0fe' });
-  }
-  let pillX = infoX;
-  const pillY = metaY + 24;
-  ctx.font = '700 17px system-ui, -apple-system, sans-serif';
-  for (const p of pills) {
-    const pw = Math.ceil(ctx.measureText(p.text).width) + 32;
-    const ph = 36;
-    roundRectPath(ctx, pillX, pillY, pw, ph, 18);
-    ctx.fillStyle = p.fill;
-    ctx.fill();
-    ctx.strokeStyle = p.stroke;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.fillStyle = p.color;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(p.text, pillX + pw / 2, pillY + ph / 2 + 1);
-    pillX += pw + 12;
+    chips.push({
+      text: 'Includes Leaked',
+      bg: 'rgba(217, 70, 239, 0.18)',
+      stroke: 'rgba(232, 121, 249, 0.5)',
+      color: '#f5d0fe'
+    });
   }
 
-  // Right QR card
-  if (qrImg) {
-    roundRectPath(ctx, qrX, leadY, qrSize, qrSize, 18);
-    ctx.fillStyle = '#fffdf7';
+  let chipX = infoX;
+  const chipY = leadY + leadH - 38;
+  ctx.font = '800 15px system-ui, -apple-system, sans-serif';
+  for (const ch of chips) {
+    const dotSpace = ch.dots ? ch.dots.length * 14 + 6 : 0;
+    const cw = Math.ceil(ctx.measureText(ch.text).width) + 28 + dotSpace;
+    const chH = 34;
+    if (chipX + cw > infoX + maxTitleW) break;
+    roundRectPath(ctx, chipX, chipY, cw, chH, 11);
+    ctx.fillStyle = ch.bg;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(234, 198, 122, 0.65)';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = ch.stroke;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
-    ctx.drawImage(qrImg, qrX + 12, leadY + 12, qrSize - 24, qrSize - 24);
+
+    let tx = chipX + 14;
+    if (ch.dots) {
+      for (const col of ch.dots) {
+        ctx.beginPath();
+        ctx.arc(tx + 4, chipY + chH / 2, 5, 0, Math.PI * 2);
+        ctx.fillStyle = COLOR_HEX[col] || '#94a3b8';
+        ctx.fill();
+        tx += 14;
+      }
+      tx += 4;
+    }
+    ctx.fillStyle = ch.color;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(ch.text, tx, chipY + chH / 2 + 1);
+    chipX += cw + 10;
+  }
+
+  // Right QR panel
+  if (qrImg) {
+    const qrY = leadY + 6;
+    const qrPanelH = leadH - 12;
+    roundRectPath(ctx, qrCardX, qrY, qrCardW, qrPanelH, 20);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+    ctx.fill();
+    ctx.strokeStyle = `${accentMid}55`;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    const qrBox = 160;
+    const qbx = qrCardX + (qrCardW - qrBox) / 2;
+    const qby = qrY + 16;
+    roundRectPath(ctx, qbx, qby, qrBox, qrBox, 14);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.drawImage(qrImg, qbx + 10, qby + 10, qrBox - 20, qrBox - 20);
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '600 15px system-ui, -apple-system, sans-serif';
-    ctx.fillText('Scan to open this deck', qrX + qrSize / 2, leadY + qrSize + 26);
+    ctx.fillStyle = '#a1a1aa';
+    ctx.font = '700 13px system-ui, -apple-system, sans-serif';
+    ctx.fillText('SCAN IN WAR TCG', qrCardX + qrCardW / 2, qby + qrBox + 26);
     if (shareCode) {
-      ctx.fillStyle = '#e2e8f0';
-      ctx.font = '800 16px ui-monospace, SFMono-Regular, monospace';
-      ctx.fillText(shareCode, qrX + qrSize / 2, leadY + qrSize + 48);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 18px ui-monospace, SFMono-Regular, monospace';
+      ctx.fillText(shareCode, qrCardX + qrCardW / 2, qby + qrBox + 50);
     }
   }
 
-  // ---- Card Grid (6 columns) ----
+  // ---- Card Grid Tray ----
+  roundRectPath(ctx, PAD, trayTop, W - PAD * 2, trayH, 26);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.025)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
   entries.forEach((e, idx) => {
     const col = idx % COLS;
     const row = Math.floor(idx / COLS);
-    const x = PAD + col * (cardW + GAP);
-    const y = gridTop + row * (cardH + GAP);
+    const x = PAD + trayPad + col * (cardW + GAP);
+    const y = trayTop + trayPad + row * (cardH + GAP);
 
     drawCoverImage(ctx, cardImgs[idx], x, y, cardW, cardH, 14);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 1.8;
     roundRectPath(ctx, x, y, cardW, cardH, 14);
     ctx.stroke();
 
@@ -294,166 +406,215 @@ export async function renderDeckPosterBlob({
       ctx.fillText('LEAKED', x + 41, y + 19);
     }
 
-    // Bottom-right circular ×N quantity badge (iconic black circle + gold ring)
-    const badgeR = 26;
-    const bx = x + cardW - badgeR - 8;
-    const by = y + cardH - badgeR - 8;
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(bx, by, badgeR, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(10, 14, 24, 0.92)';
+    // War TCG themed angled/pill quantity badge in bottom-right corner
+    const bw = 54;
+    const bh = 34;
+    const bx = x + cardW - bw - 8;
+    const by = y + cardH - bh - 8;
+    const bGrad = ctx.createLinearGradient(bx, by, bx, by + bh);
+    bGrad.addColorStop(0, accentLight);
+    bGrad.addColorStop(1, accentDark);
+    roundRectPath(ctx, bx, by, bw, bh, 10);
+    ctx.fillStyle = bGrad;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(234, 198, 122, 0.85)';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(9, 9, 11, 0.92)';
+    ctx.lineWidth = 3;
     ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 22px system-ui, -apple-system, sans-serif';
+
+    ctx.fillStyle = theme?.id === 'gold' ? '#09090b' : '#ffffff';
+    ctx.font = '900 20px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`×${e.qty}`, bx, by + 1);
-    ctx.restore();
+    ctx.fillText(`×${e.qty}`, bx + bw / 2, by + bh / 2 + 1);
   });
 
-  // ---- Bottom Analytics Row (Cost Curve | Colors | Types & Counter) ----
-  const col1X = PAD;
-  const col1W = 490;
-  const col2X = col1X + col1W + 64;
-  const col2W = 340;
-  const col3X = col2X + col2W + 64;
+  // ---- Bottom War TCG Bento Analytics Row (3 distinct glass cards) ----
+  const bGap = 20;
+  const b1W = 560;
+  const b2W = 390;
+  const b3W = W - PAD * 2 - b1W - b2W - bGap * 2;
+  const b1X = PAD;
+  const b2X = b1X + b1W + bGap;
+  const b3X = b2X + b2W + bGap;
 
-  // 1) Cost Curve
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '700 15px system-ui, -apple-system, sans-serif';
-  ctx.fillText('COST CURVE', col1X, statsTop + 18);
-
-  ctx.textAlign = 'right';
-  ctx.fillStyle = '#cbd5e1';
-  ctx.font = '600 16px system-ui, -apple-system, sans-serif';
-  ctx.fillText(`Avg. ${avgCost.toFixed(1)}`, col1X + col1W, statsTop + 18);
-
-  const barBaseY = statsTop + 128;
-  const maxBarH = 74;
-  const maxCurve = Math.max(1, ...curve);
-  const slotW = col1W / 11;
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(col1X, barBaseY + 1);
-  ctx.lineTo(col1X + col1W, barBaseY + 1);
-  ctx.stroke();
-
-  curve.forEach((n, i) => {
-    const cx = col1X + i * slotW + slotW / 2;
-    const bw = Math.floor(slotW * 0.68);
-    if (n > 0) {
-      const bh = Math.max(8, Math.round((n / maxCurve) * maxBarH));
-      const grad = ctx.createLinearGradient(0, barBaseY - bh, 0, barBaseY);
-      grad.addColorStop(0, '#f3d58d');
-      grad.addColorStop(1, '#c89b4b');
-      roundRectPath(ctx, cx - bw / 2, barBaseY - bh, bw, bh, 5);
-      ctx.fillStyle = grad;
-      ctx.fill();
-
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#f8fafc';
-      ctx.font = '700 15px system-ui, -apple-system, sans-serif';
-      ctx.fillText(String(n), cx, barBaseY - bh - 8);
-    }
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#64748b';
-    ctx.font = '600 14px system-ui, -apple-system, sans-serif';
-    ctx.fillText(i === 10 ? '10+' : String(i), cx, barBaseY + 22);
-  });
-
-  // 2) Colors
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '700 15px system-ui, -apple-system, sans-serif';
-  ctx.fillText('COLORS', col2X, statsTop + 18);
-
-  let cy = statsTop + 56;
-  const maxColor = Math.max(1, ...colorCounts.map((c) => c.count));
-  for (const item of colorCounts) {
-    ctx.beginPath();
-    ctx.arc(col2X + 7, cy - 5, 6, 0, Math.PI * 2);
-    ctx.fillStyle = COLOR_HEX[item.color] || '#94a3b8';
+  const drawBentoBox = (bx, bw, title, badgeText) => {
+    roundRectPath(ctx, bx, bentoTop, bw, bentoH, 22);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.032)';
     ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
 
-    const trackX = col2X + 24;
-    const trackW = col2W - 70;
-    roundRectPath(ctx, trackX, cy - 10, trackW, 10, 5);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-    ctx.fill();
-
-    const fillW = Math.max(10, Math.round((item.count / maxColor) * trackW));
-    roundRectPath(ctx, trackX, cy - 10, fillW, 10, 5);
-    ctx.fillStyle = COLOR_HEX[item.color] || '#94a3b8';
-    ctx.fill();
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '700 16px system-ui, -apple-system, sans-serif';
-    ctx.fillText(String(item.count), col2X + col2W, cy);
-    cy += 34;
-  }
-
-  // 3) Types & Counter
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '700 15px system-ui, -apple-system, sans-serif';
-  ctx.fillText('TYPES  ·  COUNTER', col3X, statsTop + 18);
-
-  const statRows = [
-    [types.Character ?? 0, 'Character'],
-    [types.Event ?? 0, 'Event'],
-    [types.Stage ?? 0, 'Stage'],
-    null,
-    [counters.c1000, '+1000'],
-    [counters.c2000, '+2000'],
-    [counters.none, 'No counter']
-  ];
-  let sy = statsTop + 48;
-  for (const row of statRows) {
-    if (!row) {
-      sy += 12;
-      continue;
-    }
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = '800 17px system-ui, -apple-system, sans-serif';
-    ctx.fillText(String(row[0]), col3X + 34, sy);
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '500 17px system-ui, -apple-system, sans-serif';
-    ctx.fillText(row[1], col3X + 48, sy);
-    sy += 24;
-  }
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = '#a1a1aa';
+    ctx.font = '800 14px system-ui, -apple-system, sans-serif';
+    ctx.fillText(title, bx + 22, bentoTop + 34);
 
-  // ---- Footer Brand Strip ----
-  const footY = H - 56;
+    if (badgeText) {
+      ctx.font = '800 13px system-ui, -apple-system, sans-serif';
+      const tw = Math.ceil(ctx.measureText(badgeText).width) + 20;
+      roundRectPath(ctx, bx + bw - 22 - tw, bentoTop + 16, tw, 26, 8);
+      ctx.fillStyle = `${accentMid}26`;
+      ctx.fill();
+      ctx.strokeStyle = `${accentLight}66`;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = accentLight;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(badgeText, bx + bw - 22 - tw / 2, bentoTop + 29);
+    }
+  };
+
+  // Bento 1: Cost Curve in active War TCG theme gradient
+  drawBentoBox(b1X, b1W, 'COST CURVE', `AVG ${avgCost.toFixed(1)}`);
+  const barBaseY = bentoTop + 162;
+  const maxBarH = 82;
+  const maxCurve = Math.max(1, ...curve);
+  const innerW = b1W - 44;
+  const slotW = innerW / 11;
+
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(PAD, footY - 26);
-  ctx.lineTo(W - PAD, footY - 26);
+  ctx.moveTo(b1X + 22, barBaseY + 1);
+  ctx.lineTo(b1X + b1W - 22, barBaseY + 1);
   ctx.stroke();
 
-  if (logoImg) {
-    ctx.drawImage(logoImg, PAD, footY - 14, 38, 38);
+  curve.forEach((n, i) => {
+    const cx = b1X + 22 + i * slotW + slotW / 2;
+    const bw = Math.floor(slotW * 0.66);
+    if (n > 0) {
+      const bh = Math.max(8, Math.round((n / maxCurve) * maxBarH));
+      const g = ctx.createLinearGradient(0, barBaseY - bh, 0, barBaseY);
+      g.addColorStop(0, accentLight);
+      g.addColorStop(1, accentDark);
+      roundRectPath(ctx, cx - bw / 2, barBaseY - bh, bw, bh, 6);
+      ctx.fillStyle = g;
+      ctx.fill();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 14px system-ui, -apple-system, sans-serif';
+      ctx.fillText(String(n), cx, barBaseY - bh - 7);
+    }
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = '#71717a';
+    ctx.font = '700 13px system-ui, -apple-system, sans-serif';
+    ctx.fillText(i === 10 ? '10+' : String(i), cx, barBaseY + 22);
+  });
+
+  // Bento 2: Card Types (3 mini tiles) + Stacked Color Bar
+  drawBentoBox(b2X, b2W, 'CARD BREAKDOWN', null);
+  const typeTiles = [
+    ['Characters', types.Character ?? 0],
+    ['Events', types.Event ?? 0],
+    ['Stages', types.Stage ?? 0]
+  ];
+  const tileGap = 10;
+  const tileW = Math.floor((b2W - 44 - tileGap * 2) / 3);
+  typeTiles.forEach(([lbl, val], idx) => {
+    const tx = b2X + 22 + idx * (tileW + tileGap);
+    const ty = bentoTop + 52;
+    roundRectPath(ctx, tx, ty, tileW, 74, 14);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 28px system-ui, -apple-system, sans-serif';
+    ctx.fillText(String(val), tx + tileW / 2, ty + 42);
+    ctx.fillStyle = '#71717a';
+    ctx.font = '700 12px system-ui, -apple-system, sans-serif';
+    ctx.fillText(lbl, tx + tileW / 2, ty + 62);
+  });
+
+  // Stacked proportional color bar
+  const barX = b2X + 22;
+  const barY = bentoTop + 146;
+  const barW = b2W - 44;
+  const colorTotal = Math.max(1, colorCounts.reduce((s, c) => s + c.count, 0));
+  ctx.save();
+  roundRectPath(ctx, barX, barY, barW, 12, 6);
+  ctx.clip();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.fillRect(barX, barY, barW, 12);
+  let curX = barX;
+  for (const item of colorCounts) {
+    const segW = Math.round((item.count / colorTotal) * barW);
+    ctx.fillStyle = COLOR_HEX[item.color] || '#94a3b8';
+    ctx.fillRect(curX, barY, segW + 1, 12);
+    curX += segW;
   }
+  ctx.restore();
+
+  let legX = barX;
+  ctx.font = '700 13px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = '800 22px Georgia, "Times New Roman", serif';
-  ctx.fillText('WAR TCG', PAD + (logoImg ? 48 : 0), footY + 6);
+  for (const item of colorCounts) {
+    ctx.beginPath();
+    ctx.arc(legX + 5, barY + 28, 5, 0, Math.PI * 2);
+    ctx.fillStyle = COLOR_HEX[item.color] || '#94a3b8';
+    ctx.fill();
+    ctx.fillStyle = '#d4d4d8';
+    const text = `${item.color} ${item.count}`;
+    ctx.fillText(text, legX + 15, barY + 29);
+    legX += Math.ceil(ctx.measureText(text).width) + 28;
+  }
+
+  // Bento 3: Counter Power breakdown
+  const totalCounters = (counters.c1000 || 0) + (counters.c2000 || 0);
+  drawBentoBox(b3X, b3W, 'COUNTER POWER', `${totalCounters} TOTAL`);
+  const cRows = [
+    { label: '+2000 Counter', count: counters.c2000, hex: '#34d399' },
+    { label: '+1000 Counter', count: counters.c1000, hex: '#38bdf8' },
+    { label: 'No Counter', count: counters.none, hex: '#52525b' }
+  ];
+  let cy = bentoTop + 62;
+  const denom = Math.max(1, total);
+  for (const row of cRows) {
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = '#d4d4d8';
+    ctx.font = '700 14px system-ui, -apple-system, sans-serif';
+    ctx.fillText(row.label, b3X + 22, cy + 12);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 16px system-ui, -apple-system, sans-serif';
+    ctx.fillText(String(row.count), b3X + b3W - 22, cy + 12);
+
+    const trackW = b3W - 44;
+    roundRectPath(ctx, b3X + 22, cy + 20, trackW, 8, 4);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.fill();
+    if (row.count > 0) {
+      roundRectPath(ctx, b3X + 22, cy + 20, Math.max(8, Math.round((row.count / denom) * trackW)), 8, 4);
+      ctx.fillStyle = row.hex;
+      ctx.fill();
+    }
+    cy += 46;
+  }
+
+  // ---- Minimal Footer Strip ----
+  const footY = H - 28;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#71717a';
+  ctx.font = '700 14px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`Theme: ${theme?.name || 'War TCG'}`, PAD, footY);
 
   ctx.textAlign = 'right';
-  ctx.fillStyle = '#64748b';
-  ctx.font = '600 17px system-ui, -apple-system, sans-serif';
-  ctx.fillText(siteLabel || 'War TCG', W - PAD, footY + 6);
+  ctx.fillStyle = '#71717a';
+  ctx.font = '700 14px system-ui, -apple-system, sans-serif';
+  ctx.fillText(siteLabel || 'War TCG', W - PAD, footY);
 
   return new Promise((resolve, reject) => {
     canvas.toBlob(

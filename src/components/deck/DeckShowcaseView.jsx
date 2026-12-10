@@ -14,6 +14,7 @@ import { useBackClose } from '../../hooks/useBackClose';
 import { createDeckShare, deckShareLink } from '../../lib/deckShare';
 import { renderDeckPosterBlob } from '../../lib/deckPoster';
 import { useTheme } from '../../lib/themes';
+import Avatar from '../auth/Avatar';
 import CardImage from '../CardImage';
 
 const COLOR_DOT = {
@@ -32,15 +33,6 @@ const COLOR_BAR = {
   Purple: 'bg-purple-500',
   Black: 'bg-zinc-500',
   Yellow: 'bg-amber-400'
-};
-
-const COLOR_GLOW = {
-  Red: 'rgba(239, 68, 68, 0.22)',
-  Green: 'rgba(16, 185, 129, 0.20)',
-  Blue: 'rgba(56, 189, 248, 0.22)',
-  Purple: 'rgba(168, 85, 247, 0.22)',
-  Black: 'rgba(148, 163, 184, 0.16)',
-  Yellow: 'rgba(251, 191, 36, 0.20)'
 };
 
 const CATEGORY_ORDER = { Character: 0, Event: 1, Stage: 2 };
@@ -79,13 +71,14 @@ export default function DeckShowcaseView({
   leaderArt,
   cards,
   stats,
+  deckValueLabel = '',
   cardOpen = false,
   onInspectCard,
   onClose
 }) {
   useBackClose(onClose);
   const { user, profile } = useAuth();
-  const { logoSrc } = useTheme();
+  const { theme, logoSrc } = useTheme();
 
   const [showQr, setShowQr] = useState(true);
   const [share, setShare] = useState(null); // { code, expiresAt }
@@ -106,7 +99,7 @@ export default function DeckShowcaseView({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose, cardOpen]);
 
-  // Generate a live 24h share code once so the poster QR code actually opens & imports the deck in War TCG.
+  // Generate a live 24h share code once so scanning the QR opens & copies the deck in War TCG.
   useEffect(() => {
     if (!showQr || shareStarted.current || !user?.uid || !profile?.username || !leader?.id) return;
     shareStarted.current = true;
@@ -132,7 +125,7 @@ export default function DeckShowcaseView({
     [showQr, link]
   );
 
-  // Sort deck entries like a classic showcase poster: Characters -> Events -> Stages, cost ascending, then ID.
+  // Sort deck entries: Characters -> Events -> Stages, cost ascending, then ID.
   const sortedEntries = useMemo(
     () =>
       [...stats.entries].sort((a, b) => {
@@ -147,7 +140,6 @@ export default function DeckShowcaseView({
     [stats.entries]
   );
 
-  // Detailed analytics: Average cost, color distribution, +1000 / +2000 / No counter, highest set tag, leaked check.
   const analytics = useMemo(() => {
     let costSum = 0;
     let costCount = 0;
@@ -182,7 +174,6 @@ export default function DeckShowcaseView({
       .sort((a, b) => b[1] - a[1])
       .map(([color, count]) => ({ color, count }));
 
-    // Fallback to leader colors if deck is empty
     if (!colorCounts.length && leader?.colors?.length) {
       for (const color of leader.colors) colorCounts.push({ color, count: 0 });
     }
@@ -191,16 +182,16 @@ export default function DeckShowcaseView({
       avgCost: costCount > 0 ? costSum / costCount : 0,
       counters: { c1000, c2000, none },
       colorCounts,
+      colorTotal: Math.max(1, colorCounts.reduce((s, c) => s + c.count, 0)),
       setTag: topSet,
       hasLeaked
     };
   }, [sortedEntries, leader, leaderShown]);
 
   const maxCurve = Math.max(1, ...stats.curve);
-  const maxColor = Math.max(1, ...analytics.colorCounts.map((c) => c.count));
-  const primaryGlow = COLOR_GLOW[leader?.colors?.[0]] || 'rgba(220, 38, 38, 0.2)';
+  const totalCounters = analytics.counters.c1000 + analytics.counters.c2000;
   const displayTitle = name?.trim() || leader?.name || 'War TCG Deck';
-  const showLeaderSubtitle = Boolean(leader?.name && displayTitle.toLowerCase() !== leader.name.toLowerCase());
+  const isGoldTheme = theme.id === 'gold';
   const siteLabel =
     typeof window !== 'undefined'
       ? `${window.location.host}${import.meta.env.BASE_URL.replace(/\/$/, '')}`
@@ -225,6 +216,10 @@ export default function DeckShowcaseView({
       counters: analytics.counters,
       setTag: analytics.setTag,
       hasLeaked: analytics.hasLeaked,
+      deckValueLabel,
+      builderName: profile?.username || '',
+      builderPhoto: profile?.photoURL || '',
+      theme,
       qrDataUrl: showQr ? qrDataUrl : '',
       shareCode: showQr ? share?.code || '' : '',
       logoSrc,
@@ -244,7 +239,7 @@ export default function DeckShowcaseView({
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
-      flash('Saved PNG poster!');
+      flash('Saved PNG deck sheet!');
     } catch (err) {
       flash(err?.message || 'Could not export image.');
     } finally {
@@ -266,7 +261,6 @@ export default function DeckShowcaseView({
         });
         return;
       }
-      // Fallback: share link if available, else download PNG
       if (navigator.share && link) {
         await navigator.share({ title: `${displayTitle} — War TCG Deck`, url: link });
         return;
@@ -291,9 +285,9 @@ export default function DeckShowcaseView({
     <div
       role="dialog"
       aria-label={`${displayTitle} deck view`}
-      className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-[#070a12] text-zinc-100 animate-fade-in"
+      className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-ink-950 text-zinc-100 animate-fade-in"
     >
-      {/* ---- Sticky Top Toolbar (kept outside the poster frame for clean screenshots) ---- */}
+      {/* ---- Sticky Top Action Toolbar ---- */}
       <header className="glass shrink-0 border-b border-white/[0.08] pt-[env(safe-area-inset-top)]">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:px-6">
           <button
@@ -310,10 +304,10 @@ export default function DeckShowcaseView({
               type="button"
               onClick={() => setShowQr((v) => !v)}
               aria-pressed={showQr}
-              title={showQr ? 'Hide QR code on poster' : 'Show QR code on poster'}
+              title={showQr ? 'Hide QR code' : 'Show QR code'}
               className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-bold ring-1 transition active:scale-95 ${
                 showQr
-                  ? 'bg-amber-400/15 text-amber-200 ring-amber-400/35'
+                  ? 'bg-blood-500/20 text-blood-300 ring-blood-500/40'
                   : 'bg-ink-850 text-zinc-400 ring-white/10 hover:text-white'
               }`}
             >
@@ -338,7 +332,7 @@ export default function DeckShowcaseView({
               onClick={handleDownloadPng}
               className="inline-flex items-center gap-1.5 rounded-xl bg-ink-850 px-3 py-1.5 text-xs font-black text-white ring-1 ring-white/15 transition hover:bg-ink-800 active:scale-95 disabled:opacity-50"
             >
-              {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5 text-amber-300" />}
+              {exporting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5 text-blood-400" />}
               <span>{exporting ? 'Saving…' : 'Save PNG'}</span>
             </button>
 
@@ -357,241 +351,289 @@ export default function DeckShowcaseView({
         </div>
       </header>
 
-      {/* ---- Scrollable Deck Showcase Poster ---- */}
+      {/* ---- Scrollable War TCG Deck Sheet ---- */}
       <div className="flex-1 overflow-y-auto overscroll-contain px-2.5 py-4 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-6">
         <article
-          className="relative mx-auto max-w-5xl overflow-hidden rounded-[28px] bg-gradient-to-b from-[#0f1626] via-[#0b101b] to-[#080c15] p-4 shadow-2xl shadow-black/80 ring-1 ring-white/10 sm:p-8 lg:p-10"
+          className="relative mx-auto max-w-5xl overflow-hidden rounded-[28px] bg-ink-950 shadow-2xl shadow-black/90 ring-1 ring-white/10"
           style={{
-            backgroundImage: `radial-gradient(circle at 14% 10%, ${primaryGlow}, transparent 46%)`
+            backgroundImage: `radial-gradient(circle at 12% 8%, color-mix(in srgb, var(--color-blood-500) 22%, transparent), transparent 45%), radial-gradient(circle at 90% 92%, color-mix(in srgb, var(--color-blood-700) 18%, transparent), transparent 45%)`
           }}
         >
-          {/* Subtle compass rose watermark in bottom-right */}
-          <svg
+          {/* Signature War TCG Top Accent Bar */}
+          <div className="h-1.5 w-full bg-gradient-to-r from-blood-400 via-blood-500 to-transparent" />
+
+          {/* Subtle tactical dot pattern across header */}
+          <div
             aria-hidden="true"
-            viewBox="0 0 240 240"
-            className="pointer-events-none absolute -bottom-16 -right-16 h-64 w-64 text-white/[0.04] sm:h-80 sm:w-80"
-            fill="none"
-            stroke="currentColor"
-          >
-            <circle cx="120" cy="120" r="108" strokeWidth="2.5" />
-            <circle cx="120" cy="120" r="90" strokeWidth="1.2" />
-            <circle cx="120" cy="120" r="46" strokeWidth="1" />
-            <path d="M120 8V232M8 120H232M40 40L200 200M200 40L40 200" strokeWidth="1.2" />
-          </svg>
+            className="pointer-events-none absolute inset-x-0 top-0 h-72 opacity-40"
+            style={{
+              backgroundImage: 'radial-gradient(rgba(255,255,255,0.09) 1px, transparent 1px)',
+              backgroundSize: '20px 20px',
+              maskImage: 'linear-gradient(to bottom, black 20%, transparent 100%)'
+            }}
+          />
 
-          {/* ---- Poster Header: Leader + Title + Pills + QR ---- */}
-          <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-4 sm:items-center sm:gap-6 min-w-0">
-              {/* Framed Leader Card */}
-              <button
-                type="button"
-                onClick={() => leaderShown && onInspectCard?.(leaderShown)}
-                aria-label={`Inspect leader ${leader?.name || ''}`}
-                className="group relative aspect-[63/88] w-24 shrink-0 overflow-hidden rounded-xl bg-black shadow-2xl shadow-black/70 ring-2 ring-[#eac67a]/55 transition hover:scale-[1.02] sm:w-32 lg:w-36"
-              >
-                {leaderShown && <CardImage card={leaderShown} priority className="absolute inset-0" />}
-                {leaderShown?.isLeaked && (
-                  <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-white/25">
-                    Leaked
-                  </span>
-                )}
-              </button>
-
-              {/* Title & Meta */}
-              <div className="min-w-0 space-y-2">
-                <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-400 sm:text-[11px]">
-                  <span className="h-[1.5px] w-4 bg-[#d4b26a]" />
-                  <span>War TCG · One Piece Card Game</span>
-                </div>
-
-                <h1 className="font-serif text-2xl font-black leading-tight tracking-tight text-white sm:text-4xl lg:text-[42px]">
-                  {displayTitle}
-                </h1>
-
-                {showLeaderSubtitle && (
-                  <p className="truncate text-xs font-semibold text-zinc-400 sm:text-sm">
-                    {leader.name} <span className="text-zinc-500">({leader.baseId})</span>
-                  </p>
-                )}
-
-                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-zinc-300 sm:text-sm">
-                  <span className="flex items-center gap-1">
-                    {(leader?.colors || []).map((c) => (
-                      <span key={c} className={`h-2.5 w-2.5 rounded-full ${COLOR_DOT[c]} ring-1 ring-white/20`} />
-                    ))}
-                  </span>
-                  <span className="tabular-nums">{stats.total} cards</span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                  <span className="rounded-full bg-[#eac67a]/10 px-3 py-0.5 text-[11px] font-bold text-[#f3d58d] ring-1 ring-[#eac67a]/45">
-                    Standard
-                  </span>
-                  {analytics.setTag && (
-                    <span className="rounded-full bg-[#eac67a]/10 px-3 py-0.5 text-[11px] font-bold text-[#f3d58d] ring-1 ring-[#eac67a]/45">
-                      {analytics.setTag}
+          <div className="relative space-y-5 p-3.5 sm:space-y-6 sm:p-6 lg:p-8">
+            {/* ---- War TCG Hero Header Card ---- */}
+            <div className="flex flex-col gap-4 rounded-3xl bg-white/[0.03] p-4 ring-1 ring-white/[0.08] backdrop-blur-sm sm:flex-row sm:items-center sm:justify-between sm:p-5">
+              <div className="flex items-start gap-3.5 sm:items-center sm:gap-5 min-w-0">
+                {/* Leader Card with War TCG Theme Frame */}
+                <button
+                  type="button"
+                  onClick={() => leaderShown && onInspectCard?.(leaderShown)}
+                  aria-label={`Inspect leader ${leader?.name || ''}`}
+                  className="group relative aspect-[63/88] w-24 shrink-0 overflow-hidden rounded-2xl bg-black shadow-2xl shadow-blood-600/20 ring-2 ring-blood-500/65 transition hover:scale-[1.02] sm:w-32 lg:w-36"
+                >
+                  {leaderShown && <CardImage card={leaderShown} priority className="absolute inset-0" />}
+                  {leaderShown?.isLeaked && (
+                    <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-white/25">
+                      Leaked
                     </span>
                   )}
-                  {analytics.hasLeaked && (
-                    <span className="rounded-full bg-fuchsia-500/20 px-3 py-0.5 text-[11px] font-bold text-fuchsia-200 ring-1 ring-fuchsia-400/45">
-                      Includes Leaked
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
+                  <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-md bg-ink-950/90 px-1.5 py-0.5 text-[8px] font-black uppercase tracking-widest text-blood-400 ring-1 ring-blood-500/50 backdrop-blur-sm">
+                    Leader
+                  </span>
+                </button>
 
-            {/* Scannable Share QR Card */}
-            {showQr && (qrDataUrl || shareLoading) && (
-              <div className="flex shrink-0 items-center gap-3 self-start rounded-2xl bg-white/[0.03] p-2.5 ring-1 ring-white/10 sm:flex-col sm:items-center sm:gap-1.5 sm:self-center sm:bg-transparent sm:p-0 sm:ring-0">
-                <div className="grid h-20 w-20 place-items-center overflow-hidden rounded-xl bg-[#fffdf7] p-1.5 shadow-xl shadow-black/50 ring-2 ring-[#eac67a]/55 sm:h-28 sm:w-28 sm:rounded-2xl sm:p-2 lg:h-32 lg:w-32">
-                  {qrDataUrl ? (
-                    <img src={qrDataUrl} alt={`Deck share QR ${share?.code}`} className="h-full w-full" />
-                  ) : (
-                    <Loader2 className="h-6 w-6 animate-spin text-zinc-500" />
-                  )}
-                </div>
-                <div className="text-left sm:text-center">
-                  <p className="text-[11px] font-semibold leading-tight text-zinc-400">
-                    Scan to open
-                    <span className="hidden sm:inline">
-                      <br />
-                    </span>{' '}
-                    this deck
-                  </p>
-                  {share?.code && (
-                    <p className="mt-0.5 font-mono text-xs font-black tracking-widest text-zinc-200">
-                      {share.code}
+                {/* Brand + Deck Title + Builder Credit + Stat Chips */}
+                <div className="min-w-0 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <img
+                      src={logoSrc}
+                      alt=""
+                      width={24}
+                      height={24}
+                      className="h-6 w-6 object-contain drop-shadow-[0_2px_8px_color-mix(in_srgb,var(--color-blood-500)_50%,transparent)]"
+                    />
+                    <span className="text-xs font-black tracking-tight text-white">
+                      WAR <span className="text-blood-400">TCG</span>
+                    </span>
+                    <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-500">
+                      · Deck Sheet
+                    </span>
+                  </div>
+
+                  <h1 className="text-xl font-black leading-tight tracking-tight text-white sm:text-3xl lg:text-4xl">
+                    {displayTitle}
+                  </h1>
+
+                  {leader && (
+                    <p className="truncate text-xs font-bold text-zinc-400 sm:text-sm">
+                      {leader.name} <span className="text-zinc-600">·</span>{' '}
+                      <span className="font-mono text-blood-400">{leader.baseId}</span>
                     </p>
                   )}
-                </div>
-              </div>
-            )}
-          </div>
 
-          {/* ---- Main Card Grid ---- */}
-          <div className="relative mt-6 sm:mt-8">
-            {sortedEntries.length === 0 ? (
-              <div className="rounded-2xl bg-white/[0.03] py-16 text-center text-sm text-zinc-500 ring-1 ring-white/10">
-                Add cards to your deck to preview them here.
-              </div>
-            ) : (
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3 md:grid-cols-5 lg:grid-cols-6 lg:gap-3.5">
-                {sortedEntries.map((e) => (
-                  <button
-                    key={e.id}
-                    type="button"
-                    onClick={() => e.card && onInspectCard?.(e.card)}
-                    aria-label={`${e.card?.name || e.id} ×${e.qty}`}
-                    className="group relative aspect-[63/88] overflow-hidden rounded-xl bg-black shadow-lg shadow-black/60 ring-1 ring-white/20 transition duration-200 hover:-translate-y-1 hover:ring-[#eac67a]/70 active:scale-[0.97]"
-                  >
-                    {e.card && <CardImage card={e.card} className="absolute inset-0" />}
-                    {e.card?.isLeaked && (
-                      <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[8px] sm:text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-white/25">
-                        Leaked
+                  {profile?.username && (
+                    <div className="inline-flex items-center gap-2 rounded-full bg-white/[0.05] py-1 pl-1 pr-3 ring-1 ring-white/10">
+                      <Avatar name={profile.username} photoURL={profile.photoURL} size="xs" />
+                      <span className="text-[11px] font-bold text-zinc-300">
+                        Built by <span className="text-white">{profile.username}</span>
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="rounded-lg bg-blood-500/20 px-2.5 py-1 text-[11px] font-black text-white ring-1 ring-blood-500/45 tabular-nums">
+                      {stats.total} / 50 Cards
+                    </span>
+                    {leader?.colors?.length > 0 && (
+                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/[0.05] px-2.5 py-1 text-[11px] font-bold text-zinc-200 ring-1 ring-white/10">
+                        <span className="flex items-center gap-1">
+                          {leader.colors.map((c) => (
+                            <span key={c} className={`h-2 w-2 rounded-full ${COLOR_DOT[c]}`} />
+                          ))}
+                        </span>
+                        {leader.colors.join(' / ')}
                       </span>
                     )}
-                    {/* Iconic circular ×N quantity pill */}
-                    <span className="pointer-events-none absolute bottom-1.5 right-1.5 grid h-7 w-7 place-items-center rounded-full bg-[#0a0e18]/90 text-xs font-black text-white shadow-lg ring-[1.5px] ring-[#eac67a]/80 backdrop-blur-sm sm:h-8 sm:w-8 sm:text-[13px]">
-                      ×{e.qty}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* ---- Bottom Analytics Row: Cost Curve | Colors | Types & Counter ---- */}
-          <div className="relative mt-7 grid gap-6 border-t border-white/[0.08] pt-6 sm:mt-9 md:grid-cols-[1.45fr_1fr_0.9fr] md:gap-8">
-            {/* 1) Cost Curve */}
-            <div>
-              <div className="mb-3 flex items-center justify-between text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-400">
-                <span>Cost Curve</span>
-                <span className="normal-case tracking-normal text-xs font-semibold text-zinc-300 tabular-nums">
-                  Avg. {analytics.avgCost.toFixed(1)}
-                </span>
-              </div>
-              <div className="flex h-24 items-end gap-1 border-b border-white/10 pb-1">
-                {stats.curve.map((n, i) => (
-                  <div key={i} className="flex flex-1 flex-col items-center justify-end gap-1">
-                    <span className="text-[10px] font-bold tabular-nums text-zinc-200">{n || ''}</span>
-                    <div
-                      className="w-full max-w-[26px] rounded-t-[4px] bg-gradient-to-b from-[#f3d58d] to-[#c89b4b] transition-all duration-300"
-                      style={{ height: `${n ? Math.max(6, (n / maxCurve) * 56) : 0}px` }}
-                    />
+                    {analytics.setTag && (
+                      <span className="rounded-lg bg-white/[0.05] px-2.5 py-1 font-mono text-[11px] font-bold text-zinc-200 ring-1 ring-white/10">
+                        {analytics.setTag}
+                      </span>
+                    )}
+                    {deckValueLabel && (
+                      <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-black text-emerald-300 ring-1 ring-emerald-500/35 tabular-nums">
+                        {deckValueLabel}
+                      </span>
+                    )}
+                    {analytics.hasLeaked && (
+                      <span className="rounded-lg bg-fuchsia-500/20 px-2.5 py-1 text-[11px] font-black text-fuchsia-200 ring-1 ring-fuchsia-400/45">
+                        Includes Leaked
+                      </span>
+                    )}
                   </div>
-                ))}
+                </div>
               </div>
-              <div className="mt-1.5 flex gap-1 text-center text-[10px] font-semibold text-zinc-500">
-                {stats.curve.map((_, i) => (
-                  <span key={i} className="flex-1 tabular-nums">
-                    {i === 10 ? '10+' : i}
-                  </span>
-                ))}
-              </div>
+
+              {/* Scannable War TCG QR Panel */}
+              {showQr && (qrDataUrl || shareLoading) && (
+                <div className="flex shrink-0 items-center gap-3 self-start rounded-2xl bg-black/45 p-2.5 ring-1 ring-blood-500/35 sm:flex-col sm:items-center sm:gap-2 sm:self-center sm:p-3">
+                  <div className="grid h-20 w-20 place-items-center overflow-hidden rounded-xl bg-white p-1.5 shadow-lg sm:h-28 sm:w-28 sm:p-2">
+                    {qrDataUrl ? (
+                      <img src={qrDataUrl} alt={`Deck share QR ${share?.code}`} className="h-full w-full" />
+                    ) : (
+                      <Loader2 className="h-6 w-6 animate-spin text-zinc-500" />
+                    )}
+                  </div>
+                  <div className="text-left sm:text-center">
+                    <p className="text-[10px] font-black uppercase tracking-[0.16em] text-zinc-400">
+                      Scan in War TCG
+                    </p>
+                    {share?.code && (
+                      <p className="mt-0.5 font-mono text-sm font-black tracking-widest text-white">
+                        {share.code}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
-            {/* 2) Colors */}
-            <div>
-              <p className="mb-3 text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-400">Colors</p>
-              <div className="space-y-2.5">
-                {analytics.colorCounts.map(({ color, count }) => (
-                  <div key={color} className="flex items-center gap-2.5">
-                    <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${COLOR_DOT[color]}`} title={color} />
-                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/[0.08]">
+            {/* ---- Framed Card Grid Tray ---- */}
+            <div className="rounded-3xl bg-white/[0.025] p-2.5 ring-1 ring-white/[0.07] sm:p-4">
+              {sortedEntries.length === 0 ? (
+                <div className="py-16 text-center text-sm text-zinc-500">
+                  Add cards to your deck to preview them here.
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3 md:grid-cols-5 lg:grid-cols-6 lg:gap-3">
+                  {sortedEntries.map((e) => (
+                    <button
+                      key={e.id}
+                      type="button"
+                      onClick={() => e.card && onInspectCard?.(e.card)}
+                      aria-label={`${e.card?.name || e.id} ×${e.qty}`}
+                      className="group relative aspect-[63/88] overflow-hidden rounded-xl bg-black shadow-lg shadow-black/60 ring-1 ring-white/15 transition duration-200 hover:-translate-y-1 hover:ring-blood-400/75 active:scale-[0.97]"
+                    >
+                      {e.card && <CardImage card={e.card} className="absolute inset-0" />}
+                      {e.card?.isLeaked && (
+                        <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[8px] sm:text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-white/25">
+                          Leaked
+                        </span>
+                      )}
+                      {/* Signature War TCG theme-colored pill badge */}
+                      <span
+                        className={`pointer-events-none absolute bottom-1.5 right-1.5 rounded-lg bg-gradient-to-b from-blood-400 to-blood-600 px-2 py-0.5 text-xs font-black shadow-lg ring-2 ring-ink-950 sm:px-2.5 sm:text-[13px] ${
+                          isGoldTheme ? 'text-ink-950' : 'text-white'
+                        }`}
+                      >
+                        ×{e.qty}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* ---- War TCG Bento Analytics Row ---- */}
+            <div className="grid gap-3 sm:gap-4 md:grid-cols-[1.4fr_1fr_0.95fr]">
+              {/* Bento 1: Cost Curve */}
+              <div className="rounded-2xl bg-white/[0.03] p-4 ring-1 ring-white/[0.08]">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-black uppercase tracking-[0.16em] text-zinc-400">Cost Curve</span>
+                  <span className="rounded-md bg-blood-500/15 px-2 py-0.5 text-[11px] font-black text-blood-300 ring-1 ring-blood-500/35 tabular-nums">
+                    AVG {analytics.avgCost.toFixed(1)}
+                  </span>
+                </div>
+                <div className="flex h-24 items-end gap-1 border-b border-white/[0.08] pb-1">
+                  {stats.curve.map((n, i) => (
+                    <div key={i} className="flex flex-1 flex-col items-center justify-end gap-1">
+                      <span className="text-[10px] font-extrabold tabular-nums text-white">{n || ''}</span>
                       <div
-                        className={`h-full rounded-full ${COLOR_BAR[color]} transition-all duration-300`}
-                        style={{ width: `${count ? Math.max(6, (count / maxColor) * 100) : 0}%` }}
+                        className="w-full max-w-[24px] rounded-t-md bg-gradient-to-b from-blood-400 to-blood-600 transition-all duration-300"
+                        style={{ height: `${n ? Math.max(6, (n / maxCurve) * 56) : 0}px` }}
                       />
                     </div>
-                    <span className="w-7 text-right text-xs font-bold tabular-nums text-zinc-200">{count}</span>
+                  ))}
+                </div>
+                <div className="mt-1.5 flex gap-1 text-center text-[10px] font-bold text-zinc-500">
+                  {stats.curve.map((_, i) => (
+                    <span key={i} className="flex-1 tabular-nums">
+                      {i === 10 ? '10+' : i}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {/* Bento 2: Card Breakdown & Stacked Color Split */}
+              <div className="flex flex-col justify-between gap-3 rounded-2xl bg-white/[0.03] p-4 ring-1 ring-white/[0.08]">
+                <span className="text-[11px] font-black uppercase tracking-[0.16em] text-zinc-400">
+                  Card Breakdown
+                </span>
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  {[
+                    ['Characters', stats.types.Character ?? 0],
+                    ['Events', stats.types.Event ?? 0],
+                    ['Stages', stats.types.Stage ?? 0]
+                  ].map(([label, n]) => (
+                    <div key={label} className="rounded-xl bg-black/35 py-2.5 ring-1 ring-white/[0.06]">
+                      <p className="text-xl font-black text-white tabular-nums">{n}</p>
+                      <p className="text-[10px] font-bold text-zinc-500">{label}</p>
+                    </div>
+                  ))}
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                    {analytics.colorCounts.map(({ color, count }) => (
+                      <div
+                        key={color}
+                        title={`${color}: ${count}`}
+                        className={`h-full ${COLOR_BAR[color]}`}
+                        style={{ width: `${(count / analytics.colorTotal) * 100}%` }}
+                      />
+                    ))}
                   </div>
-                ))}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-bold text-zinc-300">
+                    {analytics.colorCounts.map(({ color, count }) => (
+                      <span key={color} className="inline-flex items-center gap-1.5 tabular-nums">
+                        <span className={`h-2 w-2 rounded-full ${COLOR_DOT[color]}`} />
+                        {color} {count}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Bento 3: Counter Power */}
+              <div className="flex flex-col justify-between gap-3 rounded-2xl bg-white/[0.03] p-4 ring-1 ring-white/[0.08]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-black uppercase tracking-[0.16em] text-zinc-400">
+                    Counter Power
+                  </span>
+                  <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-black text-emerald-300 ring-1 ring-emerald-500/30 tabular-nums">
+                    {totalCounters} TOTAL
+                  </span>
+                </div>
+                <div className="space-y-2.5">
+                  {[
+                    { label: '+2000 Counter', count: analytics.counters.c2000, bar: 'bg-emerald-400' },
+                    { label: '+1000 Counter', count: analytics.counters.c1000, bar: 'bg-sky-400' },
+                    { label: 'No Counter', count: analytics.counters.none, bar: 'bg-zinc-600' }
+                  ].map((row) => (
+                    <div key={row.label} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-zinc-300">{row.label}</span>
+                        <span className="font-black text-white tabular-nums">{row.count}</span>
+                      </div>
+                      <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
+                        <div
+                          className={`h-full rounded-full ${row.bar}`}
+                          style={{ width: `${stats.total ? (row.count / stats.total) * 100 : 0}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
 
-            {/* 3) Types & Counter */}
-            <div>
-              <p className="mb-3 text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-400">
-                Types · Counter
-              </p>
-              <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs md:grid-cols-1">
-                <div className="space-y-1">
-                  {[
-                    [stats.types.Character ?? 0, 'Character'],
-                    [stats.types.Event ?? 0, 'Event'],
-                    [stats.types.Stage ?? 0, 'Stage']
-                  ].map(([n, label]) => (
-                    <p key={label} className="flex items-center gap-2">
-                      <span className="w-6 text-right font-black tabular-nums text-white">{n}</span>
-                      <span className="text-zinc-400">{label}</span>
-                    </p>
-                  ))}
-                </div>
-                <div className="space-y-1 md:mt-2.5">
-                  {[
-                    [analytics.counters.c1000, '+1000'],
-                    [analytics.counters.c2000, '+2000'],
-                    [analytics.counters.none, 'No counter']
-                  ].map(([n, label]) => (
-                    <p key={label} className="flex items-center gap-2">
-                      <span className="w-6 text-right font-black tabular-nums text-white">{n}</span>
-                      <span className="text-zinc-400">{label}</span>
-                    </p>
-                  ))}
-                </div>
-              </div>
-            </div>
+            {/* ---- Subtle Footer Strip ---- */}
+            <footer className="flex items-center justify-between gap-3 px-1 pt-1 text-[11px] font-bold text-zinc-500">
+              <span>Theme: {theme.name}</span>
+              <span className="truncate">{siteLabel}</span>
+            </footer>
           </div>
-
-          {/* ---- Footer Brand Strip ---- */}
-          <footer className="relative mt-7 flex items-center justify-between gap-3 border-t border-white/[0.08] pt-4">
-            <div className="flex items-center gap-2.5">
-              <img src={logoSrc} alt="" width={28} height={28} className="h-7 w-7 object-contain" />
-              <span className="font-serif text-sm font-black tracking-wide text-white">WAR TCG</span>
-            </div>
-            <span className="truncate text-[11px] font-semibold text-zinc-500">{siteLabel}</span>
-          </footer>
         </article>
       </div>
 
