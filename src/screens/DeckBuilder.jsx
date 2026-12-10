@@ -89,6 +89,11 @@ function PoolTile({ card, count, baseCount, full, onAdd, onRemove, onInfo }) {
         } ${(maxed || full) && !count ? 'opacity-40' : ''}`}
       >
         <CardImage card={card} className="absolute inset-0" />
+        {card.isLeaked && (
+          <span className="pointer-events-none absolute left-8 top-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-md backdrop-blur-sm ring-1 ring-white/25">
+            Leaked
+          </span>
+        )}
         {maxed && (
           <span className="absolute inset-x-0 bottom-0 bg-black/75 py-0.5 text-center text-[10px] font-black tracking-wider text-zinc-300">
             MAX
@@ -192,6 +197,11 @@ function DeckList({ stats, cards, index, ownedByBase, onSet, onInfo }) {
                               {e.card?.cost ?? '?'}
                             </span>
                             <span className="font-bold text-blood-400">{e.card?.baseId ?? e.id.split('_')[0]}</span>
+                            {e.card?.isLeaked && (
+                              <span className="rounded bg-fuchsia-500/20 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-fuchsia-200 ring-1 ring-fuchsia-400/40">
+                                Leaked
+                              </span>
+                            )}
                             {e.card?.isAlt && <Sparkles className="h-3 w-3 text-amber-300" />}
                             <span className={owned >= needForBase ? 'text-zinc-500' : 'text-amber-300'}>· own {owned}</span>
                           </span>
@@ -508,6 +518,11 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
             <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
               {leader?.colors.map((c) => <span key={c} className={`h-2 w-2 rounded-full ${COLOR_DOT[c]}`} />)}
               <span className="truncate">{leader?.name}</span>
+              {leaderShown?.isLeaked && (
+                <span className="shrink-0 rounded bg-fuchsia-500/20 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-fuchsia-200 ring-1 ring-fuchsia-400/40">
+                  Leaked
+                </span>
+              )}
               <span className="flex items-center gap-0.5">
                 ·
                 {saveState === 'saving' && <Loader2 className="h-3 w-3 animate-spin" />}

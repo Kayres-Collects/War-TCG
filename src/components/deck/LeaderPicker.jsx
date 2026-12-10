@@ -143,6 +143,15 @@ export default function LeaderPicker({ title = 'Pick a leader', allowPaste = tru
                   >
                     <div className="relative aspect-[63/88] overflow-hidden rounded-xl ring-1 ring-white/10 shadow-lg shadow-black/50">
                       <CardImage card={l} className="absolute inset-0" />
+                      {l.isLeaked && (
+                        <span
+                          className={`pointer-events-none absolute left-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-md backdrop-blur-sm ring-1 ring-white/25 ${
+                            restr.length > 0 ? 'bottom-1.5' : 'top-1.5'
+                          }`}
+                        >
+                          Leaked
+                        </span>
+                      )}
                       {restr.length > 0 && (
                         <span className="absolute inset-x-1 top-1 rounded-md bg-black/75 px-1 py-0.5 text-center text-[9px] font-bold text-amber-300">
                           Special rules
