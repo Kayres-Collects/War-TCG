@@ -6,6 +6,7 @@ import {
   Copy,
   CopyPlus,
   Info,
+  LayoutGrid,
   Loader2,
   Minus,
   MoreHorizontal,
@@ -41,6 +42,7 @@ import {
 import CardImage from '../components/CardImage';
 import CardSheet from '../components/CardSheet';
 import Sheet from '../components/Sheet';
+import DeckShowcaseView from '../components/deck/DeckShowcaseView';
 import LeaderPicker from '../components/deck/LeaderPicker';
 import ShareDeckSheet from '../components/deck/ShareDeckSheet';
 import { QtyStepper } from '../components/inventory/parts';
@@ -220,12 +222,15 @@ function DeckList({ stats, cards, index, ownedByBase, onSet, onInfo }) {
   );
 }
 
-function OptionsSheet({ onClose, onShare, onCopy, onChangeLeader, onChangeArt, onDuplicate, onDelete }) {
+function OptionsSheet({ onClose, onView, onShare, onCopy, onChangeLeader, onChangeArt, onDuplicate, onDelete }) {
   const [confirm, setConfirm] = useState(false);
   const item = 'flex w-full items-center gap-3 rounded-2xl bg-ink-800 px-4 py-3.5 text-left text-[15px] font-bold ring-1 ring-white/10 hover:bg-ink-700 active:scale-[0.98] transition';
   return (
     <Sheet label="Deck options" onClose={onClose} glow={false}>
       <div className="space-y-2 pt-2">
+        <button type="button" className={item} onClick={onView}>
+          <LayoutGrid className="h-5 w-5 text-amber-300" /> Deck view
+        </button>
         <button type="button" className={item} onClick={onShare}>
           <Share2 className="h-5 w-5 text-blood-400" /> Share deck
         </button>
@@ -717,11 +722,29 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
         </div>
       )}
 
+      {sheet === 'view' && (
+        <DeckShowcaseView
+          name={name}
+          leader={leader}
+          leaderShown={leaderShown}
+          leaderArt={leaderArt}
+          cards={cards}
+          stats={stats}
+          cardOpen={Boolean(info)}
+          onInspectCard={setInfo}
+          onClose={() => setSheet(null)}
+        />
+      )}
+
       {info && <CardSheet key={info.uid} card={info} onClose={() => setInfo(null)} />}
 
       {sheet === 'options' && (
         <OptionsSheet
           onClose={() => setSheet(null)}
+          onView={async () => {
+            await flush();
+            setSheet('view');
+          }}
           onShare={async () => {
             await flush();
             setSheet('share');
