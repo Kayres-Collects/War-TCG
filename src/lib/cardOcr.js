@@ -15,6 +15,7 @@ const BRACKET_KEYWORDS = [
   'When Attacking',
   'Once Per Turn',
   "Opponent's Turn",
+  'Double Attack',
   'On Block',
   'On Play',
   'On K.O.',
@@ -22,10 +23,354 @@ const BRACKET_KEYWORDS = [
   'Counter',
   'Main',
   'Blocker',
-  'Double Attack',
   'Banish',
   'Rush'
 ];
+
+// Color-grouped pill keyword sets — every OPTCG flag pill color maps to a tiny closed vocabulary!
+const PILL_KEYWORDS_BY_COLOR = {
+  orange: ['Blocker', 'Rush', 'Banish', 'Double Attack'],
+  pink: ['Once Per Turn'],
+  red: ['Counter', 'Main'],
+  blue: [
+    'On Play',
+    'When Attacking',
+    'Activate: Main',
+    'Your Turn',
+    "Opponent's Turn",
+    'On K.O.',
+    'On Block',
+    'End of Your Turn',
+    "On Your Opponent's Attack"
+  ],
+  black: ['DON!! x1', 'DON!! x2', 'DON!! x3', 'DON!! -1', 'DON!! -2', 'DON!! -3']
+};
+
+const FUZZY_KEYWORDS = [
+  { canonical: 'Activate: Main', maxDist: 3 },
+  { canonical: "On Your Opponent's Attack", maxDist: 4 },
+  { canonical: 'End of Your Turn', maxDist: 3 },
+  { canonical: 'When Attacking', maxDist: 3 },
+  { canonical: 'Once Per Turn', maxDist: 3 },
+  { canonical: "Opponent's Turn", maxDist: 3 },
+  { canonical: 'Double Attack', maxDist: 3 },
+  { canonical: 'Your Turn', maxDist: 2 },
+  { canonical: 'On Block', maxDist: 2 },
+  { canonical: 'On Play', maxDist: 2 },
+  { canonical: 'On K.O.', maxDist: 2 },
+  { canonical: 'Blocker', maxDist: 2 },
+  { canonical: 'Counter', maxDist: 2 },
+  { canonical: 'Banish', maxDist: 2 },
+  { canonical: 'Main', maxDist: 1 },
+  { canonical: 'Rush', maxDist: 1 }
+];
+
+function editDistance(a, b) {
+  const m = a.length;
+  const n = b.length;
+  if (Math.abs(m - n) > 8) return 99;
+  const dp = new Uint8Array(n + 1);
+  for (let j = 0; j <= n; j++) dp[j] = j;
+  for (let i = 1; i <= m; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const temp = dp[j];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+      prev = temp;
+    }
+  }
+  return dp[n];
+}
+
+function classifyPillPixel(r, g, b) {
+  const { h, s, v } = rgbToHsv(r, g, b);
+  if (v <= 0.24 && s <= 0.4) return 'black';
+  if (s < 0.34 || v < 0.28 || v > 0.96) return null;
+  if (h >= 16 && h <= 46) return 'orange';
+  if (h >= 305 && h <= 350) return 'pink';
+  if (h > 350 || h < 16) return 'red';
+  if (h >= 182 && h <= 245) return 'blue';
+  return null;
+}
+
+function snapPillKeyword(raw, color, aspect) {
+  const list = PILL_KEYWORDS_BY_COLOR[color];
+  if (!list) return raw;
+  // Pink pill is exclusively [Once Per Turn] in OPTCG.
+  if (list.length === 1) return list[0];
+
+  const clean = raw
+    .toLowerCase()
+    .replace(/1/g, 'l')
+    .replace(/0/g, 'o')
+    .replace(/[^a-z0-9x\-: ]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // For black DON!! pills, extract xN / -N directly if readable.
+  if (color === 'black') {
+    const donMatch = raw.toUpperCase().match(/([X×*]|[-−–])\s*([1-9])/);
+    if (donMatch) {
+      const op = /[-−–]/.test(donMatch[1]) ? '-' : 'x';
+      return `DON!! ${op}${donMatch[2]}`;
+    }
+  }
+
+  let best = list[0];
+  let bestScore = Infinity;
+  for (const cand of list) {
+    const norm = cand.toLowerCase().replace(/[^a-z0-9x\-: ]/g, '');
+    const distScore = clean ? editDistance(clean, norm) / Math.max(norm.length, 1) : 1;
+    // Aspect-ratio tie-breaker (e.g. Rush vs Blocker vs Double Attack)
+    const expAspect = Math.max(1.8, cand.length * 0.52);
+    const aspectPenalty = Math.abs(aspect - expAspect) * 0.09;
+    const score = distScore + aspectPenalty;
+    if (score < bestScore) {
+      bestScore = score;
+      best = cand;
+    }
+  }
+  return best;
+}
+
+// Detect colored & black OPTCG keyword flag pills in the effect box, OCR each pill individually
+// against its color's closed keyword list, then erase the noisy colored pills and stamp clean
+// black-on-white sans-serif text in their exact positions so Tesseract reads the full effect smoothly!
+async function recognizeEffectWithPills(worker, img, { x, y, w, h, scale = 3.5, contrast = 1.45 }) {
+  const sw = Math.max(1, Math.round(img.naturalWidth * w));
+  const sh = Math.max(1, Math.round(img.naturalHeight * h));
+  const sx = Math.max(0, Math.round(img.naturalWidth * x));
+  const sy = Math.max(0, Math.round(img.naturalHeight * y));
+
+  const effectiveScale = Math.max(1.5, Math.min(scale, 1100 / Math.max(sw, sh)));
+  const dw = Math.max(32, Math.round(sw * effectiveScale));
+  const dh = Math.max(24, Math.round(sh * effectiveScale));
+  const pad = 16;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = dw + pad * 2;
+  canvas.height = dh + pad * 2;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, sx, sy, sw, sh, pad, pad, dw, dh);
+
+  const imgData = ctx.getImageData(pad, pad, dw, dh);
+  const d = imgData.data;
+
+  // Build per-color pill masks on a 2x-downsampled grid.
+  const mw = Math.max(16, Math.floor(dw / 2));
+  const mh = Math.max(12, Math.floor(dh / 2));
+  const masks = {
+    orange: new Uint8Array(mw * mh),
+    pink: new Uint8Array(mw * mh),
+    red: new Uint8Array(mw * mh),
+    blue: new Uint8Array(mw * mh),
+    black: new Uint8Array(mw * mh)
+  };
+
+  for (let my = 0; my < mh; my++) {
+    const py = my * 2;
+    for (let mx = 0; mx < mw; mx++) {
+      const px = mx * 2;
+      const idx = (py * dw + px) * 4;
+      const col = classifyPillPixel(d[idx], d[idx + 1], d[idx + 2]);
+      if (col) masks[col][my * mw + mx] = 1;
+    }
+  }
+
+  const dilate = (src, radiusX, radiusY) => {
+    const out = new Uint8Array(mw * mh);
+    for (let y0 = 0; y0 < mh; y0++) {
+      for (let x0 = 0; x0 < mw; x0++) {
+        if (!src[y0 * mw + x0]) continue;
+        const xMin = Math.max(0, x0 - radiusX);
+        const xMax = Math.min(mw - 1, x0 + radiusX);
+        const yMin = Math.max(0, y0 - radiusY);
+        const yMax = Math.min(mh - 1, y0 + radiusY);
+        for (let yy = yMin; yy <= yMax; yy++) {
+          const row = yy * mw;
+          for (let xx = xMin; xx <= xMax; xx++) out[row + xx] = 1;
+        }
+      }
+    }
+    return out;
+  };
+
+  const boxes = [];
+  const minH = Math.max(7, Math.round(mh * 0.075));
+  const maxH = Math.max(minH + 4, Math.round(mh * 0.28));
+  const minW = Math.max(16, Math.round(minH * 1.6));
+  const maxW = Math.round(mw * 0.6);
+
+  for (const [col, raw] of Object.entries(masks)) {
+    const rx = col === 'black' ? Math.max(2, Math.round(mw * 0.01)) : Math.max(3, Math.round(mw * 0.016));
+    const mask = dilate(raw, rx, 1);
+    const visited = new Uint8Array(mw * mh);
+    const queue = new Int32Array(mw * mh);
+
+    for (let i = 0; i < mw * mh; i++) {
+      if (!mask[i] || visited[i]) continue;
+      let head = 0;
+      let tail = 0;
+      queue[tail++] = i;
+      visited[i] = 1;
+      let x0 = mw;
+      let y0 = mh;
+      let x1 = 0;
+      let y1 = 0;
+      let hits = 0;
+      let rSum = 0;
+      let gSum = 0;
+      let bSum = 0;
+
+      while (head < tail) {
+        const cur = queue[head++];
+        const cx = cur % mw;
+        const cy = (cur - cx) / mw;
+        if (cx < x0) x0 = cx;
+        if (cx > x1) x1 = cx;
+        if (cy < y0) y0 = cy;
+        if (cy > y1) y1 = cy;
+        if (raw[cur]) {
+          hits++;
+          const idx = (cy * 2 * dw + cx * 2) * 4;
+          rSum += d[idx];
+          gSum += d[idx + 1];
+          bSum += d[idx + 2];
+        }
+        if (cx > 0 && mask[cur - 1] && !visited[cur - 1]) {
+          visited[cur - 1] = 1;
+          queue[tail++] = cur - 1;
+        }
+        if (cx + 1 < mw && mask[cur + 1] && !visited[cur + 1]) {
+          visited[cur + 1] = 1;
+          queue[tail++] = cur + 1;
+        }
+        if (cy > 0 && mask[cur - mw] && !visited[cur - mw]) {
+          visited[cur - mw] = 1;
+          queue[tail++] = cur - mw;
+        }
+        if (cy + 1 < mh && mask[cur + mw] && !visited[cur + mw]) {
+          visited[cur + mw] = 1;
+          queue[tail++] = cur + mw;
+        }
+      }
+
+      const bw = x1 - x0 + 1;
+      const bh = y1 - y0 + 1;
+      if (bh < minH || bh > maxH || bw < minW || bw > maxW) continue;
+      const fillRatio = hits / (bw * bh);
+      if (fillRatio < (col === 'black' ? 0.36 : 0.24)) continue;
+
+      // Extra frame verification for black DON!! pills so normal black text lines never false-trigger:
+      // a true black pill has solid black pixels along both its top and bottom horizontal edges.
+      if (col === 'black') {
+        let topDark = 0;
+        let botDark = 0;
+        const topRow = Math.min(mh - 1, y0 + 1) * mw;
+        const botRow = Math.max(0, y1 - 1) * mw;
+        for (let xx = x0; xx <= x1; xx++) {
+          if (raw[topRow + xx]) topDark++;
+          if (raw[botRow + xx]) botDark++;
+        }
+        if (topDark / bw < 0.55 || botDark / bw < 0.55) continue;
+      }
+
+      boxes.push({
+        col,
+        x0: Math.max(0, x0 * 2 - 2),
+        y0: Math.max(0, y0 * 2 - 2),
+        x1: Math.min(dw - 1, x1 * 2 + 2),
+        y1: Math.min(dh - 1, y1 * 2 + 2),
+        fill: [rSum / hits, gSum / hits, bSum / hits],
+        aspect: bw / bh
+      });
+    }
+  }
+
+  // Step A: Read each detected pill individually with fill-distance contrast and snap to its color's keyword list.
+  const resolvedPills = [];
+  for (const box of boxes) {
+    let keyword;
+    if (PILL_KEYWORDS_BY_COLOR[box.col]?.length === 1) {
+      // Pink pill is always [Once Per Turn] — zero OCR needed!
+      keyword = PILL_KEYWORDS_BY_COLOR[box.col][0];
+    } else {
+      const pw = box.x1 - box.x0 + 1;
+      const ph = box.y1 - box.y0 + 1;
+      const pillPad = 14;
+      const pCanvas = document.createElement('canvas');
+      pCanvas.width = pw + pillPad * 2;
+      pCanvas.height = ph + pillPad * 2;
+      const pCtx = pCanvas.getContext('2d', { willReadFrequently: true });
+      pCtx.fillStyle = '#ffffff';
+      pCtx.fillRect(0, 0, pCanvas.width, pCanvas.height);
+
+      const pData = pCtx.createImageData(pw, ph);
+      const pd = pData.data;
+      const [fr, fg, fb] = box.fill;
+      for (let py = 0; py < ph; py++) {
+        for (let px = 0; px < pw; px++) {
+          const srcIdx = ((box.y0 + py) * dw + (box.x0 + px)) * 4;
+          const r = d[srcIdx];
+          const g = d[srcIdx + 1];
+          const b = d[srcIdx + 2];
+          const dFill = Math.hypot(r - fr, g - fg, b - fb);
+          const dWhite = Math.hypot(255 - r, 255 - g, 255 - b);
+          const score = dFill / (dFill + dWhite + 1); // 1 = white letter, 0 = colored/black pill fill
+          let v = Math.round(Math.max(0, Math.min(255, ((1 - score) * 255 - 128) * 2.2 + 128)));
+          if (v > 180) v = 255;
+          const dstIdx = (py * pw + px) * 4;
+          pd[dstIdx] = v;
+          pd[dstIdx + 1] = v;
+          pd[dstIdx + 2] = v;
+          pd[dstIdx + 3] = 255;
+        }
+      }
+      pCtx.putImageData(pData, pillPad, pillPad);
+      const pillRaw = await recognizeCanvas(worker, pCanvas, { psm: 7 });
+      keyword = snapPillKeyword(pillRaw, box.col, box.aspect);
+    }
+    resolvedPills.push({ ...box, keyword });
+  }
+
+  // Step B: Convert the main effect box to clean high-contrast grayscale.
+  for (let p = 0; p < dw * dh; p++) {
+    const idx = p * 4;
+    const lum = 0.299 * d[idx] + 0.587 * d[idx + 1] + 0.114 * d[idx + 2];
+    const clamped = Math.max(0, Math.min(255, Math.round((lum - 128) * contrast + 128)));
+    d[idx] = clamped;
+    d[idx + 1] = clamped;
+    d[idx + 2] = clamped;
+    d[idx + 3] = 255;
+  }
+  ctx.putImageData(imgData, pad, pad);
+
+  // Step C: Wipe each noisy colored/black pill rectangle to pure white and stamp its clean
+  // resolved keyword in crisp black sans-serif right in place so Tesseract reads the full sentence cleanly!
+  for (const pill of resolvedPills) {
+    const px = pad + pill.x0;
+    const py = pad + pill.y0;
+    const pw = pill.x1 - pill.x0 + 1;
+    const ph = pill.y1 - pill.y0 + 1;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(px - 2, py - 2, pw + 4, ph + 4);
+
+    ctx.fillStyle = '#000000';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const fontPx = Math.max(12, Math.round(ph * 0.72));
+    ctx.font = `600 ${fontPx}px Arial, Helvetica, sans-serif`;
+    ctx.fillText(pill.keyword, px + pw / 2, py + ph / 2 + 1, Math.max(12, pw - 2));
+  }
+
+  return recognizeCanvas(worker, canvas, { psm: 6 });
+}
 
 let workerPromise = null;
 let progressCb = null;
@@ -429,6 +774,61 @@ function cleanTypes(raw) {
     .join(', ');
 }
 
+// Repair minor OCR misreads on OPTCG flag tokens (e.g. "Blovker" -> "[Blocker]", "On P1ay" -> "[On Play]").
+function repairFuzzyKeywords(text) {
+  // Check sliding windows of 1..4 tokens at start of lines or after sentence boundaries / brackets.
+  const lines = text.split('\n');
+  const fixedLines = lines.map((line) => {
+    const tokens = line.split(/(\s+)/); // keep whitespace separators
+    const wordIndices = [];
+    for (let i = 0; i < tokens.length; i++) {
+      if (tokens[i] && !/^\s+$/.test(tokens[i])) wordIndices.push(i);
+    }
+
+    for (let wi = 0; wi < wordIndices.length; wi++) {
+      const startTok = tokens[wordIndices[wi]];
+      if (!startTok || startTok.startsWith('[')) continue;
+
+      let matched = false;
+      for (const { canonical, maxDist } of FUZZY_KEYWORDS) {
+        const kwWords = canonical.split(' ').length;
+        if (wi + kwWords > wordIndices.length) continue;
+
+        const sliceStart = wordIndices[wi];
+        const sliceEnd = wordIndices[wi + kwWords - 1];
+        const rawPhrase = tokens.slice(sliceStart, sliceEnd + 1).join('');
+        // Strip leading/trailing punctuation artifacts left by pill borders
+        const leadMatch = rawPhrase.match(/^([^A-Za-z0-9]*)(.*?)([^A-Za-z0-9.!]*)$/);
+        const core = (leadMatch?.[2] || rawPhrase).trim();
+        const trail = leadMatch?.[3] || '';
+        if (core.length < 3) continue;
+
+        const normCore = core.toLowerCase().replace(/1/g, 'l').replace(/0/g, 'o');
+        const normCanon = canonical.toLowerCase();
+        // Require a reasonable length match & avoid false positives on regular words like "main" mid-sentence
+        const atFlagPos =
+          wi === 0 ||
+          tokens[wordIndices[wi - 1]].endsWith(']') ||
+          /[.:]$/.test(tokens[wordIndices[wi - 1]]) ||
+          /\bgain\b|\bgains\b|\bhas\b|\bhave\b/i.test(tokens[wordIndices[wi - 1]]);
+        if (!atFlagPos && kwWords === 1 && canonical.length <= 5) continue;
+
+        const dist = editDistance(normCore, normCanon);
+        if (dist <= maxDist) {
+          tokens[sliceStart] = `[${canonical}]${trail}`;
+          for (let k = sliceStart + 1; k <= sliceEnd; k++) tokens[k] = '';
+          wi += kwWords - 1;
+          matched = true;
+          break;
+        }
+      }
+      if (matched) continue;
+    }
+    return tokens.join('').replace(/[ \t]{2,}/g, ' ').trim();
+  });
+  return fixedLines.join('\n');
+}
+
 function formatEffectText(raw) {
   let text = raw
     .replace(/\r/g, '')
@@ -440,13 +840,19 @@ function formatEffectText(raw) {
     .replace(/\|\s*/g, '')
     .trim();
 
-  // Restore [Brackets] around known OPTCG badge keywords when OCR drops the pill outline.
+  // Normalize common OCR typos on DON!! badges before fuzzy keyword pass
+  text = text.replace(/\b[DO0][O0]N[!|1l]{0,2}\s*[xX×*]\s*(\d)\b/g, '[DON!! x$1]');
+  text = text.replace(/\b[DO0][O0]N[!|1l]{0,2}\s*[-−–]\s*(\d)\b/g, 'DON!! -$1');
+
+  // Restore exact [Brackets] around known OPTCG badge keywords when OCR drops the pill outline.
   for (const kw of BRACKET_KEYWORDS) {
     const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     text = text.replace(new RegExp(`(?<!\\[)\\b${escaped}\\b(?!\\])`, 'g'), `[${kw}]`);
   }
-  // Clean common DON!! OCR artifacts (DON!x1, DON! x2, etc.)
-  text = text.replace(/\bDON[!|1l]{1,2}\s*[xX×]\s*(\d)\b/g, '[DON!! x$1]');
+
+  // Fuzzy repair for single/double-character flag misreads (e.g. Blovker -> [Blocker], On P1ay -> [On Play])
+  text = repairFuzzyKeywords(text);
+
   text = text.replace(/\+\s*(\d{4})\s*power/gi, '+$1 power');
   text = text.replace(/-\s*(\d{4})\s*power/gi, '-$1 power');
   return text.trim();
@@ -580,18 +986,16 @@ export async function readCardFromImage(imgSrc, onProgress = () => {}) {
   if (!isDon) {
     const triggerBar = findTriggerBarY(img);
     if (triggerBar) {
-      // Read effect text above the Trigger bar
-      if (triggerBar.topFrac > 0.61) {
-        const effCanvas = cropZone(img, {
+      // Read effect text above the Trigger bar (pill-aware so colored/black flags read cleanly)
+      if (triggerBar.topFrac > 0.635) {
+        const effRaw = await recognizeEffectWithPills(worker, img, {
           x: 0.055,
-          y: 0.575,
+          y: 0.6,
           w: 0.89,
-          h: Math.max(0.06, triggerBar.topFrac - 0.575),
-          scale: 3,
-          invert: 'auto',
+          h: Math.max(0.06, triggerBar.topFrac - 0.6),
+          scale: 3.5,
           contrast: 1.45
         });
-        const effRaw = await recognizeCanvas(worker, effCanvas, { psm: 6 });
         effect = formatEffectText(effRaw);
       }
       // Read Trigger text inside the dark bar (to the right of the yellow "Trigger" tab)
@@ -600,7 +1004,7 @@ export async function readCardFromImage(imgSrc, onProgress = () => {}) {
         y: triggerBar.topFrac,
         w: 0.76,
         h: Math.max(0.055, triggerBar.bottomFrac - triggerBar.topFrac),
-        scale: 3,
+        scale: 3.5,
         invert: true,
         contrast: 1.55
       });
@@ -608,16 +1012,14 @@ export async function readCardFromImage(imgSrc, onProgress = () => {}) {
       const cleanedTrig = formatEffectText(trigRaw).replace(/^\[?Trigger\]?\s*/i, '').trim();
       if (cleanedTrig) trigger = `[Trigger] ${cleanedTrig}`;
     } else {
-      const effCanvas = cropZone(img, {
+      const effRaw = await recognizeEffectWithPills(worker, img, {
         x: 0.055,
-        y: 0.575,
+        y: 0.6,
         w: 0.89,
-        h: 0.245,
-        scale: 3,
-        invert: 'auto',
+        h: 0.22,
+        scale: 3.5,
         contrast: 1.45
       });
-      const effRaw = await recognizeCanvas(worker, effCanvas, { psm: 6 });
       const split = effRaw.split(/\bTrigger\b/i);
       effect = formatEffectText(split[0] || '');
       if (split.length > 1) {
