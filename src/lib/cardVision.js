@@ -2,12 +2,12 @@
 // The admin's personal API key is stored ONLY in their own browser's localStorage (never in Git or Firestore).
 
 export const GEMINI_KEY_STORAGE = 'war-tcg:admin-gemini-key';
-export const GEMINI_MODEL_STORAGE = 'war-tcg:admin-gemini-model';
+export const GEMINI_MODEL_STORAGE = 'war-tcg:admin-gemini-model-v2';
 
 export const GEMINI_MODELS = [
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Recommended · Free tier)' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Fastest · High free quota)' },
-  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' }
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Recommended · Free tier)' },
+  { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash (Highest accuracy)' },
+  { id: 'gemini-3.0-flash', label: 'Gemini 3.0 Flash' }
 ];
 
 const VALID_CATEGORIES = new Set(['Leader', 'Character', 'Event', 'Stage', 'DON!!']);
@@ -198,23 +198,27 @@ export async function readCardWithGemini(imgSrc, { apiKey, model = getSavedGemin
   const inlineData = await imageSrcToInlineData(imgSrc);
 
   onProgress(55, 'Reading card with Gemini AI…');
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
-
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [{ text: OPTCG_PROMPT }, { inline_data: { mime_type: inlineData.mimeType, data: inlineData.data } }]
+  const requestModel = async (targetModel) => {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(key)}`;
+    return fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [{ text: OPTCG_PROMPT }, { inline_data: { mime_type: inlineData.mimeType, data: inlineData.data } }]
+          }
+        ],
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: 'application/json'
         }
-      ],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: 'application/json'
-      }
-    })
-  });
+      })
+    });
+  };
+
+  let activeModel = model;
+  let res = await requestModel(activeModel);
 
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
@@ -224,13 +228,36 @@ export async function readCardWithGemini(imgSrc, { apiKey, model = getSavedGemin
     } catch {
       /* ignore parse error */
     }
-    if (res.status === 400 || res.status === 401 || res.status === 403) {
-      throw new Error(`Gemini API key rejected: ${detail}`);
+
+    // If Google deprecated or renamed the selected model and suggested a replacement, retry once automatically.
+    const suggestedMatch = detail.match(/use\s+models\/([a-z0-9._-]+)/i);
+    const fallbackModel = suggestedMatch?.[1] || (res.status === 404 && activeModel !== 'gemini-3.5-flash-lite' ? 'gemini-3.5-flash-lite' : '');
+    if (fallbackModel && fallbackModel !== activeModel) {
+      activeModel = fallbackModel;
+      onProgress(65, `Switching to ${activeModel}…`);
+      res = await requestModel(activeModel);
+      if (res.ok) {
+        saveGeminiModel(activeModel);
+      } else {
+        detail = `HTTP ${res.status}`;
+        try {
+          const retryErr = await res.json();
+          detail = retryErr?.error?.message || detail;
+        } catch {
+          /* ignore */
+        }
+      }
     }
-    if (res.status === 429) {
-      throw new Error(`Gemini free-tier rate limit hit — wait a moment or switch to Flash-Lite. (${detail})`);
+
+    if (!res.ok) {
+      if (res.status === 401 || res.status === 403 || (res.status === 400 && /api\s*key/i.test(detail))) {
+        throw new Error(`Gemini API key rejected: ${detail}`);
+      }
+      if (res.status === 429) {
+        throw new Error(`Gemini free-tier rate limit hit — wait a moment or try again. (${detail})`);
+      }
+      throw new Error(`Gemini Vision error: ${detail}`);
     }
-    throw new Error(`Gemini Vision error: ${detail}`);
   }
 
   onProgress(90, 'Parsing card fields…');
