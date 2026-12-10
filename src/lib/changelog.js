@@ -1,9 +1,48 @@
 // Release changelog displayed under Account → Changelog.
 // Add new releases to the top of CHANGELOG and bump APP_VERSION.
 
-export const APP_VERSION = '1.10';
+export const APP_VERSION = '1.11';
 
 export const CHANGELOG = [
+  {
+    version: '1.11',
+    date: 'Dec 9, 2026',
+    title: 'General Settings, Custom Themes, Shop Proxies, Leaked Cards & Scanner Upgrades',
+    items: [
+      {
+        tag: 'New',
+        text: 'General Settings page (Account → General Settings): switch Database and Inventory price displays between Market and Current Low, change your screen name (once every 24 hours), update your password, and edit your profile photo.'
+      },
+      {
+        tag: 'New',
+        text: '6 OPTCG Color Themes & Matching Logos: switch between Red, Blue, Green, Purple, Yellow, and Black themes with custom matching logos and theme-tinted glows across the app.'
+      },
+      {
+        tag: 'New',
+        text: 'Leaked Cards: browse upcoming cards labeled LEAKED in the database, filter with “Leaked cards only”, and automatically transition to official cards once sets release.'
+      },
+      {
+        tag: 'New',
+        text: 'Shop Custom Proxies: browse and order curated custom-art proxies directly in the Proxy Shop with live stock counts.'
+      },
+      {
+        tag: 'New',
+        text: 'LGS Bounty Integration & Manual Claim Upgrades: beating a bountied leader in LGS Mode automatically locks and submits your claim to admins; manual claims now support selecting your leader and uploading a proof photo.'
+      },
+      {
+        tag: 'New',
+        text: 'Request a Feature, Bug Report Screenshots & Mobile Install Button: submit feature ideas from Account, attach up to 3 screenshots to bug reports, and install the app directly on supported mobile browsers.'
+      },
+      {
+        tag: 'Improved',
+        text: 'Upgraded Anti-Glare Foil Scanner for smoother SR/foil card scanning, eliminated phantom empty-background scans, and synced 57 missing promo cards into the database.'
+      },
+      {
+        tag: 'Fixed',
+        text: 'Automatically clear “Reported” card price banners once resolved, polished Bounty Board leader card framing, and added a 1-hour cooldown before re-submitting a denied bounty claim.'
+      }
+    ]
+  },
   {
     version: '1.10',
     date: 'Dec 7, 2026',
