@@ -653,7 +653,7 @@ function DatabaseSection() {
           <p className="text-xs leading-relaxed text-zinc-400">
             {hideLeakedCards
               ? 'Leaked cards are hidden on this device. You’ll only see officially released sets (newest first) until you turn this off.'
-              : 'Leaked cards are shown at the very top of the database with a LEAKED tag, followed by the newest official sets. Once an official set releases, leaked entries swap seamlessly to the official cards.'}
+              : 'Leaked cards are shown at the very top of the database with a LEAKED tag.'}
           </p>
         </div>
       </section>
