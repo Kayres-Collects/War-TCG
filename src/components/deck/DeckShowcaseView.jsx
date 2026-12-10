@@ -426,7 +426,7 @@ export default function DeckShowcaseView({
 
                   {profile?.username && (
                     <div className="inline-flex items-center gap-2 rounded-full bg-white/[0.05] py-1 pl-1 pr-3 ring-1 ring-white/10">
-                      <Avatar name={profile.username} photoURL={profile.photoURL} size="xs" />
+                      <Avatar profile={profile} size="xs" />
                       <span className="text-[11px] font-bold text-zinc-300">
                         Built by <span className="text-white">{profile.username}</span>
                       </span>

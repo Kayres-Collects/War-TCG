@@ -1,5 +1,10 @@
 export default function Avatar({ profile, size = 'sm' }) {
-  const dims = size === 'lg' ? 'h-20 w-20 text-3xl mx-auto' : 'h-9 w-9 text-sm';
+  const dims =
+    size === 'lg'
+      ? 'h-20 w-20 text-3xl mx-auto'
+      : size === 'xs'
+        ? 'h-6 w-6 text-[11px] shrink-0'
+        : 'h-9 w-9 text-sm';
   const initial = (profile?.username?.[0] ?? '?').toUpperCase();
   return profile?.photoURL ? (
     <img

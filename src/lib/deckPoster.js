@@ -255,7 +255,7 @@ export async function renderDeckPosterBlob({
     const chipH = 34;
     ctx.font = '700 15px system-ui, -apple-system, sans-serif';
     const labelText = `Built by ${builderName}`;
-    const chipW = Math.ceil(ctx.measureText(labelText).width) + (avatarImg ? 50 : 28);
+    const chipW = Math.ceil(ctx.measureText(labelText).width) + 52;
     roundRectPath(ctx, infoX, subY - 24, chipW, chipH, 17);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
     ctx.fill();
@@ -263,18 +263,42 @@ export async function renderDeckPosterBlob({
     ctx.lineWidth = 1.2;
     ctx.stroke();
 
+    const avCx = infoX + 18;
+    const avCy = subY - 7;
+    const avR = 12;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(avCx, avCy, avR, 0, Math.PI * 2);
+    ctx.clip();
     if (avatarImg) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(infoX + 18, subY - 7, 12, 0, Math.PI * 2);
-      ctx.clip();
-      ctx.drawImage(avatarImg, infoX + 6, subY - 19, 24, 24);
-      ctx.restore();
+      const s = Math.max((avR * 2) / avatarImg.naturalWidth, (avR * 2) / avatarImg.naturalHeight);
+      const dw = avatarImg.naturalWidth * s;
+      const dh = avatarImg.naturalHeight * s;
+      ctx.drawImage(avatarImg, avCx - dw / 2, avCy - dh / 2, dw, dh);
+    } else {
+      const avGrad = ctx.createLinearGradient(avCx - avR, avCy - avR, avCx + avR, avCy + avR);
+      avGrad.addColorStop(0, accentMid);
+      avGrad.addColorStop(1, accentDark);
+      ctx.fillStyle = avGrad;
+      ctx.fillRect(avCx - avR, avCy - avR, avR * 2, avR * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 13px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(builderName[0].toUpperCase(), avCx, avCy + 1);
     }
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(avCx, avCy, avR, 0, Math.PI * 2);
+    ctx.strokeStyle = `${accentMid}aa`;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
     ctx.fillStyle = '#e4e4e7';
+    ctx.font = '700 15px system-ui, -apple-system, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(labelText, infoX + (avatarImg ? 38 : 14), subY - 7);
+    ctx.fillText(labelText, infoX + 38, subY - 7);
     subY += 30;
   }
 
