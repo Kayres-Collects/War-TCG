@@ -1,9 +1,36 @@
 // Release changelog displayed under Account → Changelog.
 // Add new releases to the top of CHANGELOG and bump APP_VERSION.
 
-export const APP_VERSION = '1.11';
+export const APP_VERSION = '1.12';
 
 export const CHANGELOG = [
+  {
+    version: '1.12',
+    date: 'Dec 10, 2026',
+    title: 'Shareable Deck View, Keyword Effect Pills & Newest-First Database',
+    items: [
+      {
+        tag: 'New',
+        text: 'Shareable Deck View & Poster Export: open Deck View from the 3-dots menu in any deck for a themed full-deck showcase featuring Cost Curve, Card Breakdown, Counter Power, live deck value, your builder badge, a scannable 24-hour QR code, and one-tap PNG save/share.'
+      },
+      {
+        tag: 'New',
+        text: 'Color-Coded OPTCG Keyword Pills: card descriptions now highlight official keyword flags (like [On Play], [Blocker], [Rush], [Activate: Main], [Trigger], and [DON!!]) as color-coded inline badges for easier reading.'
+      },
+      {
+        tag: 'New',
+        text: 'Hide Leaked Cards Setting: toggle “Hide leaked cards” in General Settings → Database for a spoiler-free database and deck builder.'
+      },
+      {
+        tag: 'New',
+        text: 'Deck Backup Notifications: if an unreleased leaked leader is ever removed, any affected deck is automatically backed up and sent to your Notifications with a one-tap Copy decklist button.'
+      },
+      {
+        tag: 'Improved',
+        text: 'Newest-first Card Database ordering (showing leaked cards and the latest sets at the top) plus clear LEAKED badges on leaked cards in the Deck Builder and Leader Picker.'
+      }
+    ]
+  },
   {
     version: '1.11',
     date: 'Dec 9, 2026',
