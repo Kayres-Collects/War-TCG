@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
@@ -7,12 +7,14 @@ import {
   Copy,
   ExternalLink,
   ImagePlus,
+  KeyRound,
   Layers,
   Loader2,
   Pencil,
   Plus,
   RotateCcw,
   ScanLine,
+  ScanText,
   Search,
   Sparkles,
   Trash2,
@@ -29,6 +31,14 @@ import {
   tcgplayerImageUrl
 } from '../lib/customCards';
 import { adminIndexCardForScanner } from '../lib/scannerLearning';
+import {
+  GEMINI_MODELS,
+  getSavedGeminiKey,
+  getSavedGeminiModel,
+  readCardWithGemini,
+  saveGeminiKey,
+  saveGeminiModel
+} from '../lib/cardVision';
 import { parseTcgplayerProductId } from '../lib/priceOverrides';
 import { CATEGORY_NAMES, COLOR_NAMES } from '../lib/cardFilter';
 import { BLOCK_OPTIONS } from '../lib/regulation';
@@ -114,6 +124,13 @@ export default function CustomCardsTab({
   const [clonedFrom, setClonedFrom] = useState(null);
   const [statsOpen, setStatsOpen] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [originalPhotoUrl, setOriginalPhotoUrl] = useState(null);
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrStatus, setOcrStatus] = useState('');
+  const [geminiKey, setGeminiKey] = useState(() => getSavedGeminiKey());
+  const [geminiDraft, setGeminiDraft] = useState(() => getSavedGeminiKey());
+  const [geminiModel, setGeminiModel] = useState(() => getSavedGeminiModel());
+  const [showAiSettings, setShowAiSettings] = useState(false);
   const [saving, setSaving] = useState(false);
   const [indexingId, setIndexingId] = useState(null);
   const [lastSavedCard, setLastSavedCard] = useState(null);
@@ -122,6 +139,12 @@ export default function CustomCardsTab({
   const [listQuery, setListQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const photoInputRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (originalPhotoUrl) URL.revokeObjectURL(originalPhotoUrl);
+    };
+  }, [originalPhotoUrl]);
 
   const existingIds = useMemo(() => new Set(cards.map((c) => c.id)), [cards]);
   const indexedCardIdSet = useMemo(() => new Set(scanSamples.map((s) => s.cardId)), [scanSamples]);
@@ -172,9 +195,11 @@ export default function CustomCardsTab({
 
   const parsedPid = parseTcgplayerProductId(form.tcgInput);
   const resolvedImg = form.imgInput.trim() || (parsedPid ? tcgplayerImageUrl(parsedPid) : '');
+  const highResImg = originalPhotoUrl || resolvedImg;
   const isDon = form.category === 'DON!!';
 
   const setField = (patch) => {
+    if ('imgInput' in patch) setOriginalPhotoUrl(null);
     setForm((prev) => ({ ...prev, ...patch }));
     setError('');
     setNotice('');
@@ -191,6 +216,7 @@ export default function CustomCardsTab({
     setEditingId(null);
     setClonedFrom(null);
     setCloneQuery('');
+    setOriginalPhotoUrl(null);
     setError('');
     setNotice('');
     if (nextMode === 'don') {
@@ -223,6 +249,7 @@ export default function CustomCardsTab({
     setMode('clone');
     setClonedFrom(baseCard);
     setCloneQuery('');
+    setOriginalPhotoUrl(null);
     setStatsOpen(false);
     setError('');
     setNotice('');
@@ -250,6 +277,7 @@ export default function CustomCardsTab({
   const startEdit = (card) => {
     setEditingId(card.id);
     setClonedFrom(null);
+    setOriginalPhotoUrl(null);
     setMode(card.category === 'DON!!' ? 'don' : 'blank');
     setStatsOpen(card.category !== 'DON!!');
     setForm(formFromCustomCard(card));
@@ -279,11 +307,138 @@ export default function CustomCardsTab({
     setError('');
     try {
       const dataUrl = await compressCardPhoto(file);
+      const hiRes = URL.createObjectURL(file);
+      setOriginalPhotoUrl(hiRes);
       setForm((prev) => ({ ...prev, imgInput: dataUrl }));
     } catch (err) {
       setError(err?.message || 'Could not process that image.');
     } finally {
       setPhotoBusy(false);
+    }
+  };
+
+  const handleSaveAiKey = () => {
+    const saved = saveGeminiKey(geminiDraft);
+    saveGeminiModel(geminiModel);
+    setGeminiKey(saved);
+    setGeminiDraft(saved);
+    setShowAiSettings(false);
+    setNotice(
+      saved
+        ? 'Google AI Studio key saved on this browser — Auto-read will now use Gemini Vision.'
+        : 'API key cleared — Auto-read will use local Tesseract OCR.'
+    );
+  };
+
+  const handleAutoRead = async () => {
+    if (!highResImg || ocrBusy) return;
+    const activeKey = getSavedGeminiKey() || geminiKey;
+    const activeModel = getSavedGeminiModel() || geminiModel;
+    const useGemini = Boolean(activeKey);
+    setGeminiKey(activeKey);
+    setGeminiModel(activeModel);
+    setOcrBusy(true);
+    setOcrStatus(useGemini ? 'Contacting Gemini AI…' : 'Starting OCR…');
+    setError('');
+    setNotice('');
+    try {
+      let result;
+      if (useGemini) {
+        result = await readCardWithGemini(highResImg, {
+          apiKey: activeKey,
+          model: activeModel,
+          onProgress: (pct, step) => {
+            setOcrStatus(pct > 0 && pct < 100 ? `${step} (${pct}%)` : step);
+          }
+        });
+      } else {
+        const { readCardFromImage } = await import('../lib/cardOcr');
+        result = await readCardFromImage(highResImg, (pct, step) => {
+          setOcrStatus(pct > 0 && pct < 100 ? `${step} (${pct}%)` : step);
+        });
+      }
+
+      const patch = {};
+      const filled = [];
+      const detectedIsDon = result.category === 'DON!!';
+
+      if (result.id) {
+        const base = result.id.split('_')[0];
+        if (!detectedIsDon) {
+          patch.baseId = base;
+        }
+        if (!editingId) {
+          patch.id = existingIds.has(result.id)
+            ? nextCustomPrintingId(base, existingIds, detectedIsDon, parsedPid)
+            : result.id;
+        }
+        filled.push('ID');
+      }
+      if (result.name) {
+        patch.name = result.name;
+        filled.push('Name');
+      }
+      if (result.category) {
+        patch.category = result.category;
+        filled.push('Category');
+      }
+      if (result.rarity) {
+        patch.rarity = result.rarity;
+        filled.push('Rarity');
+      }
+      if (result.block) {
+        patch.block = result.block;
+        filled.push('Block');
+      }
+      if (useGemini && typeof result.isAlt === 'boolean' && !detectedIsDon) {
+        patch.isAlt = result.isAlt;
+      }
+      if (result.colors?.length) {
+        patch.colors = result.colors;
+        filled.push('Colors');
+      }
+      if (result.cost !== '') {
+        patch.cost = result.cost;
+        filled.push(result.category === 'Leader' ? 'Life' : 'Cost');
+      }
+      if (result.power !== '') {
+        patch.power = result.power;
+        filled.push('Power');
+      }
+      if (result.counter !== '') {
+        patch.counter = result.counter;
+        filled.push('Counter');
+      }
+      if (result.attributes?.length) {
+        patch.attributes = result.attributes;
+        filled.push('Attribute');
+      }
+      if (result.typesText) {
+        patch.typesText = result.typesText;
+        filled.push('Types');
+      }
+      if (result.effect) {
+        patch.effect = result.effect;
+        filled.push('Effect');
+      }
+      if (result.trigger) {
+        patch.trigger = result.trigger;
+        filled.push('Trigger');
+      }
+
+      if (filled.length) {
+        setForm((prev) => ({ ...prev, ...patch }));
+        if (!detectedIsDon) setStatsOpen(true);
+        const engineLabel = useGemini ? 'Gemini AI' : 'Local OCR';
+        setNotice(`${engineLabel} filled ${filled.length} fields (${filled.join(', ')}) — double-check and save.`);
+      } else {
+        setError('Could not read clear text from that image. Try uploading a sharper card photo or adding a free Google AI Studio key.');
+      }
+    } catch (err) {
+      setError(err?.message || 'Auto-read failed on this image.');
+    } finally {
+      setOcrBusy(false);
+      setOcrStatus('');
     }
   };
 
@@ -350,6 +505,7 @@ export default function CustomCardsTab({
       );
       setEditingId(null);
       setClonedFrom(null);
+      setOriginalPhotoUrl(null);
       setForm(EMPTY_FORM);
       setMode('clone');
       setStatsOpen(false);
@@ -647,16 +803,148 @@ export default function CustomCardsTab({
                 onChange={onUploadPhoto}
                 className="hidden"
               />
-              <button
-                type="button"
-                onClick={() => photoInputRef.current?.click()}
-                disabled={photoBusy}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-ink-800 px-2.5 py-1.5 text-[11px] font-bold text-zinc-200 ring-1 ring-white/10 transition hover:bg-ink-700 hover:text-white disabled:opacity-50"
-              >
-                <Upload className="h-3.5 w-3.5 text-sky-400" />
-                {photoBusy ? 'Compressing…' : 'Upload card photo'}
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {highResImg && (
+                  <button
+                    type="button"
+                    disabled={ocrBusy || photoBusy}
+                    onClick={handleAutoRead}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-black text-white shadow-sm ring-1 ring-white/15 transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60 ${
+                      geminiKey
+                        ? 'bg-gradient-to-r from-emerald-500 to-sky-500'
+                        : 'bg-gradient-to-r from-sky-500 to-fuchsia-500'
+                    }`}
+                  >
+                    {ocrBusy ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>{ocrStatus || 'Reading…'}</span>
+                      </>
+                    ) : (
+                      <>
+                        {geminiKey ? <Sparkles className="h-3.5 w-3.5" /> : <ScanText className="h-3.5 w-3.5" />}
+                        <span>{geminiKey ? 'Auto-read (Gemini AI)' : 'Auto-read (Local OCR)'}</span>
+                      </>
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGeminiDraft(getSavedGeminiKey() || geminiKey);
+                    setGeminiModel(getSavedGeminiModel() || geminiModel);
+                    setShowAiSettings((v) => !v);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-black ring-1 transition ${
+                    geminiKey
+                      ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/35 hover:bg-emerald-500/25'
+                      : 'bg-ink-800 text-zinc-300 ring-white/10 hover:text-white'
+                  }`}
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  {geminiKey ? 'Gemini AI Active' : 'Google AI Key'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => photoInputRef.current?.click()}
+                  disabled={photoBusy}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-ink-800 px-2.5 py-1.5 text-[11px] font-bold text-zinc-200 ring-1 ring-white/10 transition hover:bg-ink-700 hover:text-white disabled:opacity-50"
+                >
+                  <Upload className="h-3.5 w-3.5 text-sky-400" />
+                  {photoBusy ? 'Compressing…' : 'Upload card photo'}
+                </button>
+              </div>
             </div>
+
+            {showAiSettings && (
+              <div className="space-y-3 rounded-2xl bg-ink-900/95 p-3.5 ring-1 ring-sky-400/30">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="flex items-center gap-1.5 text-xs font-black text-white">
+                      <Sparkles className="h-3.5 w-3.5 text-sky-400" />
+                      Google AI Studio (Gemini Vision) Reader
+                    </p>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-400">
+                      Shared with Leaked Cards and stored <strong className="text-zinc-200">only in this browser</strong>. Reads ID, Name, Rarity, Block #, stats, traits &amp; effect text straight from uploaded art or TCGplayer links.
+                    </p>
+                  </div>
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-sky-500/15 px-2.5 py-1.5 text-[11px] font-black text-sky-300 ring-1 ring-sky-400/35 hover:bg-sky-500/25"
+                  >
+                    Get free API key <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+                <div className="grid gap-2.5 sm:grid-cols-[1fr_220px]">
+                  <label className="space-y-1">
+                    <span className="block text-[10px] font-black uppercase tracking-wider text-zinc-400">
+                      Google AI Studio API Key
+                    </span>
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      value={geminiDraft}
+                      onChange={(e) => setGeminiDraft(e.target.value)}
+                      placeholder="AIza…"
+                      className={`${fieldCls} font-mono`}
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="block text-[10px] font-black uppercase tracking-wider text-zinc-400">
+                      Gemini Model
+                    </span>
+                    <select
+                      value={geminiModel}
+                      onChange={(e) => setGeminiModel(e.target.value)}
+                      className={fieldCls}
+                    >
+                      {GEMINI_MODELS.map((m) => (
+                        <option key={m.id} value={m.id} className="bg-ink-900">
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {geminiKey ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        saveGeminiKey('');
+                        setGeminiKey('');
+                        setGeminiDraft('');
+                        setShowAiSettings(false);
+                        setNotice('Google AI key removed — Auto-read will fall back to local Tesseract OCR.');
+                      }}
+                      className="rounded-xl bg-blood-500/15 px-3 py-1.5 text-xs font-bold text-blood-300 ring-1 ring-blood-500/30 hover:bg-blood-500/25"
+                    >
+                      Clear saved key
+                    </button>
+                  ) : (
+                    <span className="text-[11px] text-zinc-500">Currently using local Tesseract OCR fallback</span>
+                  )}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAiSettings(false)}
+                      className="rounded-xl bg-ink-800 px-3 py-1.5 text-xs font-bold text-zinc-300 ring-1 ring-white/10"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveAiKey}
+                      className="rounded-xl bg-sky-500 px-4 py-1.5 text-xs font-black text-ink-950 hover:bg-sky-400"
+                    >
+                      Save key locally
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="space-y-1">
@@ -1052,12 +1340,43 @@ export default function CustomCardsTab({
             )}
           </div>
 
+          {highResImg && (
+            <button
+              type="button"
+              disabled={ocrBusy || photoBusy}
+              onClick={handleAutoRead}
+              className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-black text-white shadow-md ring-1 ring-white/15 transition hover:brightness-110 active:scale-[0.98] disabled:opacity-60 ${
+                geminiKey
+                  ? 'bg-gradient-to-r from-emerald-500 to-sky-500 shadow-emerald-600/20'
+                  : 'bg-gradient-to-r from-sky-500 to-fuchsia-500 shadow-sky-600/20'
+              }`}
+            >
+              {ocrBusy ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span className="truncate">{ocrStatus || 'Reading card…'}</span>
+                </>
+              ) : (
+                <>
+                  {geminiKey ? <Sparkles className="h-3.5 w-3.5" /> : <ScanText className="h-3.5 w-3.5" />}
+                  {geminiKey ? 'Auto-read (Gemini AI)' : 'Auto-read (Local OCR)'}
+                </>
+              )}
+            </button>
+          )}
+
           <div className="space-y-1.5 text-center">
             <p className="text-sm font-black text-white">{previewCard.name}</p>
             <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-bold text-zinc-400">
               <span className="font-mono text-zinc-200">{previewCard.baseId}</span>
               <span>·</span>
               <span>{previewCard.rarity}</span>
+              {previewCard.block && (
+                <>
+                  <span>·</span>
+                  <span>Block {previewCard.block}</span>
+                </>
+              )}
               {form.promoLabel.trim() && (
                 <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-black text-amber-300 ring-1 ring-amber-400/30">
                   {form.promoLabel.trim()}

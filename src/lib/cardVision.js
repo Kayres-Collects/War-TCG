@@ -1,5 +1,6 @@
 // Admin-only Google AI Studio (Gemini Vision) OPTCG card reader.
 // The admin's personal API key is stored ONLY in their own browser's localStorage (never in Git or Firestore).
+import { proxyUrl } from './images';
 
 export const GEMINI_KEY_STORAGE = 'war-tcg:admin-gemini-key';
 export const GEMINI_MODEL_STORAGE = 'war-tcg:admin-gemini-model-v2';
@@ -54,24 +55,40 @@ export function saveGeminiModel(modelId) {
 }
 
 // Convert any blob:/data:/https: image URL into a crisp JPEG base64 payload (<= 1400px tall) for Gemini Vision.
+function loadCrossOriginImage(src) {
+  return new Promise((resolve, reject) => {
+    const el = new Image();
+    el.crossOrigin = 'anonymous';
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('load failed'));
+    el.src = src;
+  });
+}
+
 async function imageSrcToInlineData(imgSrc) {
   if (imgSrc.startsWith('data:')) {
     const m = imgSrc.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
     if (m) return { mimeType: m[1], data: m[2] };
   }
 
-  const img = await new Promise((resolve, reject) => {
-    const el = new Image();
-    el.crossOrigin = 'anonymous';
-    el.onload = () => resolve(el);
-    el.onerror = () =>
-      reject(
-        new Error(
-          'Could not read this image URL (CORS blocked). Upload the card image file directly instead.'
-        )
-      );
-    el.src = imgSrc;
-  });
+  let img = null;
+  try {
+    img = await loadCrossOriginImage(imgSrc);
+  } catch {
+    const proxied = !imgSrc.startsWith('blob:') ? proxyUrl(imgSrc, 1000) : '';
+    if (proxied && proxied !== imgSrc) {
+      try {
+        img = await loadCrossOriginImage(proxied);
+      } catch {
+        img = null;
+      }
+    }
+  }
+  if (!img) {
+    throw new Error(
+      'Could not read this image URL (CORS blocked). Upload the card image file directly instead.'
+    );
+  }
 
   const maxSide = 1400;
   const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));

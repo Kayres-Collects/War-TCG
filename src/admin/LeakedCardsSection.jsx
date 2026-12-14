@@ -34,6 +34,7 @@ import {
   GEMINI_MODELS,
   getSavedGeminiKey,
   getSavedGeminiModel,
+  readCardWithGemini,
   saveGeminiKey,
   saveGeminiModel
 } from '../lib/cardVision';
@@ -293,7 +294,6 @@ export default function LeakedCardsSection({
     try {
       let result;
       if (useGemini) {
-        const { readCardWithGemini } = await import('../lib/cardVision');
         result = await readCardWithGemini(highResImg, {
           apiKey: geminiKey,
           model: geminiModel,
