@@ -3,12 +3,14 @@ import { AlertTriangle, Check, Clock, CopyPlus, Layers, Loader2, Sparkles, X } f
 import { useAuth } from '../auth/context';
 import { useBackClose } from '../hooks/useBackClose';
 import { useCardDb } from '../hooks/useCardDb';
+import { useBanlist } from '../hooks/useBanlist';
 import { useNow } from '../hooks/useNow';
 import { formatPrice, getCardPrice, pickCardPrice, usePrices } from '../hooks/usePrices';
 import { useInventory } from '../inventory/context';
 import { useSettings } from '../lib/settings';
 import { buildCardIndex, leaderDisplay } from '../lib/inventory';
 import { COLOR_DOT, DECK_SIZE, copiesOfBase, deckStats } from '../lib/deck';
+import { getCardBlockInfo, getDeckLegalBadge } from '../lib/regulation';
 import { openDeckShare, stopDeckShare } from '../lib/deckShare';
 import { timeLeft } from '../lib/share';
 import CardImage from '../components/CardImage';
@@ -35,6 +37,7 @@ function CostCurve({ curve }) {
 export default function SharedDeckView({ code, decksApi, onCopied, onClose }) {
   const { user } = useAuth();
   const { cards: allCards } = useCardDb();
+  const banlist = useBanlist();
   const { prices } = usePrices();
   const { dbPriceMode } = useSettings();
   const { ownedByCard } = useInventory();
@@ -88,7 +91,8 @@ export default function SharedDeckView({ code, decksApi, onCopied, onClose }) {
     () => (share ? { leader: share.leader, cards: share.cards ?? {} } : { leader: '', cards: {} }),
     [share]
   );
-  const stats = useMemo(() => deckStats(deckObj, index), [deckObj, index]);
+  const stats = useMemo(() => deckStats(deckObj, index, banlist), [deckObj, index, banlist]);
+  const legal = useMemo(() => getDeckLegalBadge(stats), [stats]);
   const leaderShown = share ? leaderDisplay(index, share.leader, share.leaderArt) : null;
 
   const groups = useMemo(
@@ -229,21 +233,56 @@ export default function SharedDeckView({ code, decksApi, onCopied, onClose }) {
               </button>
 
               {/* Deck summary, curve, and pricing */}
-              <div className={`rounded-2xl p-4 ring-1 ${stats.valid ? 'bg-emerald-500/10 ring-emerald-500/30' : 'bg-ink-850 ring-white/10'}`}>
+              <div
+                className={`rounded-2xl p-4 ring-1 ${
+                  legal.tone === 'emerald'
+                    ? 'bg-emerald-500/10 ring-emerald-500/30'
+                    : legal.tone === 'amber'
+                      ? 'bg-amber-500/10 ring-amber-500/35'
+                      : legal.tone === 'red'
+                        ? 'bg-red-500/10 ring-red-500/40'
+                        : legal.tone === 'orange'
+                          ? 'bg-orange-500/10 ring-orange-500/40'
+                          : 'bg-ink-850 ring-white/10'
+                }`}
+              >
                 <div className="flex items-center justify-between gap-2">
-                  {stats.valid ? (
+                  {legal.tone === 'emerald' ? (
                     <p className="flex items-center gap-2 text-sm font-bold text-emerald-300">
-                      <Check className="h-4 w-4" /> Tournament legal
+                      <Check className="h-4 w-4" /> Standard Legal
                     </p>
                   ) : (
-                    <p className="flex items-center gap-2 text-sm font-bold text-amber-300">
-                      <AlertTriangle className="h-4 w-4" /> {stats.total}/{DECK_SIZE} cards
+                    <p
+                      className={`flex items-center gap-2 text-sm font-bold ${
+                        legal.tone === 'red'
+                          ? 'text-red-300'
+                          : legal.tone === 'orange'
+                            ? 'text-orange-300'
+                            : 'text-amber-300'
+                      }`}
+                    >
+                      <AlertTriangle className="h-4 w-4" /> {legal.label}
                     </p>
                   )}
                   <span className="text-xs font-black tabular-nums text-zinc-400">
                     {stats.total}/{DECK_SIZE}
                   </span>
                 </div>
+                {stats.issues.length > 0 && (
+                  <ul className="mt-2 space-y-1 text-xs text-zinc-300">
+                    {stats.issues.map((i) => (
+                      <li key={i} className="leading-snug">
+                        • {i}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {stats.regulation?.rotatedCards?.length > 0 && (
+                  <p className="mt-2 text-xs text-amber-200/90 leading-snug">
+                    Extra Format Only: contains {stats.regulation.rotatedCards.length} rotated Block 1{' '}
+                    {stats.regulation.rotatedCards.length === 1 ? 'card' : 'cards'}.
+                  </p>
+                )}
                 <div className="mt-4">
                   <CostCurve curve={stats.curve} />
                 </div>
@@ -321,23 +360,46 @@ export default function SharedDeckView({ code, decksApi, onCopied, onClose }) {
                             const base = e.card?.baseId ?? e.id;
                             const owned = ownedByBase.get(base) ?? 0;
                             const needForBase = copiesOfBase(deckObj.cards, base, index);
+                            const flag = stats.regulation?.cardFlags?.get(e.id) ?? null;
+                            const blockInfo = e.card ? getCardBlockInfo(e.card, banlist) : null;
                             return (
                               <li key={e.id}>
                                 <button
                                   type="button"
                                   onClick={() => e.card && setInfo(e.card)}
-                                  className="flex w-full items-center gap-2.5 rounded-2xl bg-ink-850 p-2.5 text-left ring-1 ring-white/5 transition hover:bg-ink-800/80 hover:ring-white/15 active:scale-[0.99]"
+                                  className={`flex w-full items-center gap-2.5 rounded-2xl p-2.5 text-left ring-1 transition hover:bg-ink-800/80 active:scale-[0.99] ${
+                                    flag === 'banned'
+                                      ? 'bg-red-500/10 ring-red-500/45'
+                                      : flag === 'pair'
+                                        ? 'bg-orange-500/10 ring-orange-500/45'
+                                        : 'bg-ink-850 ring-white/5 hover:ring-white/15'
+                                  }`}
                                 >
                                   <span className="relative aspect-[63/88] w-10 shrink-0 overflow-hidden rounded-md ring-1 ring-white/10">
                                     {e.card && <CardImage card={e.card} className="absolute inset-0" />}
                                   </span>
                                   <span className="min-w-0 flex-1">
                                     <span className="block truncate text-sm font-bold text-white">{e.card?.name ?? e.id.split('_')[0]}</span>
-                                    <span className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+                                    <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500">
                                       <span className="grid h-4 w-4 place-items-center rounded-full bg-ink-700 text-[9px] font-black text-white">
                                         {e.card?.cost ?? '?'}
                                       </span>
                                       <span className="font-bold text-blood-400">{e.card?.baseId ?? e.id.split('_')[0]}</span>
+                                      {flag === 'banned' && (
+                                        <span className="rounded bg-red-500/25 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-red-200 ring-1 ring-red-400/45">
+                                          Banned
+                                        </span>
+                                      )}
+                                      {flag === 'pair' && (
+                                        <span className="rounded bg-orange-500/25 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-orange-200 ring-1 ring-orange-400/45">
+                                          Pair Ban
+                                        </span>
+                                      )}
+                                      {flag === 'rotated' && (
+                                        <span className="rounded bg-amber-500/20 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-amber-200 ring-1 ring-amber-400/40">
+                                          Block {blockInfo?.effectiveBlock ?? 1}
+                                        </span>
+                                      )}
                                       {e.card?.isAlt && <Sparkles className="h-3 w-3 text-amber-300" />}
                                       <span className={owned >= needForBase ? 'text-zinc-500' : 'text-amber-300'}>· own {owned}</span>
                                     </span>

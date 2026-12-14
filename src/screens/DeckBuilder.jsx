@@ -1,6 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Ban,
   Check,
   ChevronLeft,
   Copy,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useBackClose } from '../hooks/useBackClose';
 import { useCardDb } from '../hooks/useCardDb';
+import { useBanlist } from '../hooks/useBanlist';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { formatPrice, getCardPrice, pickCardPrice, usePrices } from '../hooks/usePrices';
 import { useMediaQuery } from '../hooks/useMediaQuery';
@@ -40,6 +42,7 @@ import {
   maxCopiesFor,
   toDecklist
 } from '../lib/deck';
+import { getCardBlockInfo, getCardRestriction, getDeckLegalBadge } from '../lib/regulation';
 import CardImage from '../components/CardImage';
 import CardSheet from '../components/CardSheet';
 import Sheet from '../components/Sheet';
@@ -79,9 +82,12 @@ function Chip({ active, onClick, children }) {
   );
 }
 
-function PoolTile({ card, count, baseCount, full, onAdd, onRemove, onInfo }) {
-  const maxed = baseCount >= maxCopiesFor(card);
+function PoolTile({ card, count, baseCount, full, banlist, onAdd, onRemove, onInfo }) {
+  const limit = maxCopiesFor(card, banlist);
+  const maxed = baseCount >= limit;
   const special = hasSpecialRules(card);
+  const restr = getCardRestriction(card, banlist);
+  const blockInfo = getCardBlockInfo(card, banlist);
   return (
     <div className="relative">
       <button
@@ -89,15 +95,31 @@ function PoolTile({ card, count, baseCount, full, onAdd, onRemove, onInfo }) {
         onClick={() => onAdd(card)}
         aria-label={`Add ${card.name}`}
         className={`relative block aspect-[63/88] w-full overflow-hidden rounded-xl ring-1 shadow-lg shadow-black/50 transition lg:hover:-translate-y-1 lg:hover:ring-white/30 active:scale-[0.94] ${
-          count ? 'ring-2 ring-blood-500' : 'ring-white/10'
+          count ? 'ring-2 ring-blood-500' : restr.status === 'banned' ? 'ring-red-500/50' : 'ring-white/10'
         } ${(maxed || full) && !count ? 'opacity-40' : ''}`}
       >
         <CardImage card={card} className="absolute inset-0" />
-        {card.isLeaked && (
+        {card.isLeaked ? (
           <span className="pointer-events-none absolute left-8 top-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-md backdrop-blur-sm ring-1 ring-white/25">
             Leaked
           </span>
-        )}
+        ) : restr.status === 'banned' ? (
+          <span className="pointer-events-none absolute left-8 top-1.5 rounded-md bg-red-600/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-md backdrop-blur-sm ring-1 ring-red-300/40">
+            Banned
+          </span>
+        ) : restr.status === 'restricted' ? (
+          <span className="pointer-events-none absolute left-8 top-1.5 rounded-md bg-amber-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-ink-950 shadow-md backdrop-blur-sm ring-1 ring-white/25">
+            Limit 1
+          </span>
+        ) : restr.status === 'pair' ? (
+          <span className="pointer-events-none absolute left-8 top-1.5 rounded-md bg-orange-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-md backdrop-blur-sm ring-1 ring-white/25">
+            Pair Ban
+          </span>
+        ) : blockInfo?.rotated ? (
+          <span className="pointer-events-none absolute left-8 top-1.5 rounded-md bg-black/80 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-amber-300 shadow-md backdrop-blur-sm ring-1 ring-amber-400/45">
+            B{blockInfo.effectiveBlock} · Extra
+          </span>
+        ) : null}
         {special && (
           <span
             className={`pointer-events-none absolute right-1.5 rounded-md bg-black/80 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 shadow-md ring-1 ring-amber-400/40 backdrop-blur-xs ${
@@ -161,7 +183,7 @@ function CostCurve({ curve }) {
   );
 }
 
-function DeckList({ stats, cards, index, ownedByBase, onSet, onInfo }) {
+function DeckList({ stats, cards, index, banlist, ownedByBase, onSet, onInfo }) {
   const groups = ['Character', 'Event', 'Stage'].map((type) => ({
     type,
     rows: stats.entries
@@ -184,15 +206,23 @@ function DeckList({ stats, cards, index, ownedByBase, onSet, onInfo }) {
               <ul className="space-y-1.5">
                 {g.rows.map((e) => {
                   const base = e.card?.baseId ?? e.id;
-                  const room = maxCopiesFor(e.card) - copiesOfBase(cards, base, index) + e.qty;
+                  const room = maxCopiesFor(e.card, banlist) - copiesOfBase(cards, base, index) + e.qty;
                   const owned = ownedByBase.get(base) ?? 0;
                   const needForBase = copiesOfBase(cards, base, index);
                   const illegal = stats.illegal.has(e.id);
+                  const flag = stats.regulation?.cardFlags?.get(e.id) ?? null;
+                  const blockInfo = e.card ? getCardBlockInfo(e.card, banlist) : null;
                   return (
                     <li
                       key={e.id}
                       className={`flex items-center gap-2.5 rounded-2xl p-2 ring-1 ${
-                        illegal ? 'bg-amber-500/10 ring-amber-500/40' : 'bg-ink-850 ring-white/5'
+                        flag === 'banned' || flag === 'restricted'
+                          ? 'bg-red-500/10 ring-red-500/45'
+                          : flag === 'pair'
+                            ? 'bg-orange-500/10 ring-orange-500/45'
+                            : illegal
+                              ? 'bg-amber-500/10 ring-amber-500/40'
+                              : 'bg-ink-850 ring-white/5'
                       }`}
                     >
                       <button
@@ -205,7 +235,7 @@ function DeckList({ stats, cards, index, ownedByBase, onSet, onInfo }) {
                         </span>
                         <span className="min-w-0">
                           <span className="block truncate text-sm font-bold">{e.card?.name ?? e.id.split('_')[0]}</span>
-                          <span className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+                          <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500">
                             <span className="grid h-4 w-4 place-items-center rounded-full bg-ink-700 text-[9px] font-black text-white">
                               {e.card?.cost ?? '?'}
                             </span>
@@ -213,6 +243,26 @@ function DeckList({ stats, cards, index, ownedByBase, onSet, onInfo }) {
                             {e.card?.isLeaked && (
                               <span className="rounded bg-fuchsia-500/20 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-fuchsia-200 ring-1 ring-fuchsia-400/40">
                                 Leaked
+                              </span>
+                            )}
+                            {flag === 'banned' && (
+                              <span className="rounded bg-red-500/25 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-red-200 ring-1 ring-red-400/45">
+                                Banned
+                              </span>
+                            )}
+                            {flag === 'pair' && (
+                              <span className="rounded bg-orange-500/25 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-orange-200 ring-1 ring-orange-400/45">
+                                Pair Ban
+                              </span>
+                            )}
+                            {flag === 'restricted' && (
+                              <span className="rounded bg-red-500/25 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-red-200 ring-1 ring-red-400/45">
+                                Limit 1
+                              </span>
+                            )}
+                            {flag === 'rotated' && (
+                              <span className="rounded bg-amber-500/20 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-amber-200 ring-1 ring-amber-400/40">
+                                B{blockInfo?.effectiveBlock ?? 1} · Extra
                               </span>
                             )}
                             {hasSpecialRules(e.card) && (
@@ -315,6 +365,7 @@ function LeaderArtSheet({ printings, current, onPick, onInfo, onClose }) {
 export default function DeckBuilder({ deck, decksApi, onClose }) {
   useBackClose(onClose);
   const { cards: allCards } = useCardDb();
+  const banlist = useBanlist();
   const { prices } = usePrices();
   const { dbPriceMode } = useSettings();
   const { ownedByCard } = useInventory();
@@ -351,7 +402,9 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
   const restr = useMemo(() => leaderRestrictions(leader), [leader]);
   const restrText = describeRestrictions(restr);
   const deckObj = useMemo(() => ({ leader: leaderId, cards }), [leaderId, cards]);
-  const stats = useMemo(() => deckStats(deckObj, index), [deckObj, index]);
+  const stats = useMemo(() => deckStats(deckObj, index, banlist), [deckObj, index, banlist]);
+  const legal = useMemo(() => getDeckLegalBadge(stats), [stats]);
+  const leaderFlag = stats.regulation?.cardFlags?.get(leader?.id) ?? null;
   const total = stats.total;
 
   const ownedByBase = useMemo(() => {
@@ -479,8 +532,8 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
 
   // ---- editing ----
   const add = (card) => {
-    const limit = maxCopiesFor(card);
-    if (copiesOfBase(cards, card.baseId, index) >= limit) return showToast(`Max ${limit} copies of ${card.baseId}`);
+    const limit = maxCopiesFor(card, banlist);
+    if (copiesOfBase(cards, card.baseId, index) >= limit) return showToast(`Max ${limit} ${limit === 1 ? 'copy' : 'copies'} of ${card.baseId}`);
     if (total >= DECK_SIZE) return showToast(`Deck is full (${DECK_SIZE})`);
     setCards((c) => ({ ...c, [card.id]: (c[card.id] ?? 0) + 1 }));
     navigator.vibrate?.(8);
@@ -543,6 +596,21 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
               {leaderShown?.isLeaked && (
                 <span className="shrink-0 rounded bg-fuchsia-500/20 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-fuchsia-200 ring-1 ring-fuchsia-400/40">
                   Leaked
+                </span>
+              )}
+              {leaderFlag === 'banned' && (
+                <span className="shrink-0 rounded bg-red-500/25 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-red-200 ring-1 ring-red-400/45">
+                  Banned
+                </span>
+              )}
+              {leaderFlag === 'pair' && (
+                <span className="shrink-0 rounded bg-orange-500/25 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-orange-200 ring-1 ring-orange-400/45">
+                  Pair Ban
+                </span>
+              )}
+              {leaderFlag === 'rotated' && (
+                <span className="shrink-0 rounded bg-amber-500/20 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-amber-200 ring-1 ring-amber-400/40">
+                  B1 · Extra
                 </span>
               )}
               {hasSpecialRules(leader) && (
@@ -670,6 +738,7 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
                       count={cards[c.id] ?? 0}
                       baseCount={copiesOfBase(cards, c.baseId, index)}
                       full={total >= DECK_SIZE}
+                      banlist={banlist}
                       onAdd={add}
                       onRemove={remove}
                       onInfo={setInfo}
@@ -683,20 +752,66 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
 
             {showDeck && (
               <div className="space-y-5 lg:sticky lg:top-28 lg:max-h-[calc(100dvh-8.5rem)] lg:overflow-y-auto lg:pr-1">
-                <div className={`rounded-2xl p-4 ring-1 ${stats.valid ? 'bg-emerald-500/10 ring-emerald-500/30' : 'bg-ink-850 ring-white/10'}`}>
-                  {stats.valid ? (
+                <div
+                  className={`rounded-2xl p-4 ring-1 ${
+                    legal.tone === 'emerald'
+                      ? 'bg-emerald-500/10 ring-emerald-500/30'
+                      : legal.tone === 'amber'
+                        ? 'bg-amber-500/10 ring-amber-500/35'
+                        : legal.tone === 'red'
+                          ? 'bg-red-500/10 ring-red-500/40'
+                          : legal.tone === 'orange'
+                            ? 'bg-orange-500/10 ring-orange-500/40'
+                            : 'bg-ink-850 ring-white/10'
+                  }`}
+                >
+                  {legal.kind === 'standard' ? (
                     <p className="flex items-center gap-2 text-sm font-bold text-emerald-300">
-                      <Check className="h-4 w-4" /> Deck is tournament legal
+                      <Check className="h-4 w-4" /> Standard Legal
                     </p>
+                  ) : legal.kind === 'extra_only' ? (
+                    <div className="space-y-1">
+                      <p className="flex items-center gap-2 text-sm font-bold text-amber-300">
+                        <AlertTriangle className="h-4 w-4 shrink-0" /> Extra Format Only
+                      </p>
+                      <p className="text-xs text-amber-200/85">
+                        Contains {stats.regulation.rotatedCards.length} rotated Block 1{' '}
+                        {stats.regulation.rotatedCards.length === 1 ? 'card' : 'cards'} (not legal in Standard).
+                      </p>
+                    </div>
                   ) : (
-                    <ul className="space-y-1 text-sm text-zinc-300">
-                      {stats.issues.map((i) => (
-                        <li key={i} className="flex items-start gap-2">
-                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
-                          {i}
-                        </li>
-                      ))}
-                    </ul>
+                    <div className="space-y-1.5">
+                      <ul className="space-y-1 text-sm text-zinc-300">
+                        {stats.issues.map((i) => {
+                          const isBanIssue = i.startsWith('Banned:') || i.startsWith('Restricted:');
+                          const isPairIssue = i.startsWith('Banned Pair:');
+                          return (
+                            <li
+                              key={i}
+                              className={`flex items-start gap-2 ${
+                                isBanIssue ? 'text-red-200' : isPairIssue ? 'text-orange-200' : ''
+                              }`}
+                            >
+                              {isBanIssue ? (
+                                <Ban className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+                              ) : isPairIssue ? (
+                                <Ban className="mt-0.5 h-4 w-4 shrink-0 text-orange-400" />
+                              ) : (
+                                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                              )}
+                              {i}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                      {stats.regulation?.rotatedCards?.length > 0 && (
+                        <p className="flex items-start gap-2 text-xs text-amber-200/90">
+                          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                          Extra Format Only: contains {stats.regulation.rotatedCards.length} rotated Block 1{' '}
+                          {stats.regulation.rotatedCards.length === 1 ? 'card' : 'cards'}.
+                        </p>
+                      )}
+                    </div>
                   )}
                   <div className="mt-4">
                     <CostCurve curve={stats.curve} />
@@ -731,7 +846,7 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
                     </div>
                   )}
                 </div>
-                <DeckList stats={stats} cards={cards} index={index} ownedByBase={ownedByBase} onSet={setQty} onInfo={setInfo} />
+                <DeckList stats={stats} cards={cards} index={index} banlist={banlist} ownedByBase={ownedByBase} onSet={setQty} onInfo={setInfo} />
               </div>
             )}
           </div>

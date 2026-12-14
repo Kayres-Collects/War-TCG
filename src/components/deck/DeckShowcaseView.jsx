@@ -1,18 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Ban,
   Check,
   ChevronLeft,
   Copy,
   Download,
   Loader2,
   QrCode,
-  Share2
+  Share2,
+  ShieldCheck
 } from 'lucide-react';
 import { renderSVG } from 'uqr';
 import { useAuth } from '../../auth/context';
 import { useBackClose } from '../../hooks/useBackClose';
 import { createDeckShare, deckShareLink } from '../../lib/deckShare';
 import { renderDeckPosterBlob } from '../../lib/deckPoster';
+import { getDeckLegalBadge } from '../../lib/regulation';
 import { useTheme } from '../../lib/themes';
 import Avatar from '../auth/Avatar';
 import CardImage from '../CardImage';
@@ -192,6 +196,16 @@ export default function DeckShowcaseView({
   const totalCounters = analytics.counters.c1000 + analytics.counters.c2000;
   const displayTitle = name?.trim() || leader?.name || 'War TCG Deck';
   const isGoldTheme = theme.id === 'gold';
+  const reg = stats.regulation ?? null;
+  const legal = useMemo(() => getDeckLegalBadge(stats, reg), [stats, reg]);
+  const leaderFlag = reg?.cardFlags?.get(leader?.id) ?? null;
+  const hasRegDetails = Boolean(
+    reg &&
+      (reg.bannedCards.length > 0 ||
+        reg.restrictedViolations.length > 0 ||
+        reg.bannedPairs.length > 0 ||
+        reg.rotatedCards.length > 0)
+  );
   const siteLabel =
     typeof window !== 'undefined'
       ? `${window.location.host}${import.meta.env.BASE_URL.replace(/\/$/, '')}`
@@ -216,6 +230,8 @@ export default function DeckShowcaseView({
       counters: analytics.counters,
       setTag: analytics.setTag,
       hasLeaked: analytics.hasLeaked,
+      legalBadge: legal,
+      cardFlags: reg?.cardFlags ?? null,
       deckValueLabel,
       builderName: profile?.username || '',
       builderPhoto: profile?.photoURL || '',
@@ -280,6 +296,17 @@ export default function DeckShowcaseView({
     flash('Share link copied!');
     setTimeout(() => setCopied(false), 1800);
   };
+
+  const legalChipClass =
+    legal.tone === 'emerald'
+      ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/40'
+      : legal.tone === 'amber'
+        ? 'bg-amber-500/15 text-amber-200 ring-amber-400/45'
+        : legal.tone === 'red'
+          ? 'bg-red-500/20 text-red-200 ring-red-400/50'
+          : legal.tone === 'orange'
+            ? 'bg-orange-500/20 text-orange-200 ring-orange-400/50'
+            : 'bg-white/[0.06] text-zinc-300 ring-white/15';
 
   return (
     <div
@@ -382,14 +409,32 @@ export default function DeckShowcaseView({
                   type="button"
                   onClick={() => leaderShown && onInspectCard?.(leaderShown)}
                   aria-label={`Inspect leader ${leader?.name || ''}`}
-                  className="group relative aspect-[63/88] w-24 shrink-0 overflow-hidden rounded-2xl bg-black shadow-2xl shadow-blood-600/20 ring-2 ring-blood-500/65 transition hover:scale-[1.02] sm:w-32 lg:w-36"
+                  className={`group relative aspect-[63/88] w-24 shrink-0 overflow-hidden rounded-2xl bg-black shadow-2xl shadow-blood-600/20 ring-2 transition hover:scale-[1.02] sm:w-32 lg:w-36 ${
+                    leaderFlag === 'banned'
+                      ? 'ring-red-500'
+                      : leaderFlag === 'pair'
+                        ? 'ring-orange-500'
+                        : 'ring-blood-500/65'
+                  }`}
                 >
                   {leaderShown && <CardImage card={leaderShown} priority className="absolute inset-0" />}
-                  {leaderShown?.isLeaked && (
+                  {leaderShown?.isLeaked ? (
                     <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-white/25">
                       Leaked
                     </span>
-                  )}
+                  ) : leaderFlag === 'banned' ? (
+                    <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-red-600/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-red-300/40">
+                      Banned
+                    </span>
+                  ) : leaderFlag === 'pair' ? (
+                    <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-orange-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-white/25">
+                      Pair Ban
+                    </span>
+                  ) : leaderFlag === 'rotated' ? (
+                    <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-black/85 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-amber-300 shadow ring-1 ring-amber-400/50">
+                      Block 1
+                    </span>
+                  ) : null}
                   <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-md bg-ink-950/90 px-1.5 py-0.5 text-[8px] font-black uppercase tracking-widest text-blood-400 ring-1 ring-blood-500/50 backdrop-blur-sm">
                     Leader
                   </span>
@@ -436,6 +481,16 @@ export default function DeckShowcaseView({
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                     <span className="rounded-lg bg-blood-500/20 px-2.5 py-1 text-[11px] font-black text-white ring-1 ring-blood-500/45 tabular-nums">
                       {stats.total} / 50 Cards
+                    </span>
+                    <span className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-black ring-1 ${legalChipClass}`}>
+                      {legal.kind === 'standard' ? (
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                      ) : legal.kind === 'banned' || legal.kind === 'pair' || legal.kind === 'restricted' ? (
+                        <Ban className="h-3.5 w-3.5" />
+                      ) : (
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                      )}
+                      {legal.label}
                     </span>
                     {leader?.colors?.length > 0 && (
                       <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/[0.05] px-2.5 py-1 text-[11px] font-bold text-zinc-200 ring-1 ring-white/10">
@@ -490,6 +545,67 @@ export default function DeckShowcaseView({
               )}
             </div>
 
+            {/* ---- Regulation / Ban / Pair Ban / Rotation Details ---- */}
+            {hasRegDetails && (
+              <div
+                className={`space-y-2 rounded-2xl p-3.5 ring-1 text-xs ${
+                  reg.bannedCards.length > 0 || reg.restrictedViolations.length > 0
+                    ? 'bg-red-500/10 ring-red-500/35'
+                    : reg.bannedPairs.length > 0
+                      ? 'bg-orange-500/10 ring-orange-500/35'
+                      : 'bg-amber-500/10 ring-amber-500/30'
+                }`}
+              >
+                {reg.bannedCards.length > 0 && (
+                  <div className="flex items-start gap-2 text-red-200">
+                    <Ban className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" />
+                    <p>
+                      <span className="font-black uppercase tracking-wider text-red-300">Banned: </span>
+                      {reg.bannedCards.map((c) => `${c.baseId} ${c.name}`).join(', ')}
+                    </p>
+                  </div>
+                )}
+                {reg.restrictedViolations.length > 0 && (
+                  <div className="flex items-start gap-2 text-red-200">
+                    <Ban className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-400" />
+                    <p>
+                      <span className="font-black uppercase tracking-wider text-red-300">Limited to 1: </span>
+                      {reg.restrictedViolations.map((c) => `${c.baseId} ${c.name} (${c.qty} in deck)`).join(', ')}
+                    </p>
+                  </div>
+                )}
+                {reg.bannedPairs.length > 0 && (
+                  <div className="flex items-start gap-2 text-orange-200">
+                    <Ban className="mt-0.5 h-3.5 w-3.5 shrink-0 text-orange-400" />
+                    <div className="space-y-0.5">
+                      {reg.bannedPairs.map((p) => (
+                        <p key={`${p.a.baseId}-${p.b.baseId}`}>
+                          <span className="font-black uppercase tracking-wider text-orange-300">Banned Pair: </span>
+                          {p.a.baseId} {p.a.name} <span className="font-black text-orange-400">+</span> {p.b.baseId}{' '}
+                          {p.b.name}
+                        </p>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {reg.rotatedCards.length > 0 && (
+                  <div className="flex items-start gap-2 text-amber-100">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-300" />
+                    <p>
+                      <span className="font-black uppercase tracking-wider text-amber-300">
+                        Extra Format Only (Block 1 · {reg.rotatedCards.length}):{' '}
+                      </span>
+                      {reg.rotatedCards
+                        .slice(0, 6)
+                        .map((c) => `${c.baseId} ${c.name}`)
+                        .join(', ')}
+                      {reg.rotatedCards.length > 6 ? ` +${reg.rotatedCards.length - 6} more` : ''}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* ---- Framed Card Grid Tray ---- */}
             <div className="rounded-3xl bg-white/[0.025] p-2.5 ring-1 ring-white/[0.07] sm:p-4">
               {sortedEntries.length === 0 ? (
@@ -498,30 +614,55 @@ export default function DeckShowcaseView({
                 </div>
               ) : (
                 <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3 md:grid-cols-5 lg:grid-cols-6 lg:gap-3">
-                  {sortedEntries.map((e) => (
-                    <button
-                      key={e.id}
-                      type="button"
-                      onClick={() => e.card && onInspectCard?.(e.card)}
-                      aria-label={`${e.card?.name || e.id} ×${e.qty}`}
-                      className="group relative aspect-[63/88] overflow-hidden rounded-xl bg-black shadow-lg shadow-black/60 ring-1 ring-white/15 transition duration-200 hover:-translate-y-1 hover:ring-blood-400/75 active:scale-[0.97]"
-                    >
-                      {e.card && <CardImage card={e.card} className="absolute inset-0" />}
-                      {e.card?.isLeaked && (
-                        <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[8px] sm:text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-white/25">
-                          Leaked
-                        </span>
-                      )}
-                      {/* Signature War TCG theme-colored pill badge */}
-                      <span
-                        className={`pointer-events-none absolute bottom-1.5 right-1.5 rounded-lg bg-gradient-to-b from-blood-400 to-blood-600 px-2 py-0.5 text-xs font-black shadow-lg ring-2 ring-ink-950 sm:px-2.5 sm:text-[13px] ${
-                          isGoldTheme ? 'text-ink-950' : 'text-white'
+                  {sortedEntries.map((e) => {
+                    const flag = reg?.cardFlags?.get(e.id) ?? null;
+                    return (
+                      <button
+                        key={e.id}
+                        type="button"
+                        onClick={() => e.card && onInspectCard?.(e.card)}
+                        aria-label={`${e.card?.name || e.id} ×${e.qty}`}
+                        className={`group relative aspect-[63/88] overflow-hidden rounded-xl bg-black shadow-lg shadow-black/60 transition duration-200 hover:-translate-y-1 hover:ring-blood-400/75 active:scale-[0.97] ${
+                          flag === 'banned' || flag === 'restricted'
+                            ? 'ring-2 ring-red-500/85'
+                            : flag === 'pair'
+                              ? 'ring-2 ring-orange-500/85'
+                              : 'ring-1 ring-white/15'
                         }`}
                       >
-                        ×{e.qty}
-                      </span>
-                    </button>
-                  ))}
+                        {e.card && <CardImage card={e.card} className="absolute inset-0" />}
+                        {e.card?.isLeaked ? (
+                          <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[8px] sm:text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-white/25">
+                            Leaked
+                          </span>
+                        ) : flag === 'banned' ? (
+                          <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-red-600/95 px-1.5 py-0.5 text-[8px] sm:text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-red-300/40">
+                            Banned
+                          </span>
+                        ) : flag === 'pair' ? (
+                          <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-orange-500/95 px-1.5 py-0.5 text-[8px] sm:text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-white/25">
+                            Pair Ban
+                          </span>
+                        ) : flag === 'restricted' ? (
+                          <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-red-600/95 px-1.5 py-0.5 text-[8px] sm:text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-red-300/40">
+                            Limit 1
+                          </span>
+                        ) : flag === 'rotated' ? (
+                          <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-black/85 px-1.5 py-0.5 text-[8px] sm:text-[9px] font-black uppercase tracking-wider text-amber-300 shadow ring-1 ring-amber-400/50">
+                            Block 1
+                          </span>
+                        ) : null}
+                        {/* Signature War TCG theme-colored pill badge */}
+                        <span
+                          className={`pointer-events-none absolute bottom-1.5 right-1.5 rounded-lg bg-gradient-to-b from-blood-400 to-blood-600 px-2 py-0.5 text-xs font-black shadow-lg ring-2 ring-ink-950 sm:px-2.5 sm:text-[13px] ${
+                            isGoldTheme ? 'text-ink-950' : 'text-white'
+                          }`}
+                        >
+                          ×{e.qty}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
             </div>

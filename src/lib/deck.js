@@ -1,3 +1,5 @@
+import { evaluateDeckRegulation, getCardRestriction } from './regulation.js';
+
 export const DECK_SIZE = 50;
 export const MAX_COPIES = 4;
 export const COLOR_DOT = {
@@ -44,7 +46,10 @@ const SPECIAL_RULES_RE = /under the rules of this game/i;
 
 export const hasUnlimitedCopies = (card) => UNLIMITED_COPIES_RE.test(card?.effect ?? '');
 
-export const maxCopiesFor = (card) => (hasUnlimitedCopies(card) ? DECK_SIZE : MAX_COPIES);
+export const maxCopiesFor = (card, banlist = null) => {
+  if (banlist && getCardRestriction(card, banlist).status === 'restricted') return 1;
+  return hasUnlimitedCopies(card) ? DECK_SIZE : MAX_COPIES;
+};
 
 export const hasSpecialRules = (card) =>
   SPECIAL_RULES_RE.test(card?.effect ?? '') ||
@@ -56,7 +61,7 @@ export const copiesOfBase = (cards, baseId, index) =>
 
 export const deckTotal = (cards) => Object.values(cards).reduce((n, q) => n + q, 0);
 
-export function deckStats(deck, index) {
+export function deckStats(deck, index, banlist = null) {
   const leader = index.byId.get(deck.leader) ?? null;
   const restr = leaderRestrictions(leader);
   const entries = Object.entries(deck.cards)
@@ -90,7 +95,22 @@ export function deckStats(deck, index) {
   if (illegal.length) issues.push(`${illegal.length} ${illegal.length === 1 ? 'card doesn’t' : 'cards don’t'} fit this leader.`);
   const unknown = entries.filter((e) => !e.card).length;
   if (unknown) issues.push(`${unknown} unknown ${unknown === 1 ? 'card' : 'cards'}.`);
-  return { leader, entries, total, curve, types, counters, issues, illegal: new Set(illegal.map((e) => e.id)), valid: !issues.length };
+  const regulation = banlist ? evaluateDeckRegulation(deck, index, banlist) : null;
+  if (regulation?.issues?.length) {
+    issues.push(...regulation.issues);
+  }
+  return {
+    leader,
+    entries,
+    total,
+    curve,
+    types,
+    counters,
+    issues,
+    illegal: new Set(illegal.map((e) => e.id)),
+    regulation,
+    valid: !issues.length
+  };
 }
 
 // "1xOP01-001" style list (leader first), the common format for sims and deck sites.

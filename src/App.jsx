@@ -5,6 +5,8 @@ import { useInfiniteScroll } from './hooks/useInfiniteScroll';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { useTabSwipe } from './hooks/useTabSwipe';
 import { formatCompactPrice, getCardPrice, pickCardPrice, usePrices } from './hooks/usePrices';
+import { useBanlist } from './hooks/useBanlist';
+import { getCardBlockInfo, getCardRestriction } from './lib/regulation';
 import { useSettings } from './lib/settings';
 import { useAuth } from './auth/context';
 import Avatar from './components/auth/Avatar';
@@ -87,12 +89,14 @@ function Logo() {
   );
 }
 
-function CardGrid({ cards, prices, onSelect }) {
+function CardGrid({ cards, prices, banlist, onSelect }) {
   const { dbPriceMode } = useSettings();
   return (
     <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 sm:gap-3 lg:gap-4">
       {cards.map((card, i) => {
         const tag = formatCompactPrice(pickCardPrice(getCardPrice(prices, card.id), dbPriceMode));
+        const blockInfo = getCardBlockInfo(card, banlist);
+        const restr = getCardRestriction(card, banlist);
         return (
           <button
             key={card.uid}
@@ -105,18 +109,47 @@ function CardGrid({ cards, prices, onSelect }) {
               priority={i < PRIORITY_COUNT}
               className="absolute inset-0 rounded-xl ring-1 ring-white/10 shadow-lg shadow-black/50 transition lg:group-hover:ring-white/30 lg:group-hover:shadow-2xl lg:group-hover:shadow-black/80"
             />
-            {card.isLeaked && (
+            {card.isLeaked ? (
               <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-md backdrop-blur-sm ring-1 ring-white/25">
                 Leaked
               </span>
-            )}
+            ) : restr.status === 'banned' ? (
+              <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-red-600/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-md backdrop-blur-sm ring-1 ring-red-300/40">
+                Banned
+              </span>
+            ) : restr.status === 'restricted' ? (
+              <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-amber-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-ink-950 shadow-md backdrop-blur-sm ring-1 ring-white/25">
+                Limit 1
+              </span>
+            ) : restr.status === 'pair' ? (
+              <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-orange-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-md backdrop-blur-sm ring-1 ring-white/25">
+                Pair Ban
+              </span>
+            ) : null}
             {tag && (
               <span className="pointer-events-none absolute right-1.5 top-1.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-black text-emerald-300 tabular-nums backdrop-blur-sm ring-1 ring-white/10">
                 {tag}
               </span>
             )}
             <div className="pointer-events-none absolute inset-x-0 bottom-0 rounded-b-xl bg-gradient-to-t from-black via-black/70 to-transparent px-1.5 pb-1.5 pt-6">
-              <p className="text-[9px] font-black tracking-wider text-blood-400">{card.baseId}</p>
+              <p className="flex items-center justify-between gap-1">
+                <span className="text-[9px] font-black tracking-wider text-blood-400">{card.baseId}</span>
+                {blockInfo && (
+                  <span
+                    className={`rounded px-1 py-[1px] text-[8px] font-black tracking-wider ${
+                      blockInfo.isBlockX
+                        ? 'bg-amber-400/25 text-amber-300'
+                        : blockInfo.isUpgraded
+                          ? 'bg-emerald-500/25 text-emerald-300'
+                          : blockInfo.rotated
+                            ? 'bg-orange-500/25 text-orange-300'
+                            : 'bg-white/10 text-zinc-300'
+                    }`}
+                  >
+                    {blockInfo.shortLabel}
+                  </span>
+                )}
+              </p>
               <p className="truncate text-[11px] font-semibold text-white">{card.name}</p>
             </div>
           </button>
@@ -130,6 +163,7 @@ function CardGrid({ cards, prices, onSelect }) {
 export default function App() {
   const { cards, packs, loading, error } = useCardDb();
   const { prices } = usePrices();
+  const banlist = useBanlist();
   const { status, user, profile, signOut } = useAuth();
   const isGuest = status === 'guest';
   const isDesktop = useMediaQuery('(min-width: 1024px)');
@@ -536,7 +570,7 @@ export default function App() {
                       </button>
                     </div>
                   )}
-                  <CardGrid cards={displayedCards} prices={prices} onSelect={setInspectCard} />
+                  <CardGrid cards={displayedCards} prices={prices} banlist={banlist} onSelect={setInspectCard} />
                   {hasMore && (
                     <div ref={sentinelRef} className="flex justify-center py-8">
                       <button

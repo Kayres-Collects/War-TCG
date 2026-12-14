@@ -3,8 +3,10 @@ import { ClipboardPaste, Search, Sparkles } from 'lucide-react';
 import Sheet from '../Sheet';
 import CardImage from '../CardImage';
 import { useCardDb } from '../../hooks/useCardDb';
+import { useBanlist } from '../../hooks/useBanlist';
 import { buildCardIndex } from '../../lib/inventory';
 import { COLOR_DOT, hasSpecialRules, parseDecklist } from '../../lib/deck';
+import { getCardBlockInfo, getCardRestriction } from '../../lib/regulation';
 import { COLOR_NAMES } from '../../lib/cardFilter';
 import { ErrorNote, PrimaryButton } from '../auth/fields';
 
@@ -39,6 +41,7 @@ function PasteList({ index, onCreate }) {
 
 export default function LeaderPicker({ title = 'Pick a leader', allowPaste = true, allowAlt = true, showSpecialRules = true, accent = 'red', onPick, onClose }) {
   const { cards } = useCardDb();
+  const banlist = useBanlist();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
   const [mode, setMode] = useState('pick');
   const [text, setText] = useState('');
@@ -134,6 +137,8 @@ export default function LeaderPicker({ title = 'Pick a leader', allowPaste = tru
             <div className="grid grid-cols-3 lg:grid-cols-4 gap-2.5 lg:gap-3">
               {leaders.map((l) => {
                 const special = showSpecialRules && hasSpecialRules(l);
+                const restr = showSpecialRules ? getCardRestriction(l, banlist) : { status: 'legal' };
+                const blockInfo = showSpecialRules ? getCardBlockInfo(l, banlist) : null;
                 return (
                   <button
                     key={l.id}
@@ -143,7 +148,7 @@ export default function LeaderPicker({ title = 'Pick a leader', allowPaste = tru
                   >
                     <div className="relative aspect-[63/88] overflow-hidden rounded-xl ring-1 ring-white/10 shadow-lg shadow-black/50">
                       <CardImage card={l} className="absolute inset-0" />
-                      {l.isLeaked && (
+                      {l.isLeaked ? (
                         <span
                           className={`pointer-events-none absolute left-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-md backdrop-blur-sm ring-1 ring-white/25 ${
                             special ? 'bottom-1.5' : 'top-1.5'
@@ -151,7 +156,23 @@ export default function LeaderPicker({ title = 'Pick a leader', allowPaste = tru
                         >
                           Leaked
                         </span>
-                      )}
+                      ) : restr.status === 'banned' ? (
+                        <span
+                          className={`pointer-events-none absolute left-1.5 rounded-md bg-red-600/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-md backdrop-blur-sm ring-1 ring-red-300/40 ${
+                            special ? 'bottom-1.5' : 'top-1.5'
+                          }`}
+                        >
+                          Banned
+                        </span>
+                      ) : restr.status === 'pair' ? (
+                        <span
+                          className={`pointer-events-none absolute left-1.5 rounded-md bg-orange-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-md backdrop-blur-sm ring-1 ring-white/25 ${
+                            special ? 'bottom-1.5' : 'top-1.5'
+                          }`}
+                        >
+                          Pair Ban
+                        </span>
+                      ) : null}
                       {special && (
                         <span className="pointer-events-none absolute inset-x-1 top-1 rounded-md bg-black/80 px-1 py-0.5 text-center text-[9px] font-bold text-amber-300 ring-1 ring-amber-400/35 backdrop-blur-xs">
                           Special rules
@@ -163,7 +184,16 @@ export default function LeaderPicker({ title = 'Pick a leader', allowPaste = tru
                       {l.colors.map((c) => (
                         <span key={c} className={`h-2 w-2 rounded-full ${COLOR_DOT[c]}`} />
                       ))}
-                      {l.baseId}
+                      <span>{l.baseId}</span>
+                      {blockInfo && (
+                        <span
+                          className={`ml-auto rounded px-1 py-[0.5px] text-[8px] font-black ${
+                            blockInfo.rotated ? 'bg-amber-500/20 text-amber-300' : 'bg-white/5 text-zinc-400'
+                          }`}
+                        >
+                          {blockInfo.shortLabel}
+                        </span>
+                      )}
                     </p>
                   </button>
                 );

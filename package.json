@@ -13,6 +13,7 @@
     "sync-don": "node scripts/sync-don.mjs && node scripts/build-thumbs.mjs && node scripts/build-scan-index.mjs",
     "sync-promos": "node scripts/sync-promos.mjs && node scripts/build-thumbs.mjs && node scripts/build-scan-index.mjs",
     "sync-prices": "node scripts/sync-prices.mjs",
+    "sync-banlist": "node scripts/sync-banlist.mjs",
     "build-thumbs": "node scripts/build-thumbs.mjs",
     "build-scan-index": "node scripts/build-scan-index.mjs",
     "build-icons": "node scripts/build-icons.mjs",

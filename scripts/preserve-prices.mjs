@@ -60,3 +60,25 @@ if (remoteInfo.count > 0 && remoteInfo.ms > localInfo.ms) {
     `[preserve-prices] Built data/prices.json (${localInfo.updatedAt || 'none'}) is already up to date.`
   );
 }
+
+// Also preserve newer data/banlist.json from gh-pages if the nightly action updated it since last commit.
+const distBanlistPath = resolve('dist/data/banlist.json');
+if (existsSync(distBanlistPath)) {
+  try {
+    const localBan = JSON.parse(readFileSync(distBanlistPath, 'utf8'));
+    const localMs = localBan?.updatedAt ? Date.parse(localBan.updatedAt) : -1;
+    const remoteBanRaw = execFileSync('git', ['show', 'FETCH_HEAD:data/banlist.json'], {
+      encoding: 'utf8',
+      maxBuffer: 4 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'ignore']
+    });
+    const remoteBan = JSON.parse(remoteBanRaw);
+    const remoteMs = remoteBan?.updatedAt ? Date.parse(remoteBan.updatedAt) : -1;
+    if (Array.isArray(remoteBan?.banned) && remoteMs > localMs) {
+      writeFileSync(distBanlistPath, remoteBanRaw, 'utf8');
+      console.log(`[preserve-prices] Preserved newer gh-pages data/banlist.json (${remoteBan.updatedAt}).`);
+    }
+  } catch {
+    // First deploy before banlist.json exists on gh-pages — keep built file.
+  }
+}

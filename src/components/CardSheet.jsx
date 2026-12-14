@@ -1,13 +1,16 @@
-import { useEffect, useState } from 'react';
-import { Archive, Check, ExternalLink, Flag, Zap } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Archive, Ban, Check, ExternalLink, Flag, ShieldAlert, Zap } from 'lucide-react';
 import CardImage from './CardImage';
 import CardEffectText from './CardEffectText';
 import Sheet from './Sheet';
 import { proxyUrl } from '../lib/images';
 import { useAuth } from '../auth/context';
+import { useCardDb } from '../hooks/useCardDb';
+import { useBanlist } from '../hooks/useBanlist';
 import { useInventory } from '../inventory/context';
 import { formatPrice, formatPriceDate, getCardPrice, tcgplayerUrl, usePrices } from '../hooks/usePrices';
 import { submitPriceReport, subscribeUserOpenPriceReportIds } from '../lib/priceOverrides';
+import { getCardBlockInfo, getCardRestriction } from '../lib/regulation';
 
 const COLOR_BG = {
   Red: 'bg-red-500',
@@ -30,6 +33,8 @@ function Stat({ label, value }) {
 export default function CardSheet({ card, onClose, onAddToInventory }) {
   const [hiResLoaded, setHiResLoaded] = useState(false);
   const { status, user, profile } = useAuth();
+  const { cards } = useCardDb();
+  const banlist = useBanlist();
   const owned = useInventory()?.ownedByCard.get(card.id) ?? 0;
   const { prices, updatedAt } = usePrices();
   const priceInfo = getCardPrice(prices, card.id);
@@ -37,6 +42,20 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
   const canReportPrice = status === 'signedIn' && Boolean(user?.uid);
   const [openReportedIds, setOpenReportedIds] = useState(() => new Set());
   const [submitStatus, setSubmitStatus] = useState('idle'); // 'idle' | 'sending' | 'error'
+
+  const blockInfo = useMemo(() => getCardBlockInfo(card, banlist), [card, banlist]);
+  const restriction = useMemo(() => getCardRestriction(card, banlist), [card, banlist]);
+  const pairedNames = useMemo(() => {
+    if (restriction.status !== 'pair' || !restriction.pairWith.length) return [];
+    const byBase = new Map();
+    for (const c of cards) {
+      if (c.baseId && !byBase.has(c.baseId)) byBase.set(c.baseId, c.name);
+    }
+    return restriction.pairWith.map((id) => {
+      const name = byBase.get(id);
+      return name ? `${id} ${name}` : id;
+    });
+  }, [restriction, cards]);
 
   useEffect(() => {
     if (!canReportPrice) return undefined;
@@ -99,6 +118,37 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
               <span className="rounded-full bg-blood-500/15 px-2.5 py-0.5 font-bold text-blood-300 ring-1 ring-blood-500/30">
                 {card.baseId}
               </span>
+              {blockInfo && (
+                <span
+                  className={`rounded-full px-2.5 py-0.5 font-bold ring-1 ${
+                    blockInfo.isBlockX
+                      ? 'bg-amber-400/20 text-amber-300 ring-amber-400/40'
+                      : blockInfo.isUpgraded
+                        ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/35'
+                        : blockInfo.rotated
+                          ? 'bg-orange-500/20 text-orange-200 ring-orange-400/40'
+                          : 'bg-white/[0.07] text-zinc-200 ring-white/15'
+                  }`}
+                >
+                  {blockInfo.label}
+                  {blockInfo.rotated ? ' · Extra Only' : ''}
+                </span>
+              )}
+              {restriction.status === 'banned' && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-red-500/25 px-2.5 py-0.5 font-black uppercase tracking-wider text-red-200 ring-1 ring-red-400/50">
+                  <Ban className="h-3 w-3" /> Banned
+                </span>
+              )}
+              {restriction.status === 'restricted' && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/25 px-2.5 py-0.5 font-black uppercase tracking-wider text-amber-200 ring-1 ring-amber-400/50">
+                  <ShieldAlert className="h-3 w-3" /> Limited 1
+                </span>
+              )}
+              {restriction.status === 'pair' && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/25 px-2.5 py-0.5 font-black uppercase tracking-wider text-orange-200 ring-1 ring-orange-400/50">
+                  <ShieldAlert className="h-3 w-3" /> Banned Pair
+                </span>
+              )}
               {card.isLeaked && (
                 <span className="rounded-full bg-fuchsia-500/20 px-2.5 py-0.5 font-black uppercase tracking-wider text-fuchsia-200 ring-1 ring-fuchsia-400/40">
                   Leaked
@@ -121,6 +171,36 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
               </div>
             )}
           </div>
+
+          {restriction.status === 'banned' && (
+            <p className="rounded-2xl bg-red-500/15 px-3.5 py-2.5 text-xs font-semibold text-red-200 ring-1 ring-red-400/35">
+              <strong className="font-black text-red-100">Banned:</strong> Cannot be included in official Standard or Extra Regulation decks.
+            </p>
+          )}
+          {restriction.status === 'restricted' && (
+            <p className="rounded-2xl bg-amber-500/15 px-3.5 py-2.5 text-xs font-semibold text-amber-200 ring-1 ring-amber-400/35">
+              <strong className="font-black text-amber-100">Restricted:</strong> Limited to 1 copy per deck in official tournaments.
+            </p>
+          )}
+          {restriction.status === 'pair' && pairedNames.length > 0 && (
+            <p className="rounded-2xl bg-orange-500/15 px-3.5 py-2.5 text-xs font-semibold text-orange-200 ring-1 ring-orange-400/35">
+              <strong className="font-black text-orange-100">Banned Pair:</strong> Cannot be used in the same deck as{' '}
+              {pairedNames.join(' or ')}.
+            </p>
+          )}
+          {restriction.status !== 'banned' && blockInfo?.rotated && (
+            <p className="rounded-2xl bg-orange-500/12 px-3.5 py-2.5 text-xs font-semibold text-orange-200 ring-1 ring-orange-400/30">
+              <strong className="font-black text-orange-100">{blockInfo.label} (Rotated):</strong> Legal in Extra Regulation only — not legal in Standard Regulation.
+            </p>
+          )}
+          {restriction.status !== 'banned' && !blockInfo?.rotated && (blockInfo?.isBlockX || blockInfo?.isUpgraded) && (
+            <p className="rounded-2xl bg-emerald-500/12 px-3.5 py-2.5 text-xs font-semibold text-emerald-200 ring-1 ring-emerald-400/30">
+              <strong className="font-black text-emerald-100">{blockInfo.label} (Standard Legal):</strong>{' '}
+              {blockInfo.isBlockX
+                ? 'Super Parallel Rare card number — permitted in Standard Regulation in any printing.'
+                : `Treated as Block ${blockInfo.effectiveBlock} in any printing under Bandai’s official block update.`}
+            </p>
+          )}
 
           {card.isLeaked && (
             <p className="rounded-2xl bg-fuchsia-500/12 px-3.5 py-2.5 text-xs font-semibold text-fuchsia-200 ring-1 ring-fuchsia-400/30">

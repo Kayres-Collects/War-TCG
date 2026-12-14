@@ -112,12 +112,24 @@ async function run() {
           ? `https://en.onepiece-cardgame.com/${c.img_url.replace(/^(\.\.\/|\/)+/, '')}`
           : '';
 
+        // Preserve printed block icon (1..N or 'X'). Bandai's online cardlist erroneously tags OP05-*
+        // Characters as block 1 even though their printed block icon is 2; correct that known glitch.
+        let block = c.block_number ?? null;
+        if (typeof block === 'string') {
+          const trimmed = block.trim().toUpperCase();
+          block = trimmed === 'X' ? 'X' : /^\d+$/.test(trimmed) ? Number(trimmed) : null;
+        }
+        if (block === 1 && /^OP05-/i.test(baseId)) {
+          block = 2;
+        }
+
         allCards.push({
           uid,
           id: c.id,
           baseId,
           isAlt: c.id.includes('_'),
           packId,
+          block,
           name: c.name || '',
           rarity: c.rarity || '',
           category: c.category || '',

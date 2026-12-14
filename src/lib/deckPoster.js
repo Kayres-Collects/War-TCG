@@ -99,6 +99,8 @@ export async function renderDeckPosterBlob({
   counters,
   setTag,
   hasLeaked,
+  legalBadge,
+  cardFlags,
   deckValueLabel,
   builderName,
   builderPhoto,
@@ -199,6 +201,34 @@ export async function renderDeckPosterBlob({
   ctx.textBaseline = 'middle';
   ctx.fillText('LEADER', leadX + 51, leadY + leadH - 21);
 
+  const drawFlagPill = (x, y, flag) => {
+    const spec =
+      flag === 'banned'
+        ? { text: 'BANNED', bg: 'rgba(220, 38, 38, 0.95)', fg: '#ffffff', w: 68 }
+        : flag === 'pair'
+          ? { text: 'PAIR BAN', bg: 'rgba(249, 115, 22, 0.95)', fg: '#ffffff', w: 76 }
+          : flag === 'restricted'
+            ? { text: 'LIMIT 1', bg: 'rgba(220, 38, 38, 0.95)', fg: '#ffffff', w: 64 }
+            : flag === 'rotated'
+              ? { text: 'BLOCK 1', bg: 'rgba(9, 9, 11, 0.88)', fg: '#fcd34d', stroke: 'rgba(251, 191, 36, 0.65)', w: 68 }
+              : null;
+    if (!spec) return;
+    roundRectPath(ctx, x, y, spec.w, 22, 6);
+    ctx.fillStyle = spec.bg;
+    ctx.fill();
+    if (spec.stroke) {
+      ctx.strokeStyle = spec.stroke;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+    ctx.fillStyle = spec.fg;
+    ctx.font = '900 11px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(spec.text, x + spec.w / 2, y + 11);
+  };
+
+  const leaderFlag = cardFlags?.get?.(leader?.id) ?? null;
   if (leaderShown?.isLeaked) {
     roundRectPath(ctx, leadX + 10, leadY + 10, 74, 24, 7);
     ctx.fillStyle = 'rgba(217, 70, 239, 0.95)';
@@ -206,6 +236,8 @@ export async function renderDeckPosterBlob({
     ctx.fillStyle = '#ffffff';
     ctx.font = '900 12px system-ui, -apple-system, sans-serif';
     ctx.fillText('LEAKED', leadX + 47, leadY + 22);
+  } else if (leaderFlag) {
+    drawFlagPill(leadX + 10, leadY + 10, leaderFlag);
   }
 
   // Right QR card inside hero banner
@@ -306,6 +338,17 @@ export async function renderDeckPosterBlob({
   const chips = [
     { text: `${total} / 50 Cards`, bg: `${accentMid}2a`, stroke: `${accentLight}88`, color: '#ffffff' }
   ];
+  if (legalBadge?.label) {
+    const legalStyles = {
+      emerald: { bg: 'rgba(16, 185, 129, 0.16)', stroke: 'rgba(52, 211, 153, 0.5)', color: '#6ee7b7' },
+      amber: { bg: 'rgba(245, 158, 11, 0.16)', stroke: 'rgba(251, 191, 36, 0.55)', color: '#fde68a' },
+      red: { bg: 'rgba(239, 68, 68, 0.22)', stroke: 'rgba(248, 113, 113, 0.6)', color: '#fecaca' },
+      orange: { bg: 'rgba(249, 115, 22, 0.22)', stroke: 'rgba(251, 146, 60, 0.6)', color: '#fed7aa' },
+      zinc: { bg: 'rgba(255, 255, 255, 0.06)', stroke: 'rgba(255, 255, 255, 0.16)', color: '#d4d4d8' }
+    };
+    const st = legalStyles[legalBadge.tone] || legalStyles.zinc;
+    chips.push({ text: legalBadge.shortLabel || legalBadge.label, ...st });
+  }
   if (leader?.colors?.length) {
     chips.push({
       text: leader.colors.join(' / '),
@@ -412,10 +455,16 @@ export async function renderDeckPosterBlob({
     const row = Math.floor(idx / COLS);
     const x = PAD + trayPad + col * (cardW + GAP);
     const y = trayTop + trayPad + row * (cardH + GAP);
+    const flag = cardFlags?.get?.(e.id) ?? null;
 
     drawCoverImage(ctx, cardImgs[idx], x, y, cardW, cardH, 14);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle =
+      flag === 'banned' || flag === 'restricted'
+        ? 'rgba(239, 68, 68, 0.9)'
+        : flag === 'pair'
+          ? 'rgba(249, 115, 22, 0.9)'
+          : 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = flag === 'banned' || flag === 'restricted' || flag === 'pair' ? 3 : 1.8;
     roundRectPath(ctx, x, y, cardW, cardH, 14);
     ctx.stroke();
 
@@ -428,6 +477,8 @@ export async function renderDeckPosterBlob({
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText('LEAKED', x + 41, y + 19);
+    } else if (flag) {
+      drawFlagPill(x + 8, y + 8, flag);
     }
 
     // War TCG themed angled/pill quantity badge in bottom-right corner

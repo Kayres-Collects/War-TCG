@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
 import { ClipboardPaste, Layers, Plus, QrCode } from 'lucide-react';
 import { useCardDb } from '../hooks/useCardDb';
+import { useBanlist } from '../hooks/useBanlist';
 import { buildCardIndex, leaderDisplay } from '../lib/inventory';
 import { COLOR_DOT, DECK_SIZE, deckStats } from '../lib/deck';
+import { getDeckLegalBadge } from '../lib/regulation';
 import { timeAgo } from '../lib/share';
 import CardImage from '../components/CardImage';
 import LeaderPicker from '../components/deck/LeaderPicker';
@@ -34,6 +36,7 @@ function leaderTintStyle(colors) {
 
 export default function DecksScreen({ decksApi, onOpen }) {
   const { cards } = useCardDb();
+  const banlist = useBanlist();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
   const [picking, setPicking] = useState(false);
   const [enteringCode, setEnteringCode] = useState(false);
@@ -151,9 +154,20 @@ export default function DecksScreen({ decksApi, onOpen }) {
 
       <ul className="space-y-2.5 lg:grid lg:grid-cols-2 xl:grid-cols-3 lg:gap-4 lg:space-y-0">
         {decks.map((d) => {
-          const stats = deckStats(d, index);
+          const stats = deckStats(d, index, banlist);
+          const legal = getDeckLegalBadge(stats);
           const leader = stats.leader && leaderDisplay(index, d.leader, d.leaderArt);
           const tintStyle = leaderTintStyle(leader?.colors);
+          const pillTone =
+            legal.tone === 'emerald'
+              ? 'bg-emerald-500/20 text-emerald-300'
+              : legal.tone === 'amber'
+                ? 'bg-amber-500/20 text-amber-200 ring-1 ring-amber-400/35'
+                : legal.tone === 'red'
+                  ? 'bg-red-500/25 text-red-200 ring-1 ring-red-400/45'
+                  : legal.tone === 'orange'
+                    ? 'bg-orange-500/25 text-orange-200 ring-1 ring-orange-400/45'
+                    : 'bg-ink-900/75 text-zinc-200 ring-1 ring-white/10';
           return (
             <li key={d.id}>
               <button
@@ -175,14 +189,12 @@ export default function DecksScreen({ decksApi, onOpen }) {
                     {leader?.colors.map((c) => <span key={c} className={`h-2.5 w-2.5 rounded-full ${COLOR_DOT[c]}`} />)}
                     <span className="truncate">{leader?.name ?? d.leader}</span>
                   </span>
-                  <span className="mt-1.5 flex items-center gap-2 text-[11px]">
-                    <span
-                      className={`rounded-full px-2 py-0.5 font-black tabular-nums backdrop-blur-xs ${
-                        stats.valid ? 'bg-emerald-500/20 text-emerald-300' : 'bg-ink-900/75 text-zinc-200 ring-1 ring-white/10'
-                      }`}
-                    >
+                  <span className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className={`rounded-full px-2 py-0.5 font-black tabular-nums backdrop-blur-xs ${pillTone}`}>
                       {stats.total}/{DECK_SIZE}
-                      {stats.valid && ' ✓'}
+                      {legal.kind === 'standard' && ' · Standard ✓'}
+                      {legal.kind === 'extra_only' && ' · Extra Only'}
+                      {(legal.kind === 'banned' || legal.kind === 'pair' || legal.kind === 'restricted') && ` · ${legal.shortLabel}`}
                     </span>
                     <span className="text-zinc-400 drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]">{timeAgo(d.updatedAt)}</span>
                   </span>

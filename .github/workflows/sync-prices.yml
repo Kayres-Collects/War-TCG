@@ -26,20 +26,25 @@ jobs:
       - name: Fetch latest TCGplayer prices via TCGCSV
         run: node scripts/sync-prices.mjs
 
-      - name: Publish data/prices.json to gh-pages
+      - name: Fetch latest official Bandai banlist & block rotation exceptions
+        run: node scripts/sync-banlist.mjs || echo "Banlist sync skipped (keeping previous banlist.json)"
+
+      - name: Publish data/prices.json & data/banlist.json to gh-pages
         run: |
           cp public/data/prices.json /tmp/prices.json
-          git checkout -- public/data/prices.json
+          [ -f public/data/banlist.json ] && cp public/data/banlist.json /tmp/banlist.json || true
+          git checkout -- public/data/prices.json public/data/banlist.json 2>/dev/null || true
           git fetch origin gh-pages
           git checkout -B gh-pages origin/gh-pages
           mkdir -p data
           cp /tmp/prices.json data/prices.json
+          [ -f /tmp/banlist.json ] && cp /tmp/banlist.json data/banlist.json || true
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ -z "$(git status --porcelain data/prices.json)" ]; then
-            echo "No price changes."
+          if [ -z "$(git status --porcelain data/prices.json data/banlist.json)" ]; then
+            echo "No price or banlist changes."
           else
-            git add data/prices.json
-            git commit -m "chore: update daily card prices"
+            git add data/prices.json data/banlist.json
+            git commit -m "chore: update daily card prices & banlist"
             git push origin gh-pages
           fi
