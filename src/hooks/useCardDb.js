@@ -50,7 +50,8 @@ function setCodeReleaseScore(prefix, num) {
     if (num <= 28) return 11.2 + num * 0.01;
     if (num === 29) return 14.1;
     if (num <= 36) return 17.1 + (num - 30) * 0.01;
-    return 18.1 + (num - 36) * 0.5;
+    if (num <= 38) return 18.1 + (num - 36) * 0.01;
+    return 19.1 + (num - 38) * 0.1;
   }
   return -1;
 }
