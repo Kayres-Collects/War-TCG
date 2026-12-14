@@ -1,6 +1,7 @@
 import { collection, deleteField, doc, onSnapshot, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { db } from './firebase';
 import { parseTcgplayerProductId } from './priceOverrides';
+import { parseOptionalBlock } from './regulation';
 
 export const customCardsDocRef = () => (db ? doc(db, 'config', 'customCards') : null);
 
@@ -88,6 +89,7 @@ export function normalizeCustomCard(idKey, raw) {
     packId: 'custom',
     name: name.slice(0, 120),
     rarity: isDon ? 'DON!!' : String(raw.rarity || 'P').trim().slice(0, 20),
+    block: isDon ? null : parseOptionalBlock(raw.block),
     category,
     colors: isDon ? [] : colors,
     cost: isDon ? null : parseOptionalInt(raw.cost),
@@ -213,6 +215,7 @@ export async function adminSaveCustomCard({ card, adminUid, isEdit = false }) {
     isAlt: normalized.isAlt,
     name: normalized.name,
     rarity: normalized.rarity,
+    block: normalized.block,
     category: normalized.category,
     colors: normalized.colors,
     cost: normalized.cost,

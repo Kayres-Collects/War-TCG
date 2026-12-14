@@ -31,6 +31,7 @@ import {
 import { adminIndexCardForScanner } from '../lib/scannerLearning';
 import { parseTcgplayerProductId } from '../lib/priceOverrides';
 import { CATEGORY_NAMES, COLOR_NAMES } from '../lib/cardFilter';
+import { BLOCK_OPTIONS } from '../lib/regulation';
 import { formatPrice, getCardPrice, usePrices } from '../hooks/usePrices';
 import CardImage from '../components/CardImage';
 import LeakedCardsSection from './LeakedCardsSection';
@@ -51,6 +52,7 @@ const EMPTY_FORM = {
   isAlt: true,
   category: 'Character',
   rarity: 'P',
+  block: '',
   colors: [],
   cost: '',
   power: '',
@@ -77,6 +79,7 @@ function formFromCustomCard(c) {
     isAlt: Boolean(c.isAlt),
     category: c.category || 'Character',
     rarity: c.rarity || 'P',
+    block: c.block != null ? String(c.block) : '',
     colors: c.colors || [],
     cost: c.cost ?? '',
     power: c.power ?? '',
@@ -232,6 +235,7 @@ export default function CustomCardsTab({
       isAlt: true,
       category: baseCard.category || 'Character',
       rarity: baseCard.rarity || 'P',
+      block: baseCard.block != null ? String(baseCard.block) : '',
       colors: [...(baseCard.colors || [])],
       cost: baseCard.cost ?? '',
       power: baseCard.power ?? '',
@@ -322,6 +326,7 @@ export default function CustomCardsTab({
           promoLabel: form.promoLabel.trim(),
           category: form.category,
           rarity: isDon ? 'DON!!' : form.rarity,
+          block: isDon ? null : form.block,
           colors: isDon ? [] : form.colors,
           cost: isDon ? null : form.cost,
           power: isDon ? null : form.power,
@@ -392,6 +397,7 @@ export default function CustomCardsTab({
     name: form.name.trim() || 'Card Name',
     category: form.category,
     rarity: isDon ? 'DON!!' : form.rarity,
+    block: isDon ? null : form.block || null,
     colors: isDon ? [] : form.colors,
     cost: form.cost !== '' ? Number(form.cost) : null,
     power: form.power !== '' ? Number(form.power) : null,
@@ -753,7 +759,7 @@ export default function CustomCardsTab({
               </label>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className={`grid gap-3 ${isDon ? 'sm:grid-cols-2' : 'sm:grid-cols-4'}`}>
               <label className="space-y-1">
                 <span className="text-[11px] font-bold text-zinc-400">Unique Printing ID *</span>
                 <input
@@ -803,6 +809,26 @@ export default function CustomCardsTab({
                   ))}
                 </select>
               </label>
+
+              {!isDon && (
+                <label className="space-y-1">
+                  <span className="text-[11px] font-bold text-zinc-400">Block #</span>
+                  <select
+                    value={form.block}
+                    onChange={(e) => setField({ block: e.target.value })}
+                    className={fieldCls}
+                  >
+                    <option value="" className="bg-ink-900">
+                      Auto / None
+                    </option>
+                    {BLOCK_OPTIONS.map((b) => (
+                      <option key={b} value={b} className="bg-ink-900">
+                        Block {b}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             </div>
 
             {!isDon && (
@@ -1128,6 +1154,7 @@ export default function CustomCardsTab({
                     </div>
                     <p className="font-mono text-[11px] font-semibold text-zinc-400">
                       {c.id} · Display: {c.baseId} · {c.rarity}
+                      {c.block != null ? ` · Block ${c.block}` : ''}
                     </p>
                     <div className="flex flex-wrap items-center gap-2 text-[11px]">
                       {priceInfo?.effective ? (

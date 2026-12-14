@@ -15,6 +15,7 @@ import { db } from './firebase';
 import { sanitizeCardId, tcgplayerImageUrl } from './customCards';
 import { parseTcgplayerProductId } from './priceOverrides';
 import { toDecklist } from './deck';
+import { parseOptionalBlock } from './regulation';
 
 export const leakedGroupsRef = () => (db ? collection(db, 'leakedGroups') : null);
 export const leakedCardsRef = () => (db ? collection(db, 'leakedCards') : null);
@@ -58,6 +59,7 @@ export function normalizeLeakedCard(idKey, raw) {
     packId: leakGroupId ? `leak:${leakGroupId}` : 'leaked',
     name: name.slice(0, 120),
     rarity: isDon ? 'DON!!' : String(raw.rarity || 'L').trim().slice(0, 20),
+    block: isDon ? null : parseOptionalBlock(raw.block),
     category,
     colors: isDon ? [] : colors,
     cost: isDon ? null : parseOptionalInt(raw.cost),
@@ -171,6 +173,7 @@ export async function adminSaveLeakedCard({ card, adminUid, isEdit = false, prev
     isAlt: isDon ? false : Boolean(card?.isAlt),
     category,
     rarity: isDon ? 'DON!!' : String(card?.rarity || 'C').trim().slice(0, 20),
+    block: isDon ? null : parseOptionalBlock(card?.block),
     colors: isDon ? [] : (Array.isArray(card?.colors) ? card.colors : []),
     cost: isDon ? null : parseOptionalInt(card?.cost),
     power: isDon ? null : parseOptionalInt(card?.power),

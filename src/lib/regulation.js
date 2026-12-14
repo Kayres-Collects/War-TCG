@@ -95,23 +95,34 @@ function inferBlockFromSetCode(baseId) {
   return null;
 }
 
+export const BLOCK_OPTIONS = ['1', '2', '3', '4', '5', '6', 'X'];
+
+export function parseOptionalBlock(val) {
+  if (val === '' || val === null || val === undefined) return null;
+  const s = String(val).trim().toUpperCase();
+  if (!s) return null;
+  if (s === 'X') return 'X';
+  if (/^[1-9]$/.test(s)) return Number(s);
+  return null;
+}
+
 export function cardBaseId(card) {
   if (!card) return '';
   return String(card.baseId || card.id || '').split('_')[0].toUpperCase();
 }
 
 export function getCardBlockInfo(card, reg) {
-  if (!card || card.category === 'DON!!' || card.isLeaked) return null;
+  if (!card || card.category === 'DON!!') return null;
   const r = reg?.bannedSet ? reg : normalizeBanlist(reg);
   const base = cardBaseId(card);
 
-  let printed = card.block ?? null;
-  if (typeof printed === 'string') {
-    const t = printed.trim().toUpperCase();
-    printed = t === 'X' ? 'X' : /^\d+$/.test(t) ? Number(t) : null;
-  }
+  let printed = parseOptionalBlock(card.block);
   if (printed === 1 && /^OP05-/i.test(base)) printed = 2;
-  if (printed == null) printed = inferBlockFromSetCode(base);
+  if (card.isLeaked) {
+    if (printed == null) return null;
+  } else if (printed == null) {
+    printed = inferBlockFromSetCode(base);
+  }
 
   const isBlockX = printed === 'X' || r.blockXSet.has(base);
   if (isBlockX) {

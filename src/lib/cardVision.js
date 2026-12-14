@@ -95,6 +95,7 @@ Read every detail from this One Piece TCG card image accurately and return ONLY 
   "name": "Exact English card name. If the card is in Japanese, translate the character/card name into official English OPTCG naming.",
   "category": "One of: Leader, Character, Event, Stage, DON!!",
   "rarity": "Rarity code from the white box in the bottom-right: L, C, UC, R, SR, SEC, SP, TR, P, or DON!!. Empty string if unreadable.",
+  "block": "Block number inside the devil-fruit block icon in the bottom-right corner next to the card ID: '1', '2', '3', '4', '5', '6', or 'X'. Empty string for DON!! or if unreadable.",
   "isAlt": false,
   "colors": ["Array of 1 or 2 colors from: Red, Green, Blue, Purple, Black, Yellow (read from the bottom-left color hexagon and borders)"],
   "cost": "For Leader: Life number as string (e.g. '4' or '5'). For Character/Event/Stage: Cost number from top-left circle as string (e.g. '3'). Empty string for DON!! or unreadable.",
@@ -133,6 +134,11 @@ function normalizeVisionResult(raw) {
   if (!VALID_RARITIES.has(rarity)) {
     rarity = category === 'Leader' ? 'L' : isDon ? 'DON!!' : '';
   }
+
+  const rawBlock = String(obj.block ?? '')
+    .trim()
+    .toUpperCase();
+  const block = !isDon && (rawBlock === 'X' || /^[1-9]$/.test(rawBlock)) ? rawBlock : '';
 
   const colors = isDon
     ? []
@@ -178,6 +184,7 @@ function normalizeVisionResult(raw) {
     name: String(obj.name || '').trim(),
     category,
     rarity,
+    block,
     isAlt: Boolean(obj.isAlt),
     colors,
     cost,

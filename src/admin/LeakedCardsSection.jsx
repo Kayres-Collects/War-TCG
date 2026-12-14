@@ -39,6 +39,7 @@ import {
 } from '../lib/cardVision';
 import { parseTcgplayerProductId } from '../lib/priceOverrides';
 import { CATEGORY_NAMES, COLOR_NAMES } from '../lib/cardFilter';
+import { BLOCK_OPTIONS } from '../lib/regulation';
 import { buildCardIndex } from '../lib/inventory';
 
 const RARITY_OPTIONS = ['L', 'C', 'UC', 'R', 'SR', 'SEC', 'SP', 'TR', 'P', 'DON!!'];
@@ -55,6 +56,7 @@ const EMPTY_LEAK_FORM = {
   isAlt: false,
   category: 'Character',
   rarity: 'R',
+  block: '',
   colors: [],
   cost: '',
   power: '',
@@ -76,6 +78,7 @@ function formFromLeakedCard(c) {
     isAlt: Boolean(c.isAlt),
     category: c.category || 'Character',
     rarity: c.rarity || 'R',
+    block: c.block != null ? String(c.block) : '',
     colors: [...(c.colors || [])],
     cost: c.cost ?? '',
     power: c.power ?? '',
@@ -335,6 +338,10 @@ export default function LeakedCardsSection({
         patch.rarity = result.rarity;
         filled.push('Rarity');
       }
+      if (result.block) {
+        patch.block = result.block;
+        filled.push('Block');
+      }
       if (useGemini && typeof result.isAlt === 'boolean') {
         patch.isAlt = result.isAlt;
       }
@@ -533,6 +540,7 @@ export default function LeakedCardsSection({
           isAlt: isDon ? false : form.isAlt,
           category: form.category,
           rarity: isDon ? 'DON!!' : form.rarity,
+          block: isDon ? null : form.block,
           colors: form.colors,
           cost: form.cost,
           power: form.power,
@@ -559,6 +567,7 @@ export default function LeakedCardsSection({
         setForm({
           ...EMPTY_LEAK_FORM,
           leakGroupId: group?.id || '',
+          block: form.block,
           id: group?.setCode ? `${group.setCode}-` : ''
         });
         setNotice(`Added ${saved.id} (${saved.name}) — ready for the next card.`);
@@ -1043,7 +1052,7 @@ export default function LeakedCardsSection({
               </label>
             </div>
 
-            <div className="grid gap-2.5 sm:grid-cols-3">
+            <div className="grid gap-2.5 sm:grid-cols-4">
               <label className="space-y-1">
                 <span className="block text-[10px] font-black uppercase tracking-wider text-zinc-400">Category</span>
                 <select
@@ -1070,6 +1079,23 @@ export default function LeakedCardsSection({
                   {RARITY_OPTIONS.map((r) => (
                     <option key={r} value={r}>
                       {r}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="space-y-1">
+                <span className="block text-[10px] font-black uppercase tracking-wider text-zinc-400">Block #</span>
+                <select
+                  value={isDon ? '' : form.block}
+                  disabled={isDon}
+                  onChange={(e) => setField({ block: e.target.value })}
+                  className={fieldCls}
+                >
+                  <option value="">None</option>
+                  {BLOCK_OPTIONS.map((b) => (
+                    <option key={b} value={b}>
+                      Block {b}
                     </option>
                   ))}
                 </select>
@@ -1370,6 +1396,7 @@ export default function LeakedCardsSection({
                       <p className="truncate text-xs font-black text-white">{c.name}</p>
                       <p className="text-[10px] text-zinc-400">
                         {c.category} · {c.rarity}
+                        {c.block != null ? ` · Block ${c.block}` : ''}
                         {c.colors?.length ? ` · ${c.colors.join('/')}` : ''}
                       </p>
                       {isOfficial && (
