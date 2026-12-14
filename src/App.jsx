@@ -24,7 +24,7 @@ import { formatCompactPrice, formatPrice, getCardPrice, pickCardPrice, usePrices
 import { usePriceWatch } from './hooks/usePriceWatch';
 import { useBanlist } from './hooks/useBanlist';
 import { formatPriceDelta } from './lib/priceWatch';
-import { getCardBlockInfo, getCardRestriction } from './lib/regulation';
+import { getCardBlockInfo } from './lib/regulation';
 import { useSettings } from './lib/settings';
 import { useAuth } from './auth/context';
 import Avatar from './components/auth/Avatar';
@@ -115,7 +115,6 @@ function CardGrid({ cards, prices, banlist, watchedMap, onSelect }) {
       {cards.map((card, i) => {
         const tag = formatCompactPrice(pickCardPrice(getCardPrice(prices, card.id), dbPriceMode));
         const blockInfo = getCardBlockInfo(card, banlist);
-        const restr = getCardRestriction(card, banlist);
         const watching = Boolean(watchedMap?.[card.id]);
         return (
           <button
@@ -129,23 +128,11 @@ function CardGrid({ cards, prices, banlist, watchedMap, onSelect }) {
               priority={i < PRIORITY_COUNT}
               className="absolute inset-0 rounded-xl ring-1 ring-white/10 shadow-lg shadow-black/50 transition lg:group-hover:ring-white/30 lg:group-hover:shadow-2xl lg:group-hover:shadow-black/80"
             />
-            {card.isLeaked ? (
+            {card.isLeaked && (
               <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-md backdrop-blur-sm ring-1 ring-white/25">
                 Leaked
               </span>
-            ) : restr.status === 'banned' ? (
-              <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-red-600/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-md backdrop-blur-sm ring-1 ring-red-300/40">
-                Banned
-              </span>
-            ) : restr.status === 'restricted' ? (
-              <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-amber-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-ink-950 shadow-md backdrop-blur-sm ring-1 ring-white/25">
-                Limit 1
-              </span>
-            ) : restr.status === 'pair' ? (
-              <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-orange-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-md backdrop-blur-sm ring-1 ring-white/25">
-                Pair Ban
-              </span>
-            ) : null}
+            )}
             {tag && (
               <span className="pointer-events-none absolute right-1.5 top-1.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-black text-emerald-300 tabular-nums backdrop-blur-sm ring-1 ring-white/10">
                 {tag}

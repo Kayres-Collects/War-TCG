@@ -284,20 +284,7 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
                 </a>
               </div>
               {canReportPrice && (
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-white/5 pt-2.5">
-                  <button
-                    type="button"
-                    onClick={handleToggleWatch}
-                    aria-pressed={watching}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-black ring-1 transition active:scale-95 ${
-                      watching
-                        ? 'bg-sky-500/20 text-sky-200 ring-sky-400/50 shadow-sm shadow-sky-500/20 hover:bg-sky-500/25'
-                        : 'bg-ink-800 text-zinc-300 ring-white/10 hover:bg-ink-700 hover:text-white'
-                    }`}
-                  >
-                    <Eye className={`h-3.5 w-3.5 ${watching ? 'text-sky-300' : 'text-zinc-400'}`} />
-                    {watching ? 'Watching price' : 'Price Watch'}
-                  </button>
+                <div className="mt-2 flex justify-start border-t border-white/5 pt-2">
                   <button
                     type="button"
                     disabled={reportState === 'sending' || reportState === 'done'}
@@ -328,54 +315,56 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
                   </button>
                 </div>
               )}
-              {watchNotice && (
-                <p className="mt-2 text-[11px] font-semibold text-sky-300">{watchNotice}</p>
-              )}
             </div>
           ) : canReportPrice && !card.isLeaked ? (
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleToggleWatch}
-                  aria-pressed={watching}
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-black ring-1 transition active:scale-95 ${
-                    watching
-                      ? 'bg-sky-500/20 text-sky-200 ring-sky-400/50'
-                      : 'bg-ink-850 text-zinc-300 ring-white/10 hover:text-white'
-                  }`}
-                >
-                  <Eye className={`h-3.5 w-3.5 ${watching ? 'text-sky-300' : 'text-zinc-400'}`} />
-                  {watching ? 'Watching price' : 'Price Watch'}
-                </button>
-                <button
-                  type="button"
-                  disabled={reportState === 'sending' || reportState === 'done'}
-                  onClick={handleReportPrice}
-                  className={`inline-flex items-center gap-1 rounded-xl bg-ink-850 px-3 py-1.5 text-[11px] font-semibold ring-1 ring-white/10 transition ${
-                    reportState === 'done'
-                      ? 'text-emerald-400'
-                      : reportState === 'error'
-                        ? 'text-blood-300'
-                        : 'text-zinc-400 hover:text-white active:scale-95'
-                  }`}
-                >
-                  {reportState === 'done' ? (
-                    <>
-                      <Check className="h-3 w-3" /> Missing price reported — thanks!
-                    </>
-                  ) : reportState === 'sending' ? (
-                    'Reporting…'
-                  ) : (
-                    <>
-                      <Flag className="h-3 w-3" /> Report missing price / link
-                    </>
-                  )}
-                </button>
-              </div>
-              {watchNotice && <p className="text-[11px] font-semibold text-sky-300">{watchNotice}</p>}
+            <div className="flex justify-start">
+              <button
+                type="button"
+                disabled={reportState === 'sending' || reportState === 'done'}
+                onClick={handleReportPrice}
+                className={`inline-flex items-center gap-1 rounded-xl bg-ink-850 px-3 py-1.5 text-[11px] font-semibold ring-1 ring-white/10 transition ${
+                  reportState === 'done'
+                    ? 'text-emerald-400'
+                    : reportState === 'error'
+                      ? 'text-blood-300'
+                      : 'text-zinc-400 hover:text-white active:scale-95'
+                }`}
+              >
+                {reportState === 'done' ? (
+                  <>
+                    <Check className="h-3 w-3" /> Missing price reported — thanks!
+                  </>
+                ) : reportState === 'sending' ? (
+                  'Reporting…'
+                ) : (
+                  <>
+                    <Flag className="h-3 w-3" /> Report missing price / link
+                  </>
+                )}
+              </button>
             </div>
           ) : null}
+
+          {canReportPrice && (priceInfo || !card.isLeaked) && (
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={handleToggleWatch}
+                aria-pressed={watching}
+                className={`flex w-full items-center justify-center gap-2 rounded-2xl py-3 text-sm font-black ring-1 transition active:scale-[0.98] ${
+                  watching
+                    ? 'bg-sky-500/20 text-sky-200 ring-sky-400/50 shadow-sm shadow-sky-500/15 hover:bg-sky-500/25'
+                    : 'bg-ink-850 text-zinc-200 ring-white/10 hover:bg-ink-800 hover:text-white'
+                }`}
+              >
+                <Eye className={`h-4 w-4 ${watching ? 'text-sky-300' : 'text-zinc-400'}`} />
+                {watching ? 'Watching price' : 'Watch price'}
+              </button>
+              {watchNotice && (
+                <p className="text-center text-[11px] font-semibold text-sky-300">{watchNotice}</p>
+              )}
+            </div>
+          )}
 
           {onAddToInventory && (
             <button
