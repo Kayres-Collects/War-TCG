@@ -9,6 +9,7 @@ import {
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
+  ScanLine,
   Shield,
   Store,
   X
@@ -35,11 +36,18 @@ export default function AdminShell({
     pendingFeatureCount = 0,
     pendingProxyCount = 0,
     openPriceReportCount = 0,
+    openScanMistakeCount = 0,
     openBugCount = 0,
     openFlagCount = 0
   } = attention || {};
   const totalAttention =
-    pendingClaimCount + pendingFeatureCount + pendingProxyCount + openPriceReportCount + openBugCount + openFlagCount;
+    pendingClaimCount +
+    pendingFeatureCount +
+    pendingProxyCount +
+    openPriceReportCount +
+    openScanMistakeCount +
+    openBugCount +
+    openFlagCount;
   const availSheets = availableSheetsFrom(shop);
   const shopPaused = Boolean(shop?.ordersClosed);
 
@@ -292,6 +300,16 @@ export default function AdminShell({
                 >
                   <Flag className="h-3.5 w-3.5" />
                   {openPriceReportCount} {openPriceReportCount === 1 ? 'price flag' : 'price flags'}
+                </button>
+              )}
+              {openScanMistakeCount > 0 && activeTab !== 'catalog' && (
+                <button
+                  type="button"
+                  onClick={() => onSelectTab('catalog')}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500/15 px-2.5 py-1.5 text-xs font-bold text-sky-200 ring-1 ring-sky-400/35 transition hover:bg-sky-500/25"
+                >
+                  <ScanLine className="h-3.5 w-3.5" />
+                  {openScanMistakeCount} {openScanMistakeCount === 1 ? 'misscan' : 'misscans'}
                 </button>
               )}
               {pendingFeatureCount > 0 && activeTab !== 'features' && (

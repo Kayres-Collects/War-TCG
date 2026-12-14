@@ -8,9 +8,11 @@ import {
   ExternalLink,
   ImagePlus,
   Layers,
+  Loader2,
   Pencil,
   Plus,
   RotateCcw,
+  ScanLine,
   Search,
   Sparkles,
   Trash2,
@@ -26,11 +28,13 @@ import {
   sanitizeCardId,
   tcgplayerImageUrl
 } from '../lib/customCards';
+import { adminIndexCardForScanner } from '../lib/scannerLearning';
 import { parseTcgplayerProductId } from '../lib/priceOverrides';
 import { CATEGORY_NAMES, COLOR_NAMES } from '../lib/cardFilter';
 import { formatPrice, getCardPrice, usePrices } from '../hooks/usePrices';
 import CardImage from '../components/CardImage';
 import LeakedCardsSection from './LeakedCardsSection';
+import ScannerAdminSection from './ScannerAdminSection';
 
 const RARITY_OPTIONS = ['P', 'C', 'UC', 'R', 'SR', 'SEC', 'L', 'SP', 'TR', 'DON!!'];
 const ATTRIBUTE_OPTIONS = ['Strike', 'Slash', 'Ranged', 'Special', 'Wisdom'];
@@ -88,9 +92,18 @@ function formFromCustomCard(c) {
   };
 }
 
-export default function CustomCardsTab({ cards, baseCards = [], customCards, leakedCards = [], leakedGroups = [], adminUid }) {
+export default function CustomCardsTab({
+  cards,
+  baseCards = [],
+  customCards,
+  leakedCards = [],
+  leakedGroups = [],
+  scanSamples = [],
+  scanMistakes = [],
+  adminUid
+}) {
   const { prices } = usePrices();
-  const [section, setSection] = useState('custom'); // 'custom' | 'leaked'
+  const [section, setSection] = useState('custom'); // 'custom' | 'leaked' | 'scanner'
   const [mode, setMode] = useState('clone'); // 'clone' | 'blank' | 'don'
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
@@ -99,6 +112,8 @@ export default function CustomCardsTab({ cards, baseCards = [], customCards, lea
   const [statsOpen, setStatsOpen] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [indexingId, setIndexingId] = useState(null);
+  const [lastSavedCard, setLastSavedCard] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [listQuery, setListQuery] = useState('');
@@ -106,6 +121,21 @@ export default function CustomCardsTab({ cards, baseCards = [], customCards, lea
   const photoInputRef = useRef(null);
 
   const existingIds = useMemo(() => new Set(cards.map((c) => c.id)), [cards]);
+  const indexedCardIdSet = useMemo(() => new Set(scanSamples.map((s) => s.cardId)), [scanSamples]);
+
+  const handleIndexForScanner = async (card) => {
+    if (!card?.id || indexingId) return;
+    setIndexingId(card.id);
+    setError('');
+    try {
+      await adminIndexCardForScanner({ card, kind: 'catalog', note: 'Custom card', adminUid });
+      setNotice(`Indexed ${card.name} (${card.id}) — now live in Card Scanner!`);
+    } catch (err) {
+      setError(err?.message || 'Could not index card for scanner. Make sure firestore.rules are published.');
+    } finally {
+      setIndexingId(null);
+    }
+  };
 
   // Base (non-alt, non-DON) cards for fast "Clone Existing Card" picker
   const baseCatalog = useMemo(() => {
@@ -309,8 +339,9 @@ export default function CustomCardsTab({ cards, baseCards = [], customCards, lea
         isEdit: Boolean(editingId)
       });
 
+      setLastSavedCard(saved);
       setNotice(
-        `${editingId ? 'Updated' : 'Added'} ${saved.name} (${saved.id}) — now live in Cards, Inventory, Decks, and Camera Scanner!`
+        `${editingId ? 'Updated' : 'Added'} ${saved.name} (${saved.id}) — now live in Cards, Inventory, and Decks!`
       );
       setEditingId(null);
       setClonedFrom(null);
@@ -370,7 +401,7 @@ export default function CustomCardsTab({ cards, baseCards = [], customCards, lea
 
   return (
     <div className="space-y-6">
-      {/* Sub-section Switcher: Promos & Missing Cards vs Leaked Cards */}
+      {/* Sub-section Switcher: Promos & Missing Cards vs Leaked Cards vs Scanner & Misscans */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-ink-850/90 p-2 ring-1 ring-white/[0.08]">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
@@ -411,11 +442,42 @@ export default function CustomCardsTab({ cards, baseCards = [], customCards, lea
               {leakedCards.length}
             </span>
           </button>
+          <button
+            type="button"
+            onClick={() => setSection('scanner')}
+            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-black transition ${
+              section === 'scanner'
+                ? 'bg-sky-500 text-ink-950 shadow-sm'
+                : 'text-zinc-400 hover:bg-ink-800 hover:text-white'
+            }`}
+          >
+            <ScanLine className="h-3.5 w-3.5" />
+            Scanner &amp; Misscans
+            {scanMistakes.length > 0 ? (
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-black tabular-nums ${
+                  section === 'scanner' ? 'bg-black/20 text-ink-950' : 'bg-amber-400 text-ink-950'
+                }`}
+              >
+                {scanMistakes.length}
+              </span>
+            ) : scanSamples.length > 0 ? (
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-black tabular-nums ${
+                  section === 'scanner' ? 'bg-black/20 text-ink-950' : 'bg-sky-500/15 text-sky-300'
+                }`}
+              >
+                {scanSamples.length}
+              </span>
+            ) : null}
+          </button>
         </div>
         <p className="px-2 text-[11px] text-zinc-400">
           {section === 'leaked'
             ? `${leakedGroups.length} leak ${leakedGroups.length === 1 ? 'group' : 'groups'} · auto-replaced when official cards sync`
-            : 'Permanent custom promos, Dash Packs & DON!!'}
+            : section === 'scanner'
+              ? `${scanSamples.length} live samples · ${scanMistakes.length} player misscan ${scanMistakes.length === 1 ? 'ping' : 'pings'}`
+              : 'Permanent custom promos, Dash Packs & DON!!'}
         </p>
       </div>
 
@@ -426,6 +488,16 @@ export default function CustomCardsTab({ cards, baseCards = [], customCards, lea
           customCards={customCards}
           leakedCards={leakedCards}
           leakedGroups={leakedGroups}
+          scanSamples={scanSamples}
+          adminUid={adminUid}
+        />
+      ) : section === 'scanner' ? (
+        <ScannerAdminSection
+          cards={cards}
+          customCards={customCards}
+          leakedCards={leakedCards}
+          scanSamples={scanSamples}
+          scanMistakes={scanMistakes}
           adminUid={adminUid}
         />
       ) : (
@@ -486,9 +558,26 @@ export default function CustomCardsTab({ cards, baseCards = [], customCards, lea
             </div>
           )}
           {notice && (
-            <div className="flex items-center gap-2 rounded-2xl bg-emerald-500/15 px-4 py-3 text-xs font-semibold text-emerald-200 ring-1 ring-emerald-500/35">
-              <Check className="h-4 w-4 shrink-0" />
-              <span>{notice}</span>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-emerald-500/15 px-4 py-3 text-xs font-semibold text-emerald-200 ring-1 ring-emerald-500/35">
+              <span className="flex items-center gap-2">
+                <Check className="h-4 w-4 shrink-0" />
+                <span>{notice}</span>
+              </span>
+              {lastSavedCard && (
+                <button
+                  type="button"
+                  disabled={indexingId === lastSavedCard.id}
+                  onClick={() => handleIndexForScanner(lastSavedCard)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-sky-500/20 px-3 py-1.5 text-[11px] font-black text-sky-200 ring-1 ring-sky-400/40 hover:bg-sky-500/30 disabled:opacity-50"
+                >
+                  {indexingId === lastSavedCard.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ScanLine className="h-3.5 w-3.5" />
+                  )}
+                  {indexedCardIdSet.has(lastSavedCard.id) ? 'Re-index Scanner' : 'Index for Scanner'}
+                </button>
+              )}
             </div>
           )}
 
@@ -1062,6 +1151,26 @@ export default function CustomCardsTab({ cards, baseCards = [], customCards, lea
                     </div>
                   </div>
                   <div className="flex shrink-0 flex-col gap-1.5">
+                    <button
+                      type="button"
+                      disabled={indexingId === c.id}
+                      onClick={() => handleIndexForScanner(c)}
+                      title={indexedCardIdSet.has(c.id) ? 'Re-index card for Card Scanner' : 'Add this card to live Card Scanner index'}
+                      className={`inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold ring-1 transition disabled:opacity-50 ${
+                        indexedCardIdSet.has(c.id)
+                          ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/35 hover:bg-emerald-500/25'
+                          : 'bg-sky-500/15 text-sky-200 ring-sky-400/35 hover:bg-sky-500/25'
+                      }`}
+                    >
+                      {indexingId === c.id ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : indexedCardIdSet.has(c.id) ? (
+                        <Check className="h-3 w-3" />
+                      ) : (
+                        <ScanLine className="h-3 w-3" />
+                      )}
+                      {indexedCardIdSet.has(c.id) ? 'Indexed' : 'Index'}
+                    </button>
                     <button
                       type="button"
                       onClick={() => startEdit(c)}

@@ -76,6 +76,7 @@ import {
 } from '../lib/admin';
 import { DEFAULT_SHOP_SETTINGS, availableSheetsFrom, subscribeAllProxyOrders, subscribeShopSettings } from '../lib/shop';
 import { isPriceReport } from '../lib/priceOverrides';
+import { subscribeAdminScanSamples, subscribeScanMistakes } from '../lib/scannerLearning';
 import { describeSettings, modeLabel } from '../lib/play';
 import Avatar from '../components/auth/Avatar';
 import CardImage from '../components/CardImage';
@@ -118,6 +119,7 @@ const ACTION_BADGE = {
   price_override: ['Price Fix', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
   custom_card: ['Card Catalog', 'bg-amber-400/15 text-amber-300 ring-amber-400/30'],
   leaked_card: ['Leaked Cards', 'bg-fuchsia-500/20 text-fuchsia-200 ring-fuchsia-400/35'],
+  scan_sample: ['Scanner Index', 'bg-sky-500/20 text-sky-200 ring-sky-400/35'],
   temp_ban: ['Temp Ban', 'bg-orange-500/15 text-orange-300 ring-orange-500/30'],
   perma_ban: ['Perma Ban', 'bg-blood-500/20 text-blood-300 ring-blood-500/40'],
   unban: ['Unban', 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30'],
@@ -1476,6 +1478,8 @@ export default function AdminApp() {
   const [featureGroups, setFeatureGroups] = useState([]);
   const [shop, setShop] = useState({ exists: false, ...DEFAULT_SHOP_SETTINGS });
   const [proxyOrders, setProxyOrders] = useState([]);
+  const [scanSamples, setScanSamples] = useState([]);
+  const [scanMistakes, setScanMistakes] = useState([]);
 
   const now = useNow(30_000);
   const { cards, baseCards, customCards, leakedCards, leakedGroups } = useCardDb({ includeHiddenLeaks: true });
@@ -1593,7 +1597,9 @@ export default function AdminApp() {
         () => setFeatureGroups([])
       ),
       subscribeShopSettings(setShop),
-      subscribeAllProxyOrders(setProxyOrders)
+      subscribeAllProxyOrders(setProxyOrders),
+      subscribeAdminScanSamples(setScanSamples),
+      subscribeScanMistakes(setScanMistakes)
     ];
     return () => unsubs.forEach((u) => u());
   }, [admin]);
@@ -1646,6 +1652,7 @@ export default function AdminApp() {
   const openBugCount = useMemo(() => generalBugReports.filter((r) => r.status === 'open').length, [generalBugReports]);
   const pendingFeatureCount = useMemo(() => featureRequests.filter((r) => r.status === 'pending').length, [featureRequests]);
   const pendingProxyCount = useMemo(() => proxyOrders.filter((o) => o.status === 'pending').length, [proxyOrders]);
+  const openScanMistakeCount = scanMistakes.length;
   const adminDisplayName = useMemo(
     () => players.find((p) => p.id === user?.uid)?.username || user?.displayName || user?.email?.split('@')[0] || 'Admin',
     [players, user]
@@ -1760,9 +1767,10 @@ export default function AdminApp() {
         {
           id: 'catalog',
           label: 'Card Catalog',
-          hint: 'Promos, DON!! & leaked cards',
-          description: 'Add missing promos, DON!! cards, or temporary leaked card groups live into the database.',
+          hint: 'Promos, leaks & scanner index',
+          description: 'Add missing promos, DON!! cards, temporary leaked sets, and live Card Scanner fingerprints.',
           icon: Layers,
+          badge: openScanMistakeCount,
           meta:
             customCards.length + leakedCards.length
               ? String(customCards.length + leakedCards.length)
@@ -1857,6 +1865,7 @@ export default function AdminApp() {
         pendingFeatureCount,
         pendingProxyCount,
         openPriceReportCount,
+        openScanMistakeCount,
         openBugCount,
         openFlagCount
       }}
@@ -1895,6 +1904,8 @@ export default function AdminApp() {
           customCards={customCards}
           leakedCards={leakedCards}
           leakedGroups={leakedGroups}
+          scanSamples={scanSamples}
+          scanMistakes={scanMistakes}
           adminUid={user.uid}
         />
       )}

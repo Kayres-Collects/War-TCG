@@ -19,6 +19,7 @@ import {
   Plus,
   RotateCcw,
   ScanLine,
+  Search,
   Sparkles,
   SunDim,
   SwitchCamera,
@@ -27,6 +28,7 @@ import {
   VolumeX,
   X
 } from 'lucide-react';
+import { useAuth } from '../auth/context';
 import { useBackClose } from '../hooks/useBackClose';
 import { useCardDb } from '../hooks/useCardDb';
 import { formatPrice, getCardPrice, pickCardPrice, usePrices } from '../hooks/usePrices';
@@ -40,8 +42,17 @@ import {
   extractDescriptor,
   isBlankDescriptor,
   loadScanIndex,
-  matchRegion
+  matchRegion,
+  mergeExtraVectorsIntoScanIndex
 } from '../lib/cardScanner';
+import {
+  decodeAdminScanEntries,
+  decodeLocalScanEntries,
+  fetchAdminScanSamples,
+  reportScanMistake,
+  saveLocalScanSample,
+  subscribeLocalScanSamples
+} from '../lib/scannerLearning';
 import CardImage from './CardImage';
 
 // WCS2 thresholds: require real score + separation over #2 so empty desks/playmats never false-lock,
@@ -261,7 +272,8 @@ export default function CardScanner({
   onClose
 }) {
   const isBulk = mode === 'bulk';
-  const { cards, customCards } = useCardDb();
+  const { user, profile } = useAuth();
+  const { cards, customCards, leakedCards } = useCardDb();
   const { prices } = usePrices();
   const { inventoryPriceMode } = useSettings();
   const inv = useInventory();
@@ -277,8 +289,15 @@ export default function CardScanner({
   const focusRingTimerRef = useRef(null);
   const pinchRef = useRef(null);
   const boxDragRef = useRef(null);
+  const lastBulkCaptureRef = useRef(null);
+  const learnedToastTimerRef = useRef(null);
 
   const [indexReady, setIndexReady] = useState(false);
+  const [adminSamples, setAdminSamples] = useState([]);
+  const [localSamples, setLocalSamples] = useState([]);
+  const [overrideOpen, setOverrideOpen] = useState(false);
+  const [overrideQuery, setOverrideQuery] = useState('');
+  const [learnedToast, setLearnedToast] = useState('');
   const [cameraError, setCameraError] = useState('');
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
@@ -297,7 +316,7 @@ export default function CardScanner({
   const [hint, setHint] = useState('Loading scanner…');
   const [liveScore, setLiveScore] = useState(0);
 
-  // Lookup mode state: { card, score, top }
+  // Lookup mode state: { card, originalCard, score, top, desc, glareRatio, learned }
   const [lookupMatch, setLookupMatch] = useState(null);
 
   // Bulk mode state
@@ -386,6 +405,11 @@ export default function CardScanner({
 
   const handleBack = () => {
     if (saving) return false;
+    if (overrideOpen) {
+      setOverrideOpen(false);
+      setOverrideQuery('');
+      return false;
+    }
     if (confirmDiscard) {
       setConfirmDiscard(false);
       return false;
@@ -416,7 +440,7 @@ export default function CardScanner({
   });
   useEffect(() => {
     loopStateRef.current = {
-      paused: paused || adjustingBox || confirmDiscard,
+      paused: paused || adjustingBox || confirmDiscard || overrideOpen,
       lookupLocked: !isBulk && Boolean(lookupMatch),
       muted,
       defaultVariant,
@@ -425,7 +449,7 @@ export default function CardScanner({
       evAvailable: Boolean(evConfig),
       antiGlareEv
     };
-  }, [paused, adjustingBox, confirmDiscard, isBulk, lookupMatch, muted, defaultVariant, defaultCond, reviewOpen, evConfig, antiGlareEv]);
+  }, [paused, adjustingBox, confirmDiscard, overrideOpen, isBulk, lookupMatch, muted, defaultVariant, defaultCond, reviewOpen, evConfig, antiGlareEv]);
 
   // Keep the screen awake during hands-free stand scanning.
   useEffect(() => {
@@ -479,6 +503,7 @@ export default function CardScanner({
       return [{ key, card, variant, cond, qty: 1, top: topHits ?? [] }, ...prev];
     });
     setLastScannedKey(key);
+    return key;
   };
 
   const lockOnResult = (res) => {
@@ -490,12 +515,27 @@ export default function CardScanner({
     votePoolRef.current.prevDesc = null;
     triggerFeedback();
     if (isBulk) {
-      addCardToQueue(card, res.top);
+      const key = addCardToQueue(card, res.top);
+      lastBulkCaptureRef.current = {
+        key,
+        guessedCard: card,
+        score: res.best.score,
+        glareRatio: res.glareRatio ?? 0,
+        desc: res.desc
+      };
       bulkPhaseRef.current = { phase: 'awaiting_slide', lockedDesc: res.desc, armAt: 0 };
       lastFrameDescRef.current = res.desc;
       setHint('Added! Slide next card under');
     } else {
-      setLookupMatch({ card, score: res.best.score, top: res.top });
+      setLookupMatch({
+        card,
+        originalCard: card,
+        score: res.best.score,
+        top: res.top,
+        desc: res.desc,
+        glareRatio: res.glareRatio ?? 0,
+        learned: false
+      });
     }
   };
 
@@ -504,19 +544,48 @@ export default function CardScanner({
     lockOnResultRef.current = lockOnResult;
   });
 
-  // Append any admin-added custom cards not yet baked into scan-index.bin so they are scannable immediately.
+  // Load admin-curated live scanSamples from Firestore and subscribe to this device's private local learned overrides.
+  useEffect(() => {
+    let active = true;
+    fetchAdminScanSamples()
+      .then((list) => {
+        if (active) setAdminSamples(list || []);
+      })
+      .catch(() => {});
+    const unsubLocal = subscribeLocalScanSamples((list) => {
+      if (active) setLocalSamples(list || []);
+    });
+    return () => {
+      active = false;
+      unsubLocal();
+      clearTimeout(learnedToastTimerRef.current);
+    };
+  }, []);
+
+  // Merge scan-index.bin + live admin scanSamples + unindexed custom/leaked cards + private local learned overrides.
   useEffect(() => {
     if (!indexReady || !baseScanIndexRef.current) return;
     let cancelled = false;
-    extendScanIndexWithCustomCards(baseScanIndexRef.current, customCards)
-      .then((merged) => {
-        if (!cancelled && merged) scanIndexRef.current = merged;
-      })
-      .catch(() => {});
+    (async () => {
+      let merged = baseScanIndexRef.current;
+      const adminEntries = decodeAdminScanEntries(adminSamples);
+      if (adminEntries.length) {
+        merged = mergeExtraVectorsIntoScanIndex(merged, adminEntries);
+      }
+      const unindexedCatalog = [...(customCards || []), ...(leakedCards || [])];
+      if (unindexedCatalog.length) {
+        merged = await extendScanIndexWithCustomCards(merged, unindexedCatalog);
+      }
+      const localEntries = decodeLocalScanEntries(localSamples);
+      if (localEntries.length) {
+        merged = mergeExtraVectorsIntoScanIndex(merged, localEntries);
+      }
+      if (!cancelled && merged) scanIndexRef.current = merged;
+    })().catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [indexReady, customCards]);
+  }, [indexReady, adminSamples, customCards, leakedCards, localSamples]);
 
   // Load visual index + open rear camera
   useEffect(() => {
@@ -1041,12 +1110,77 @@ export default function CardScanner({
     });
   };
 
+  const showLearnedNotice = (msg) => {
+    setLearnedToast(msg);
+    clearTimeout(learnedToastTimerRef.current);
+    learnedToastTimerRef.current = setTimeout(() => setLearnedToast(''), 3200);
+  };
+
+  const learnAndReport = ({ guessedCard, correctCard, desc, score, glareRatio }) => {
+    if (!correctCard) return;
+    let learnedOk = false;
+    if (desc) {
+      const res = saveLocalScanSample({ card: correctCard, desc });
+      learnedOk = res.saved;
+    }
+    if (guessedCard && guessedCard.id !== correctCard.id) {
+      reportScanMistake({
+        guessedCard,
+        correctCard,
+        score,
+        glareRatio,
+        mode: isBulk ? 'bulk' : 'lookup',
+        user,
+        profile
+      }).catch(() => {});
+    }
+    showLearnedNotice(
+      learnedOk
+        ? `Learned ${correctCard.baseId} locally for future scans`
+        : `Updated to ${correctCard.baseId}`
+    );
+  };
+
   const swapLastCard = (newCard) => {
     if (!lastScanned) return;
     const oldKey = lastScanned.key;
     const newKey = `${newCard.id}|${lastScanned.variant}|${lastScanned.cond}`;
+    const cap = lastBulkCaptureRef.current;
+    if (cap && cap.key === oldKey) {
+      learnAndReport({
+        guessedCard: cap.guessedCard,
+        correctCard: newCard,
+        desc: cap.desc,
+        score: cap.score,
+        glareRatio: cap.glareRatio
+      });
+      lastBulkCaptureRef.current = { ...cap, key: newKey };
+    }
     updateQueueItem(oldKey, (it) => ({ ...it, card: newCard }));
     setLastScannedKey(newKey);
+  };
+
+  const applyLookupOverride = (newCard) => {
+    if (!lookupMatch || !newCard) return;
+    learnAndReport({
+      guessedCard: lookupMatch.originalCard || lookupMatch.card,
+      correctCard: newCard,
+      desc: lookupMatch.desc,
+      score: lookupMatch.score,
+      glareRatio: lookupMatch.glareRatio
+    });
+    setLookupMatch((m) => (m ? { ...m, card: newCard, learned: true } : null));
+  };
+
+  const handleOverridePick = (newCard) => {
+    if (!newCard) return;
+    if (isBulk) {
+      swapLastCard(newCard);
+    } else {
+      applyLookupOverride(newCard);
+    }
+    setOverrideOpen(false);
+    setOverrideQuery('');
   };
 
   const saveBulkQueue = async () => {
@@ -1090,6 +1224,34 @@ export default function CardScanner({
     () => (lastScanned ? buildAlternatives(lastScanned.card, lastScanned.top, cardIndex) : []),
     [lastScanned, cardIndex]
   );
+
+  const overrideMatches = useMemo(() => {
+    if (!overrideOpen) return [];
+    const q = overrideQuery.trim().toLowerCase();
+    if (!q) {
+      const alts = isBulk ? lastScannedAlts : lookupAlts;
+      return alts.map((a) => a.card);
+    }
+    const exact = [];
+    const partial = [];
+    const seen = new Set();
+    for (const c of cards) {
+      if (seen.has(c.id)) continue;
+      const idLow = c.id.toLowerCase();
+      const baseLow = (c.baseId || '').toLowerCase();
+      const nameLow = (c.name || '').toLowerCase();
+      const promoLow = (c.promoLabel || '').toLowerCase();
+      if (idLow === q || baseLow === q) {
+        seen.add(c.id);
+        exact.push(c);
+      } else if (idLow.includes(q) || baseLow.includes(q) || nameLow.includes(q) || promoLow.includes(q)) {
+        seen.add(c.id);
+        partial.push(c);
+      }
+      if (exact.length + partial.length >= 40) break;
+    }
+    return [...exact, ...partial].slice(0, 28);
+  }, [overrideOpen, overrideQuery, isBulk, lastScannedAlts, lookupAlts, cards]);
 
   const frameBorder = flash
     ? 'border-emerald-400 shadow-[0_0_30px_rgba(52,211,153,0.75)]'
@@ -1428,6 +1590,15 @@ export default function CardScanner({
 
       {/* Bottom Controls / Result Tray */}
       <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black via-black/90 to-transparent px-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-3">
+        {learnedToast && (
+          <div className="mx-auto mb-2 flex max-w-md items-center justify-center">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-3 py-1 text-[11px] font-black text-emerald-200 ring-1 ring-emerald-400/40 backdrop-blur-md animate-fade-in">
+              <Check className="h-3.5 w-3.5 text-emerald-300" />
+              {learnedToast}
+            </span>
+          </div>
+        )}
+
         {/* ---- LOOKUP MODE ---- */}
         {!isBulk &&
           (lookupMatch ? (
@@ -1441,7 +1612,7 @@ export default function CardScanner({
                     <span className="text-[11px] font-black text-blood-400">{lookupMatch.card.baseId}</span>
                     {lookupMatch.card.rarity && <span className="text-[11px] text-zinc-500">· {lookupMatch.card.rarity}</span>}
                     <span className="ml-auto rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-black text-emerald-300">
-                      {Math.round(lookupMatch.score * 100)}% match
+                      {lookupMatch.learned ? 'Corrected' : `${Math.round(lookupMatch.score * 100)}% match`}
                     </span>
                   </div>
                   <p className="mt-0.5 truncate text-base font-black text-white">{lookupMatch.card.name}</p>
@@ -1458,15 +1629,29 @@ export default function CardScanner({
                 </div>
               </div>
 
-              {lookupAlts.length > 0 && (
-                <div className="space-y-1.5">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Other printings & close matches</p>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                    {lookupAlts.length > 0 ? 'Other printings & close matches' : 'Not the right card?'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOverrideQuery('');
+                      setOverrideOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 px-2.5 py-0.5 text-[10px] font-black text-amber-300 ring-1 ring-amber-400/35 hover:bg-amber-400/25 active:scale-95"
+                  >
+                    <Search className="h-3 w-3" /> Wrong card?
+                  </button>
+                </div>
+                {lookupAlts.length > 0 && (
                   <div className="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
                     {lookupAlts.map(({ card: alt, tag }) => (
                       <button
                         key={alt.id}
                         type="button"
-                        onClick={() => setLookupMatch((m) => (m ? { ...m, card: alt } : null))}
+                        onClick={() => applyLookupOverride(alt)}
                         className="flex shrink-0 items-center gap-1.5 rounded-xl bg-ink-850 p-1 pr-2.5 text-left ring-1 ring-white/10 hover:ring-amber-400/50 active:scale-95"
                       >
                         <span className="relative aspect-[63/88] w-7 overflow-hidden rounded">
@@ -1481,8 +1666,8 @@ export default function CardScanner({
                       </button>
                     ))}
                   </div>
-                </div>
-              )}
+                )}
+              </div>
 
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -1708,28 +1893,35 @@ export default function CardScanner({
                   </div>
                 </div>
 
-                {lastScannedAlts.length > 0 && (
-                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
-                    <span className="shrink-0 text-[9px] font-bold uppercase tracking-wider text-zinc-500">Swap:</span>
-                    {lastScannedAlts.slice(0, 5).map(({ card: alt, tag }) => (
-                      <button
-                        key={alt.id}
-                        type="button"
-                        onClick={() => swapLastCard(alt)}
-                        className="flex shrink-0 items-center gap-1 rounded-lg bg-ink-850 py-0.5 pl-0.5 pr-2 text-[10px] font-bold text-zinc-200 ring-1 ring-white/10 hover:ring-amber-400/50"
-                      >
-                        <span className="relative aspect-[63/88] w-5 overflow-hidden rounded">
-                          <CardImage card={alt} className="absolute inset-0" />
-                        </span>
-                        <span className="max-w-28 truncate">
-                          {alt.category === 'DON!!' ? alt.name.replace(/^DON!!\s*Card\s*/i, '') || 'DON!!' : alt.baseId}
-                        </span>
-                        {alt.isAlt && <Sparkles className="h-2.5 w-2.5 text-amber-300" />}
-                        {!alt.isAlt && tag !== 'Base' && <span className="text-zinc-500">{tag}</span>}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOverrideQuery('');
+                      setOverrideOpen(true);
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-400/15 px-2 py-1 text-[10px] font-black text-amber-300 ring-1 ring-amber-400/35 hover:bg-amber-400/25 active:scale-95"
+                  >
+                    <Search className="h-3 w-3" /> Wrong card?
+                  </button>
+                  {lastScannedAlts.slice(0, 5).map(({ card: alt, tag }) => (
+                    <button
+                      key={alt.id}
+                      type="button"
+                      onClick={() => swapLastCard(alt)}
+                      className="flex shrink-0 items-center gap-1 rounded-lg bg-ink-850 py-0.5 pl-0.5 pr-2 text-[10px] font-bold text-zinc-200 ring-1 ring-white/10 hover:ring-amber-400/50"
+                    >
+                      <span className="relative aspect-[63/88] w-5 overflow-hidden rounded">
+                        <CardImage card={alt} className="absolute inset-0" />
+                      </span>
+                      <span className="max-w-28 truncate">
+                        {alt.category === 'DON!!' ? alt.name.replace(/^DON!!\s*Card\s*/i, '') || 'DON!!' : alt.baseId}
+                      </span>
+                      {alt.isAlt && <Sparkles className="h-2.5 w-2.5 text-amber-300" />}
+                      {!alt.isAlt && tag !== 'Base' && <span className="text-zinc-500">{tag}</span>}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -1831,6 +2023,110 @@ export default function CardScanner({
               >
                 Discard & exit
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Wrong Card? Local Learning Override Picker */}
+      {overrideOpen && (
+        <div
+          className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-3 backdrop-blur-sm sm:items-center animate-fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pick the right card"
+          onClick={() => {
+            setOverrideOpen(false);
+            setOverrideQuery('');
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[80dvh] w-full max-w-md flex-col overflow-hidden rounded-3xl bg-ink-900 ring-1 ring-white/15 shadow-2xl animate-rise"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+              <div>
+                <h3 className="text-sm font-black text-white">Pick the right card</h3>
+                <p className="text-[11px] text-zinc-400">
+                  Teaches your device’s scanner locally &amp; pings admins so tricky cards can be improved.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close picker"
+                onClick={() => {
+                  setOverrideOpen(false);
+                  setOverrideQuery('');
+                }}
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-ink-800 text-zinc-300 ring-1 ring-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-3 pb-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                <input
+                  type="search"
+                  autoFocus
+                  value={overrideQuery}
+                  onChange={(e) => setOverrideQuery(e.target.value)}
+                  placeholder="Search Card ID or name (e.g. OP13-118, Luffy)…"
+                  className="w-full rounded-2xl bg-ink-850 py-2.5 pl-10 pr-3 text-sm text-white ring-1 ring-white/10 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-amber-400/70"
+                />
+              </div>
+              {!overrideQuery.trim() && (
+                <p className="mt-2 px-1 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                  Close visual matches — or type a Card ID / name above
+                </p>
+              )}
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3">
+              {overrideMatches.length === 0 ? (
+                <p className="py-10 text-center text-xs text-zinc-500">
+                  {overrideQuery.trim()
+                    ? 'No cards match that search. Try the card number like OP09-001.'
+                    : 'Type the Card ID or card name above to find the exact printing.'}
+                </p>
+              ) : (
+                <ul className="space-y-1.5">
+                  {overrideMatches.map((c) => (
+                    <li key={c.uid || c.id}>
+                      <button
+                        type="button"
+                        onClick={() => handleOverridePick(c)}
+                        className="flex w-full items-center gap-2.5 rounded-2xl bg-ink-850 p-2 text-left ring-1 ring-white/5 transition hover:bg-ink-800 hover:ring-amber-400/40 active:scale-[0.99]"
+                      >
+                        <div className="relative aspect-[63/88] w-10 shrink-0 overflow-hidden rounded-lg ring-1 ring-white/10">
+                          <CardImage card={c} className="absolute inset-0" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-black text-white">{c.name}</p>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <span className="font-mono font-bold text-blood-400">{c.baseId}</span>
+                            {c.rarity && <span className="text-zinc-500">· {c.rarity}</span>}
+                            {c.isAlt && (
+                              <span className="inline-flex items-center gap-0.5 rounded bg-amber-400/15 px-1.5 py-[1px] text-[9px] font-black text-amber-300">
+                                <Sparkles className="h-2.5 w-2.5" /> Alt
+                              </span>
+                            )}
+                            {c.isLeaked && (
+                              <span className="rounded bg-fuchsia-500/20 px-1.5 py-[1px] text-[9px] font-black uppercase text-fuchsia-200">
+                                Leaked
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <span className="shrink-0 rounded-xl bg-emerald-500/15 px-2.5 py-1 text-[10px] font-black text-emerald-300 ring-1 ring-emerald-500/30">
+                          Pick
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
         </div>

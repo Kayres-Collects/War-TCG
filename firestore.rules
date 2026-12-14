@@ -1095,5 +1095,40 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isAdmin();
     }
+
+    // scanSamples/{sampleId} → admin-indexed WCS2 200-byte visual fingerprints for custom/leaked cards & tricky foils.
+    // Publicly readable so every player's scanner gets live updates; strictly admin-only writable so nobody can poison it.
+    match /scanSamples/{sampleId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // scanMistakes/{mistakeId} → lightweight player misscan pings ("Wrong card?" overrides) for admin triage only.
+    // Never modifies any shared scanner index — strictly signals which cards trip players up most often.
+    match /scanMistakes/{mistakeId} {
+      allow read, delete: if isAdmin();
+      allow update: if false;
+      allow create: if signedIn()
+        && notBanned()
+        && request.resource.data.keys().hasOnly([
+          'guessedId', 'guessedName', 'correctId', 'correctName',
+          'score', 'glareRatio', 'mode', 'uid', 'username', 'createdAt'
+        ])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.username == myUsername()
+        && request.resource.data.guessedId is string
+        && request.resource.data.guessedId.size() <= 40
+        && request.resource.data.guessedName is string
+        && request.resource.data.guessedName.size() <= 120
+        && request.resource.data.correctId is string
+        && request.resource.data.correctId.size() > 0
+        && request.resource.data.correctId.size() <= 40
+        && request.resource.data.correctName is string
+        && request.resource.data.correctName.size() <= 120
+        && request.resource.data.score is number
+        && request.resource.data.glareRatio is number
+        && request.resource.data.mode in ['lookup', 'bulk']
+        && request.resource.data.createdAt == request.time;
+    }
   }
 }

@@ -11,6 +11,7 @@ import {
   Minimize2,
   Pencil,
   Plus,
+  ScanLine,
   ScanText,
   Search,
   Sparkles,
@@ -28,6 +29,7 @@ import {
   adminDeleteLeakedCardsBatch,
   adminSaveLeakedCard
 } from '../lib/leakedCards';
+import { adminIndexCardForScanner } from '../lib/scannerLearning';
 import {
   GEMINI_MODELS,
   getSavedGeminiKey,
@@ -93,6 +95,7 @@ export default function LeakedCardsSection({
   customCards = [],
   leakedCards = [],
   leakedGroups = [],
+  scanSamples = [],
   adminUid
 }) {
   const [groupFilter, setGroupFilter] = useState('all'); // 'all' | 'ungrouped' | groupId
@@ -120,6 +123,8 @@ export default function LeakedCardsSection({
   const [fullView, setFullView] = useState(null); // { src, title, fromComposer } | null
   const [fullViewZoom, setFullViewZoom] = useState(1);
   const [saving, setSaving] = useState(false);
+  const [indexingId, setIndexingId] = useState(null);
+  const [lastSavedCard, setLastSavedCard] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [deleteBanner, setDeleteBanner] = useState(null); // { where: 'group' | 'card', ok: boolean, text: string } | null
@@ -146,7 +151,22 @@ export default function LeakedCardsSection({
     [baseCards, customCards]
   );
   const cardIndex = useMemo(() => buildCardIndex(cards), [cards]);
+  const indexedCardIdSet = useMemo(() => new Set(scanSamples.map((s) => s.cardId)), [scanSamples]);
   const groupMap = useMemo(() => new Map(leakedGroups.map((g) => [g.id, g])), [leakedGroups]);
+
+  const handleIndexForScanner = async (card) => {
+    if (!card?.id || indexingId) return;
+    setIndexingId(card.id);
+    setError('');
+    try {
+      await adminIndexCardForScanner({ card, kind: 'catalog', note: 'Leaked card', adminUid });
+      setNotice(`Indexed ${card.id} (${card.name}) — now live in Card Scanner!`);
+    } catch (err) {
+      setError(err?.message || 'Could not index leaked card. Make sure firestore.rules are published.');
+    } finally {
+      setIndexingId(null);
+    }
+  };
 
   const cardsByGroup = useMemo(() => {
     const map = new Map();
@@ -532,6 +552,7 @@ export default function LeakedCardsSection({
         previousId: editingId
       });
 
+      setLastSavedCard(saved);
       setEditingId(null);
       setOriginalPhotoUrl(null);
       if (keepAdding) {
@@ -1202,7 +1223,26 @@ export default function LeakedCardsSection({
             </div>
 
             {error && <p className="text-xs font-bold text-blood-300">{error}</p>}
-            {notice && <p className="text-xs font-bold text-emerald-300">{notice}</p>}
+            {notice && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-300 ring-1 ring-emerald-500/30">
+                <span>{notice}</span>
+                {lastSavedCard && (
+                  <button
+                    type="button"
+                    disabled={indexingId === lastSavedCard.id}
+                    onClick={() => handleIndexForScanner(lastSavedCard)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-sky-500/20 px-2.5 py-1 text-[11px] font-black text-sky-200 ring-1 ring-sky-400/40 hover:bg-sky-500/30 disabled:opacity-50"
+                  >
+                    {indexingId === lastSavedCard.id ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <ScanLine className="h-3 w-3" />
+                    )}
+                    {indexedCardIdSet.has(lastSavedCard.id) ? 'Re-index Scanner' : 'Index for Scanner'}
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
               {!editingId && (
@@ -1338,7 +1378,27 @@ export default function LeakedCardsSection({
                         </p>
                       )}
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={indexingId === c.id}
+                        onClick={() => handleIndexForScanner(c)}
+                        title={indexedCardIdSet.has(c.id) ? 'Re-index leaked card for Card Scanner' : 'Add leaked card to live Card Scanner index'}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold ring-1 transition disabled:opacity-50 ${
+                          indexedCardIdSet.has(c.id)
+                            ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/35 hover:bg-emerald-500/25'
+                            : 'bg-sky-500/15 text-sky-200 ring-sky-400/35 hover:bg-sky-500/25'
+                        }`}
+                      >
+                        {indexingId === c.id ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : indexedCardIdSet.has(c.id) ? (
+                          <Check className="h-3 w-3" />
+                        ) : (
+                          <ScanLine className="h-3 w-3" />
+                        )}
+                        {indexedCardIdSet.has(c.id) ? 'Indexed' : 'Index'}
+                      </button>
                       <button
                         type="button"
                         onClick={() => startEdit(c)}

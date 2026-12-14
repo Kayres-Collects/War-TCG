@@ -386,7 +386,7 @@ export function scoreDescriptor(index, desc, topK = 6) {
   const wBY = wt.by;
   const wHOG = wt.hog;
 
-  const k1 = Math.max(topK, RERANK_K);
+  const k1 = Math.max(topK, RERANK_K + 12);
   const topScores = new Float32Array(k1).fill(-2);
   const topIdx = new Int32Array(k1).fill(-1);
 
@@ -427,7 +427,10 @@ export function scoreDescriptor(index, desc, topK = 6) {
 
   // Stage 2: Masked Pearson rerank + luma/edge agreement check over top candidates.
   // Empty backgrounds (wood grain, playmats, lights, hands) often match only 1 channel while failing the other.
-  const reranked = [];
+  // Deduplicate by card ID so cards with multiple reference samples (official + admin foil + local override)
+  // keep their strongest score without crowding out #2 or skewing separation margin.
+  const bestById = new Map();
+  const sources = index.sources;
   const useMaskedRerank = desc.glareRatio > 0.025;
   for (let j = 0; j < k1; j++) {
     const idx = topIdx[j];
@@ -453,15 +456,28 @@ export function scoreDescriptor(index, desc, topK = 6) {
       pHOG = dH * invHOG[idx];
     }
 
-    // Penalize single-channel fluke matches where brightness OR printed ink edges strongly disagree.
-    if (pY < 0.36 || pHOG < 0.44) {
+    const isLocalSample = sources && sources[idx] === 1;
+    // Penalize single-channel fluke matches; local user samples require slightly stricter channel agreement
+    // so a noisy/glared override can never accidentally hijack unrelated cards.
+    if (isLocalSample) {
+      if (pY < 0.44 || pHOG < 0.50) {
+        finalScore *= 0.72;
+      }
+    } else if (pY < 0.36 || pHOG < 0.44) {
       finalScore *= 0.78;
     }
-    reranked.push({ id: ids[idx], score: finalScore });
+
+    const id = ids[idx];
+    const prev = bestById.get(id);
+    if (prev === undefined || finalScore > prev) {
+      bestById.set(id, finalScore);
+    }
   }
 
-  reranked.sort((a, b) => b.score - a.score);
-  return reranked.slice(0, topK);
+  return [...bestById.entries()]
+    .map(([id, score]) => ({ id, score }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, topK);
 }
 
 // Evaluate 3 nested crop insets around the card guide box so slight distance/zoom differences still lock cleanly.
@@ -643,35 +659,80 @@ function loadCorsImage(imgUrl) {
 
 const customVecCache = new Map(); // `${id}|${img}` -> Int8Array(DIM)
 
-// Fingerprint any admin-added custom cards not yet baked into scan-index.bin and append them to the live index.
-export async function extendScanIndexWithCustomCards(baseIndex, customCards) {
-  if (!baseIndex || !customCards?.length) return baseIndex;
-  const existing = new Set(baseIndex.ids);
-  const extras = customCards.filter((c) => c?.id && c?.img && !existing.has(c.id));
-  if (!extras.length) return baseIndex;
+// Quantize a live camera frame descriptor (from extractDescriptor / matchRegion) into a 200-byte Int8 WCS2 vector.
+export function quantizeDescriptor(desc) {
+  if (!desc?.lumaRaw || !desc?.rgRaw || !desc?.byRaw || !desc?.hogRaw) return null;
+  const vec = new Int8Array(DIM);
+  quantizeIntoInt8(desc.lumaRaw, vec, 0, 260);
+  quantizeIntoInt8(desc.rgRaw, vec, RG_OFF, 190);
+  quantizeIntoInt8(desc.byRaw, vec, BY_OFF, 190);
+  quantizeIntoInt8(desc.hogRaw, vec, HOG_OFF, 260);
+  return vec;
+}
 
-  const built = [];
-  await Promise.all(
-    extras.map(async (c) => {
-      const cacheKey = `${c.id}|${c.img}`;
-      let vec = customVecCache.get(cacheKey);
-      if (!vec) {
-        try {
-          const img = await loadCorsImage(c.img);
-          vec = buildReferenceVectorFromImage(img);
-          customVecCache.set(cacheKey, vec);
-        } catch {
-          return;
-        }
-      }
-      built.push({ id: c.id, vec });
-    })
-  );
+export function encodeScanVec(vec) {
+  if (!(vec instanceof Int8Array) || vec.length !== DIM) return '';
+  const bytes = new Uint8Array(vec.buffer, vec.byteOffset, vec.byteLength);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
 
-  if (!built.length) return baseIndex;
+export function decodeScanVec(b64) {
+  if (typeof b64 !== 'string' || !b64) return null;
+  try {
+    const bin = atob(b64);
+    if (bin.length !== DIM) return null;
+    const out = new Int8Array(DIM);
+    for (let i = 0; i < DIM; i++) {
+      const u = bin.charCodeAt(i);
+      out[i] = u > 127 ? u - 256 : u;
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
 
-  const total = baseIndex.count + built.length;
-  const ids = [...baseIndex.ids, ...built.map((b) => b.id)];
+export function vectorCosineSimilarity(a, b) {
+  if (!a || !b || a.length !== DIM || b.length !== DIM) return 0;
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < DIM; i++) {
+    dot += a[i] * b[i];
+    na += a[i] * a[i];
+    nb += b[i] * b[i];
+  }
+  const denom = Math.sqrt(na * nb);
+  return denom > 1e-6 ? dot / denom : 0;
+}
+
+// Compute a 200-byte WCS2 reference vector directly from any uploaded photo (data URL / blob URL) or remote card URL.
+export async function buildReferenceVectorFromImageUrl(imgUrl) {
+  if (!imgUrl) throw new Error('Card has no image to index.');
+  const img = await new Promise((resolve, reject) => {
+    const el = new Image();
+    el.crossOrigin = 'anonymous';
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Could not load card image for scanner indexing.'));
+    if (imgUrl.startsWith('data:') || imgUrl.startsWith('blob:')) {
+      el.src = imgUrl;
+    } else {
+      el.src = `https://wsrv.nl/?url=${encodeURIComponent(imgUrl)}&w=240&output=webp&q=85`;
+    }
+  });
+  return buildReferenceVectorFromImage(img);
+}
+
+// Merge extra { id, vec, isLocal? } vectors onto a base WCS2 index without mutating baseIndex.
+export function mergeExtraVectorsIntoScanIndex(baseIndex, extras = []) {
+  if (!baseIndex || !extras.length) return baseIndex;
+  const valid = extras.filter((e) => e?.id && e?.vec instanceof Int8Array && e.vec.length === DIM);
+  if (!valid.length) return baseIndex;
+
+  const total = baseIndex.count + valid.length;
+  const ids = [...baseIndex.ids, ...valid.map((b) => b.id)];
   const vecs = new Int8Array(total * DIM);
   vecs.set(baseIndex.vecs, 0);
 
@@ -679,16 +740,20 @@ export async function extendScanIndexWithCustomCards(baseIndex, customCards) {
   const invRG = new Float32Array(total);
   const invBY = new Float32Array(total);
   const invHOG = new Float32Array(total);
+  const sources = new Uint8Array(total);
+
   invY.set(baseIndex.invY, 0);
   invRG.set(baseIndex.invRG, 0);
   invBY.set(baseIndex.invBY, 0);
   invHOG.set(baseIndex.invHOG, 0);
+  if (baseIndex.sources) sources.set(baseIndex.sources, 0);
 
-  for (let i = 0; i < built.length; i++) {
+  for (let i = 0; i < valid.length; i++) {
     const slot = baseIndex.count + i;
     const base = slot * DIM;
-    const v = built[i].vec;
+    const v = valid[i].vec;
     vecs.set(v, base);
+    sources[slot] = valid[i].isLocal ? 1 : 0;
 
     let sy = 0;
     for (let k = 0; k < LUMA_LEN; k++) sy += v[k] * v[k];
@@ -707,5 +772,51 @@ export async function extendScanIndexWithCustomCards(baseIndex, customCards) {
     invHOG[slot] = shog > 0 ? 1 / Math.sqrt(shog) : 0;
   }
 
-  return { count: total, ids, vecs, invY, invRG, invBY, invHOG };
+  return { count: total, ids, vecs, invY, invRG, invBY, invHOG, sources };
+}
+
+// Serialize baseIndex + extra admin vectors into a valid WCS2 scan-index.bin binary file.
+export function exportScanIndexBinary(baseIndex, extras = []) {
+  const merged = mergeExtraVectorsIntoScanIndex(baseIndex, extras);
+  if (!merged) throw new Error('Scanner index is not loaded yet.');
+  const idsBytes = new TextEncoder().encode(JSON.stringify(merged.ids));
+  const paddedIdsLen = Math.ceil(idsBytes.length / 4) * 4;
+  const totalBytes = 16 + paddedIdsLen + merged.count * DIM;
+  const out = new Uint8Array(totalBytes);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, MAGIC, true);
+  view.setUint32(4, merged.count, true);
+  view.setUint32(8, DIM, true);
+  view.setUint32(12, idsBytes.length, true);
+  out.set(idsBytes, 16);
+  out.set(new Uint8Array(merged.vecs.buffer, merged.vecs.byteOffset, merged.count * DIM), 16 + paddedIdsLen);
+  return out;
+}
+
+// Fingerprint any admin-added custom/leaked cards not yet baked into scan-index.bin or scanSamples and append them to the live index.
+export async function extendScanIndexWithCustomCards(baseIndex, extraCards) {
+  if (!baseIndex || !extraCards?.length) return baseIndex;
+  const existing = new Set(baseIndex.ids);
+  const extras = extraCards.filter((c) => c?.id && c?.img && !existing.has(c.id));
+  if (!extras.length) return baseIndex;
+
+  const built = [];
+  await Promise.all(
+    extras.map(async (c) => {
+      const cacheKey = `${c.id}|${c.img}`;
+      let vec = customVecCache.get(cacheKey);
+      if (!vec) {
+        try {
+          const img = await loadCorsImage(c.img);
+          vec = buildReferenceVectorFromImage(img);
+          customVecCache.set(cacheKey, vec);
+        } catch {
+          return;
+        }
+      }
+      built.push({ id: c.id, vec, isLocal: false });
+    })
+  );
+
+  return mergeExtraVectorsIntoScanIndex(baseIndex, built);
 }
