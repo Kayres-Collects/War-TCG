@@ -23,6 +23,14 @@ jobs:
         with:
           node-version: 22
 
+      - name: Seed previous day prices from gh-pages for daily Price Watch diffs
+        run: |
+          git fetch origin gh-pages || true
+          if git show origin/gh-pages:data/prices.json > /tmp/prev-prices.json 2>/dev/null; then
+            cp /tmp/prev-prices.json public/data/prices.json
+            echo "Loaded previous prices.json from gh-pages."
+          fi
+
       - name: Fetch latest TCGplayer prices via TCGCSV
         run: node scripts/sync-prices.mjs
 

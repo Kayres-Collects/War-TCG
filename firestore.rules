@@ -649,6 +649,11 @@ service cloud.firestore {
       allow create: if isAdmin();
     }
 
+    // users/{uid}/priceWatch/{docId} → player's watched cards and daily price-change alert state (1 doc per user).
+    match /users/{uid}/priceWatch/{docId} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
     // users/{uid}/matchLogs/{id} → a player's logged local match results (private, readable by admin).
     match /users/{uid}/matchLogs/{logId} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());

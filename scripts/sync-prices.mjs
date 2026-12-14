@@ -396,8 +396,52 @@ async function run() {
     }
   }
 
+  const utcDayKey = (iso) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+  };
+
+  const readPreviousPrices = async () => {
+    try {
+      const raw = await fs.readFile(OUT_FILE, 'utf8');
+      const parsed = JSON.parse(raw);
+      return {
+        updatedAt: parsed?.updatedAt || null,
+        prevUpdatedAt: parsed?.prevUpdatedAt || null,
+        prices: parsed?.prices && typeof parsed.prices === 'object' ? parsed.prices : {}
+      };
+    } catch {
+      return { updatedAt: null, prevUpdatedAt: null, prices: {} };
+    }
+  };
+
+  const prevSnapshot = await readPreviousPrices();
+  const nowIso = new Date().toISOString();
+  const todayDay = utcDayKey(nowIso);
+  const prevDay = utcDayKey(prevSnapshot.updatedAt);
+  const sameDayRerun = Boolean(prevDay && prevDay === todayDay);
+
+  let changedLowCount = 0;
+  for (const [cardId, entry] of Object.entries(prices)) {
+    const prevEntry = prevSnapshot.prices[cardId];
+    if (!prevEntry) continue;
+    const curLow = roundPrice(entry.l ?? entry.m);
+    if (curLow === null) continue;
+    // On a new calendar day, yesterday's low becomes `pl`.
+    // On a same-day manual rerun, preserve yesterday's `pl` so day-over-day diffs aren't wiped out.
+    const baselineLow = sameDayRerun
+      ? roundPrice(prevEntry.pl)
+      : roundPrice(prevEntry.l ?? prevEntry.m);
+    if (baselineLow !== null && baselineLow !== curLow) {
+      entry.pl = baselineLow;
+      changedLowCount++;
+    }
+  }
+
   const output = {
-    updatedAt: new Date().toISOString(),
+    updatedAt: nowIso,
+    prevUpdatedAt: sameDayRerun ? prevSnapshot.prevUpdatedAt : prevSnapshot.updatedAt,
     source: 'TCGplayer via TCGCSV',
     prices
   };
@@ -407,7 +451,7 @@ async function run() {
   const totalMatched = matchedBase + matchedAlt;
   console.log(
     `Matched ${totalMatched}/${totalBase + totalAlt} cards ` +
-      `(base: ${matchedBase}/${totalBase}, alt/reprint: ${matchedAlt}/${totalAlt}, admin overrides: ${matchedOverrides}).`
+      `(base: ${matchedBase}/${totalBase}, alt/reprint: ${matchedAlt}/${totalAlt}, admin overrides: ${matchedOverrides}, low changes: ${changedLowCount}).`
   );
   console.log(`Saved ${(stats.size / 1024).toFixed(1)} KB to public/data/prices.json`);
 }

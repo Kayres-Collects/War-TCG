@@ -1,11 +1,29 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Search, Layers, Swords, Coins, Archive, Bell, Camera, Megaphone, Sparkles, Store, X, Zap } from 'lucide-react';
+import {
+  Search,
+  Layers,
+  Swords,
+  Coins,
+  Archive,
+  Bell,
+  Camera,
+  Eye,
+  Megaphone,
+  Sparkles,
+  Store,
+  TrendingDown,
+  TrendingUp,
+  X,
+  Zap
+} from 'lucide-react';
 import { useCardDb } from './hooks/useCardDb';
 import { useInfiniteScroll } from './hooks/useInfiniteScroll';
 import { useMediaQuery } from './hooks/useMediaQuery';
 import { useTabSwipe } from './hooks/useTabSwipe';
-import { formatCompactPrice, getCardPrice, pickCardPrice, usePrices } from './hooks/usePrices';
+import { formatCompactPrice, formatPrice, getCardPrice, pickCardPrice, usePrices } from './hooks/usePrices';
+import { usePriceWatch } from './hooks/usePriceWatch';
 import { useBanlist } from './hooks/useBanlist';
+import { formatPriceDelta } from './lib/priceWatch';
 import { getCardBlockInfo, getCardRestriction } from './lib/regulation';
 import { useSettings } from './lib/settings';
 import { useAuth } from './auth/context';
@@ -14,6 +32,7 @@ import AccountSheet from './components/auth/AccountSheet';
 import CardImage from './components/CardImage';
 import CardScanner from './components/CardScanner';
 import CardSheet from './components/CardSheet';
+import PriceWatchSheet from './components/PriceWatchSheet';
 import SearchFilterBar from './components/SearchFilterBar';
 import AddCardSheet from './components/inventory/AddCardSheet';
 import InventoryScreen from './screens/InventoryScreen';
@@ -89,7 +108,7 @@ function Logo() {
   );
 }
 
-function CardGrid({ cards, prices, banlist, onSelect }) {
+function CardGrid({ cards, prices, banlist, watchedMap, onSelect }) {
   const { dbPriceMode } = useSettings();
   return (
     <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 sm:gap-3 lg:gap-4">
@@ -97,6 +116,7 @@ function CardGrid({ cards, prices, banlist, onSelect }) {
         const tag = formatCompactPrice(pickCardPrice(getCardPrice(prices, card.id), dbPriceMode));
         const blockInfo = getCardBlockInfo(card, banlist);
         const restr = getCardRestriction(card, banlist);
+        const watching = Boolean(watchedMap?.[card.id]);
         return (
           <button
             key={card.uid}
@@ -129,6 +149,16 @@ function CardGrid({ cards, prices, banlist, onSelect }) {
             {tag && (
               <span className="pointer-events-none absolute right-1.5 top-1.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-black text-emerald-300 tabular-nums backdrop-blur-sm ring-1 ring-white/10">
                 {tag}
+              </span>
+            )}
+            {watching && (
+              <span
+                title="Price Watch active"
+                className={`pointer-events-none absolute right-1.5 grid h-5 w-5 place-items-center rounded-full bg-sky-500/90 text-white shadow-md ring-1 ring-white/30 backdrop-blur-sm ${
+                  tag ? 'top-7' : 'top-1.5'
+                }`}
+              >
+                <Eye className="h-3 w-3" />
               </span>
             )}
             <div className="pointer-events-none absolute inset-x-0 bottom-0 rounded-b-xl bg-gradient-to-t from-black via-black/70 to-transparent px-1.5 pb-1.5 pt-6">
@@ -164,6 +194,7 @@ export default function App() {
   const { cards, packs, loading, error } = useCardDb();
   const { prices } = usePrices();
   const banlist = useBanlist();
+  const priceWatch = usePriceWatch();
   const { status, user, profile, signOut } = useAuth();
   const isGuest = status === 'guest';
   const isDesktop = useMediaQuery('(min-width: 1024px)');
@@ -172,14 +203,21 @@ export default function App() {
   const activeTab = isGuest ? 'cards' : selectedTab;
   const [showAccount, setShowAccount] = useState(false);
   const [showRequests, setShowRequests] = useState(false);
+  const [showPriceWatch, setShowPriceWatch] = useState(false);
   const [showQuickShare, setShowQuickShare] = useState(false);
   const prevTabRef = useRef('cards');
   const shareRequests = useShareRequests();
   const notifications = useNotifications();
   const friends = useFriends();
   const friendInvites = useFriendInvites();
-  const totalUnread = shareRequests.unread + notifications.unread + friends.incoming.length + friendInvites.unread;
+  const totalUnread =
+    shareRequests.unread +
+    notifications.unread +
+    friends.incoming.length +
+    friendInvites.unread +
+    priceWatch.unread;
   const latestUnreadInvite = useMemo(() => friendInvites.list.find((i) => !i.read) ?? null, [friendInvites.list]);
+  const latestUnreadPriceAlert = useMemo(() => priceWatch.alerts.find((a) => !a.read) ?? null, [priceWatch.alerts]);
   const latestUnreadNotif = useMemo(() => notifications.list.find((n) => !n.read) ?? null, [notifications.list]);
   const pendingShare = usePendingShare();
   const pendingDeckShare = usePendingDeckShare();
@@ -249,6 +287,7 @@ export default function App() {
     !showAccount &&
     !showSettings &&
     !showRequests &&
+    !showPriceWatch &&
     !showQuickShare &&
     !openDeck &&
     !openGameCode &&
@@ -477,6 +516,57 @@ export default function App() {
               <X className="h-4 w-4" />
             </button>
           </div>
+        ) : !isGuest && !showRequests && latestUnreadPriceAlert ? (
+          <div
+            className={`mb-4 flex items-start gap-3 rounded-2xl bg-gradient-to-r from-ink-850 via-ink-850 to-ink-800 p-3.5 ring-1 shadow-lg shadow-black/40 animate-fade-in ${
+              latestUnreadPriceAlert.direction === 'up' ? 'ring-emerald-500/45' : 'ring-rose-500/45'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => setShowRequests(true)}
+              className="flex min-w-0 flex-1 items-start gap-3 text-left"
+            >
+              <span
+                className={`grid h-9 w-9 shrink-0 place-items-center rounded-xl ${
+                  latestUnreadPriceAlert.direction === 'up'
+                    ? 'bg-emerald-500/20 text-emerald-300'
+                    : 'bg-rose-500/20 text-rose-300'
+                }`}
+              >
+                {latestUnreadPriceAlert.direction === 'up' ? (
+                  <TrendingUp className="h-4 w-4" />
+                ) : (
+                  <TrendingDown className="h-4 w-4" />
+                )}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-2">
+                  <span className="truncate text-sm font-black text-white">
+                    Price Watch · {latestUnreadPriceAlert.name}
+                  </span>
+                  {priceWatch.unread > 1 && (
+                    <span className="shrink-0 rounded-full bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-black text-sky-300">
+                      +{priceWatch.unread - 1} more
+                    </span>
+                  )}
+                </span>
+                <span className="mt-0.5 line-clamp-1 block text-xs text-zinc-300 tabular-nums">
+                  Low {latestUnreadPriceAlert.direction === 'up' ? 'up' : 'dropped'}{' '}
+                  {formatPriceDelta(latestUnreadPriceAlert.diff)} ({formatPrice(latestUnreadPriceAlert.prevLow)} →{' '}
+                  {formatPrice(latestUnreadPriceAlert.currentLow)})
+                </span>
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-label="Mark price alerts read"
+              onClick={() => priceWatch.markAllRead().catch(() => {})}
+              className="shrink-0 rounded-full p-1 text-zinc-400 hover:bg-white/5 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         ) : !isGuest && latestUnreadNotif && !showRequests ? (
           <div className="mb-4 flex items-start gap-3 rounded-2xl bg-gradient-to-r from-ink-850 via-ink-850 to-ink-800 p-3.5 ring-1 ring-amber-400/40 shadow-lg shadow-black/40 animate-fade-in">
             <button
@@ -570,7 +660,13 @@ export default function App() {
                       </button>
                     </div>
                   )}
-                  <CardGrid cards={displayedCards} prices={prices} banlist={banlist} onSelect={setInspectCard} />
+                  <CardGrid
+                    cards={displayedCards}
+                    prices={prices}
+                    banlist={banlist}
+                    watchedMap={priceWatch.watchedMap}
+                    onSelect={setInspectCard}
+                  />
                   {hasMore && (
                     <div ref={sentinelRef} className="flex justify-center py-8">
                       <button
@@ -627,6 +723,17 @@ export default function App() {
             setShowAccount(false);
             setShowSettings(true);
           }}
+          onOpenPriceWatch={() => {
+            setShowAccount(false);
+            setShowPriceWatch(true);
+          }}
+        />
+      )}
+
+      {showPriceWatch && !isGuest && (
+        <PriceWatchSheet
+          onInspectCard={setInspectCard}
+          onClose={() => setShowPriceWatch(false)}
         />
       )}
 
@@ -637,8 +744,11 @@ export default function App() {
           requests={{ list: shareRequests.requests, markAllRead: shareRequests.markAllRead, dismiss: shareRequests.dismiss }}
           notifications={notifications}
           invites={friendInvites}
+          priceWatch={priceWatch}
           friendRequests={friends.incoming}
           onOpenInvite={openFriendInvite}
+          onInspectCard={setInspectCard}
+          onOpenPriceWatch={() => setShowPriceWatch(true)}
           onClose={() => setShowRequests(false)}
         />
       )}

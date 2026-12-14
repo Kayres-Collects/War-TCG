@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Eye,
   ImagePlus,
   Lightbulb,
   Loader2,
@@ -27,6 +28,7 @@ import FriendsView from '../friends/FriendsView';
 import { ErrorNote, Field, PasswordInput, PrimaryButton, TextInput } from './fields';
 import { useAuth } from '../../auth/context';
 import { useFriends } from '../../hooks/useFriends';
+import { usePriceWatch } from '../../hooks/usePriceWatch';
 import { triggerPwaInstall, usePwaInstall } from '../../hooks/usePwaInstall';
 import { friendlyAuthError } from '../../lib/authErrors';
 import { compressProofImage } from '../../lib/avatar';
@@ -425,9 +427,10 @@ function InstallAppView({ pwa, onBack }) {
   );
 }
 
-export default function AccountSheet({ onClose, onOpenSettings }) {
+export default function AccountSheet({ onClose, onOpenSettings, onOpenPriceWatch }) {
   const { user, profile, signOut, deleteAccount } = useAuth();
   const { friends, incoming } = useFriends();
+  const { watchedCount, unread: priceWatchUnread } = usePriceWatch();
   const pwa = usePwaInstall();
 
   const [view, setView] = useState('main'); // 'main' | 'friends' | 'changelog' | 'bug' | 'install' | 'delete'
@@ -736,6 +739,32 @@ export default function AccountSheet({ onClose, onOpenSettings }) {
               </span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => onOpenPriceWatch?.()}
+            className="flex w-full items-center gap-3 rounded-2xl bg-ink-850/90 px-4 py-3.5 text-left ring-1 ring-white/10 transition hover:bg-ink-800 active:scale-[0.98]"
+          >
+            <Eye className="h-4 w-4 shrink-0 text-sky-400" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-bold text-white">Price Watch</span>
+              <span className="block text-xs text-zinc-400">
+                {watchedCount
+                  ? `Watching ${watchedCount} ${watchedCount === 1 ? 'card' : 'cards'} for daily low changes`
+                  : 'Track daily low price changes on cards'}
+              </span>
+            </span>
+            {priceWatchUnread > 0 ? (
+              <span className="rounded-full bg-sky-500 px-2 py-0.5 text-[10px] font-black text-ink-950 tabular-nums">
+                {priceWatchUnread} new
+              </span>
+            ) : watchedCount > 0 ? (
+              <span className="rounded-full bg-ink-800 px-2.5 py-0.5 text-[11px] font-black text-zinc-300 ring-1 ring-white/10 tabular-nums">
+                {watchedCount}
+              </span>
+            ) : null}
+            <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
+          </button>
 
           <button
             type="button"

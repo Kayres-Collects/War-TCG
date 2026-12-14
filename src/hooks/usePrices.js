@@ -115,6 +115,8 @@ function mergePricesWithOverrides(rawPrices, overrides, customCards) {
     if (l != null) next.l = l;
     if (reused?.f != null) next.f = reused.f;
     if (reused?.fl != null) next.fl = reused.fl;
+    if (reused?.pl != null) next.pl = reused.pl;
+    else if (synced?.pl != null) next.pl = synced.pl;
     if (Object.keys(next).length) merged[cardId] = next;
   }
   return merged;
@@ -168,9 +170,11 @@ export function getCardPrice(prices, cardId, variant = 'Normal') {
   const wantFoil = variant === 'Foil';
   const market = (wantFoil && entry.f != null ? entry.f : entry.m) ?? null;
   const low = (wantFoil && entry.fl != null ? entry.fl : entry.l) ?? null;
+  const prevLow = typeof entry.pl === 'number' && Number.isFinite(entry.pl) && entry.pl > 0 ? entry.pl : null;
   return {
     market,
     low,
+    prevLow,
     effective: market ?? low ?? null,
     liveLow: low ?? market ?? null,
     foilMarket: entry.f ?? null,

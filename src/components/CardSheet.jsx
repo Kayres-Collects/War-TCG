@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Archive, Ban, Check, ExternalLink, Flag, ShieldAlert, Zap } from 'lucide-react';
+import { Archive, Ban, Check, ExternalLink, Eye, Flag, ShieldAlert, TrendingDown, TrendingUp, Zap } from 'lucide-react';
 import CardImage from './CardImage';
 import CardEffectText from './CardEffectText';
 import Sheet from './Sheet';
@@ -9,7 +9,9 @@ import { useCardDb } from '../hooks/useCardDb';
 import { useBanlist } from '../hooks/useBanlist';
 import { useInventory } from '../inventory/context';
 import { formatPrice, formatPriceDate, getCardPrice, tcgplayerUrl, usePrices } from '../hooks/usePrices';
+import { usePriceWatch } from '../hooks/usePriceWatch';
 import { submitPriceReport, subscribeUserOpenPriceReportIds } from '../lib/priceOverrides';
+import { formatPriceDelta } from '../lib/priceWatch';
 import { getCardBlockInfo, getCardRestriction } from '../lib/regulation';
 
 const COLOR_BG = {
@@ -37,11 +39,31 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
   const banlist = useBanlist();
   const owned = useInventory()?.ownedByCard.get(card.id) ?? 0;
   const { prices, updatedAt } = usePrices();
+  const priceWatch = usePriceWatch();
   const priceInfo = getCardPrice(prices, card.id);
   const dateLabel = formatPriceDate(updatedAt);
   const canReportPrice = status === 'signedIn' && Boolean(user?.uid);
+  const watching = priceWatch.isWatched(card.id);
+  const [watchNotice, setWatchNotice] = useState('');
   const [openReportedIds, setOpenReportedIds] = useState(() => new Set());
   const [submitStatus, setSubmitStatus] = useState('idle'); // 'idle' | 'sending' | 'error'
+
+  const lowDailyDiff = useMemo(() => {
+    const cur = priceInfo?.liveLow ?? null;
+    const prev = priceInfo?.prevLow ?? null;
+    if (cur == null || prev == null || Math.round(cur * 100) === Math.round(prev * 100)) return null;
+    return Math.round((cur - prev) * 100) / 100;
+  }, [priceInfo?.liveLow, priceInfo?.prevLow]);
+
+  const handleToggleWatch = () => {
+    if (!canReportPrice) return;
+    const res = priceWatch.toggleWatch(card, priceInfo);
+    if (res && !res.ok && res.reason) {
+      setWatchNotice(res.reason);
+      return;
+    }
+    setWatchNotice(res?.watching ? 'Price Watch on — we’ll notify you when the low changes.' : '');
+  };
 
   const blockInfo = useMemo(() => getCardBlockInfo(card, banlist), [card, banlist]);
   const restriction = useMemo(() => getCardRestriction(card, banlist), [card, banlist]);
@@ -230,6 +252,16 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
                   <p className="mt-0.5 text-xl font-black text-white tabular-nums">
                     {formatPrice(priceInfo.low)}
                   </p>
+                  {lowDailyDiff != null && (
+                    <p
+                      className={`mt-0.5 inline-flex items-center gap-0.5 text-[10px] font-black tabular-nums ${
+                        lowDailyDiff > 0 ? 'text-emerald-400' : 'text-rose-400'
+                      }`}
+                    >
+                      {lowDailyDiff > 0 ? <TrendingUp className="h-2.5 w-2.5" /> : <TrendingDown className="h-2.5 w-2.5" />}
+                      {formatPriceDelta(lowDailyDiff)} today
+                    </p>
+                  )}
                 </div>
               </div>
               {priceInfo.foilMarket && (
@@ -252,7 +284,20 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
                 </a>
               </div>
               {canReportPrice && (
-                <div className="mt-2 flex justify-start border-t border-white/5 pt-2">
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-white/5 pt-2.5">
+                  <button
+                    type="button"
+                    onClick={handleToggleWatch}
+                    aria-pressed={watching}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-black ring-1 transition active:scale-95 ${
+                      watching
+                        ? 'bg-sky-500/20 text-sky-200 ring-sky-400/50 shadow-sm shadow-sky-500/20 hover:bg-sky-500/25'
+                        : 'bg-ink-800 text-zinc-300 ring-white/10 hover:bg-ink-700 hover:text-white'
+                    }`}
+                  >
+                    <Eye className={`h-3.5 w-3.5 ${watching ? 'text-sky-300' : 'text-zinc-400'}`} />
+                    {watching ? 'Watching price' : 'Price Watch'}
+                  </button>
                   <button
                     type="button"
                     disabled={reportState === 'sending' || reportState === 'done'}
@@ -283,33 +328,52 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
                   </button>
                 </div>
               )}
+              {watchNotice && (
+                <p className="mt-2 text-[11px] font-semibold text-sky-300">{watchNotice}</p>
+              )}
             </div>
           ) : canReportPrice && !card.isLeaked ? (
-            <div className="flex justify-start">
-              <button
-                type="button"
-                disabled={reportState === 'sending' || reportState === 'done'}
-                onClick={handleReportPrice}
-                className={`inline-flex items-center gap-1 rounded-xl bg-ink-850 px-3 py-1.5 text-[11px] font-semibold ring-1 ring-white/10 transition ${
-                  reportState === 'done'
-                    ? 'text-emerald-400'
-                    : reportState === 'error'
-                      ? 'text-blood-300'
-                      : 'text-zinc-400 hover:text-white active:scale-95'
-                }`}
-              >
-                {reportState === 'done' ? (
-                  <>
-                    <Check className="h-3 w-3" /> Missing price reported — thanks!
-                  </>
-                ) : reportState === 'sending' ? (
-                  'Reporting…'
-                ) : (
-                  <>
-                    <Flag className="h-3 w-3" /> Report missing price / link
-                  </>
-                )}
-              </button>
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleToggleWatch}
+                  aria-pressed={watching}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-black ring-1 transition active:scale-95 ${
+                    watching
+                      ? 'bg-sky-500/20 text-sky-200 ring-sky-400/50'
+                      : 'bg-ink-850 text-zinc-300 ring-white/10 hover:text-white'
+                  }`}
+                >
+                  <Eye className={`h-3.5 w-3.5 ${watching ? 'text-sky-300' : 'text-zinc-400'}`} />
+                  {watching ? 'Watching price' : 'Price Watch'}
+                </button>
+                <button
+                  type="button"
+                  disabled={reportState === 'sending' || reportState === 'done'}
+                  onClick={handleReportPrice}
+                  className={`inline-flex items-center gap-1 rounded-xl bg-ink-850 px-3 py-1.5 text-[11px] font-semibold ring-1 ring-white/10 transition ${
+                    reportState === 'done'
+                      ? 'text-emerald-400'
+                      : reportState === 'error'
+                        ? 'text-blood-300'
+                        : 'text-zinc-400 hover:text-white active:scale-95'
+                  }`}
+                >
+                  {reportState === 'done' ? (
+                    <>
+                      <Check className="h-3 w-3" /> Missing price reported — thanks!
+                    </>
+                  ) : reportState === 'sending' ? (
+                    'Reporting…'
+                  ) : (
+                    <>
+                      <Flag className="h-3 w-3" /> Report missing price / link
+                    </>
+                  )}
+                </button>
+              </div>
+              {watchNotice && <p className="text-[11px] font-semibold text-sky-300">{watchNotice}</p>}
             </div>
           ) : null}
 

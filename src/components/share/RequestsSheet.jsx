@@ -4,23 +4,29 @@ import {
   Bell,
   Check,
   Copy,
+  Eye,
   Layers,
   Megaphone,
   Sparkles,
   Swords,
   Trash2,
+  TrendingDown,
+  TrendingUp,
   UserPlus,
   X,
   Zap
 } from 'lucide-react';
 import Sheet from '../Sheet';
 import Avatar from '../auth/Avatar';
+import CardImage from '../CardImage';
 import { useAuth } from '../../auth/context';
 import { useCardDb } from '../../hooks/useCardDb';
+import { formatPrice } from '../../hooks/usePrices';
 import { useInventory } from '../../inventory/context';
 import { buildCardIndex, conditionShort } from '../../lib/inventory';
 import { berries } from '../../lib/bounty';
 import { acceptFriendRequest, removeFriendship } from '../../lib/friends';
+import { formatPriceDelta, formatPricePct } from '../../lib/priceWatch';
 import { timeAgo } from '../../lib/share';
 import { ItemThumb } from '../inventory/parts';
 
@@ -358,31 +364,111 @@ function RequestCard({ request, index, ownedByCard, onDismiss }) {
   );
 }
 
-export default function RequestsSheet({ requests, notifications, invites, friendRequests = [], onOpenInvite, onClose }) {
+function PriceAlertCard({ alert, card, onInspect, onDismiss }) {
+  const isUp = alert.direction === 'up';
+  return (
+    <li
+      className={`overflow-hidden rounded-2xl ring-1 ${
+        alert.read
+          ? 'bg-ink-850 ring-white/10'
+          : isUp
+            ? 'bg-emerald-500/10 ring-emerald-500/40'
+            : 'bg-rose-500/10 ring-rose-500/40'
+      }`}
+    >
+      <div className="flex items-start gap-3 px-3.5 pt-3 pb-2.5">
+        <span className="relative aspect-[63/88] w-11 shrink-0 overflow-hidden rounded-lg bg-ink-900 ring-1 ring-white/15">
+          {card && <CardImage card={card} className="absolute inset-0" />}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-black uppercase tracking-wider ring-1 ${
+                isUp
+                  ? 'bg-emerald-500/20 text-emerald-300 ring-emerald-500/35'
+                  : 'bg-rose-500/20 text-rose-300 ring-rose-500/35'
+              }`}
+            >
+              {isUp ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
+              {isUp ? 'Low Up' : 'Low Dropped'}
+            </span>
+            <span className="font-mono text-[10px] font-bold text-blood-400">{card?.baseId ?? alert.baseId}</span>
+            {!alert.read && <span className="ml-auto h-2 w-2 shrink-0 rounded-full bg-sky-400" aria-label="New" />}
+          </div>
+          <p className="mt-1 truncate text-sm font-black text-white">{card?.name ?? alert.name}</p>
+          <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs tabular-nums">
+            <span className="text-zinc-400 line-through">{formatPrice(alert.prevLow)}</span>
+            <span className="text-zinc-500">→</span>
+            <span className="font-black text-white">{formatPrice(alert.currentLow)}</span>
+            <span className={`font-black ${isUp ? 'text-emerald-300' : 'text-rose-300'}`}>
+              ({formatPriceDelta(alert.diff)}
+              {alert.pct !== 0 ? ` · ${formatPricePct(alert.pct)}` : ''})
+            </span>
+          </p>
+          <p className="mt-0.5 text-[11px] text-zinc-500">Current Low changed {alert.periodLabel}</p>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 border-t border-white/5">
+        <button
+          type="button"
+          disabled={!card}
+          onClick={onInspect}
+          className="flex items-center justify-center gap-1.5 py-2.5 text-xs font-black text-sky-300 hover:bg-sky-500/10 active:bg-white/5 disabled:opacity-40"
+        >
+          <Eye className="h-3.5 w-3.5" /> View card
+        </button>
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="flex items-center justify-center gap-1.5 border-l border-white/5 py-2.5 text-xs font-bold text-zinc-400 hover:text-blood-300 active:bg-white/5"
+        >
+          <Trash2 className="h-3.5 w-3.5" /> Dismiss
+        </button>
+      </div>
+    </li>
+  );
+}
+
+export default function RequestsSheet({
+  requests,
+  notifications,
+  invites,
+  priceWatch,
+  friendRequests = [],
+  onOpenInvite,
+  onInspectCard,
+  onOpenPriceWatch,
+  onClose
+}) {
   const { user } = useAuth();
   const { cards } = useCardDb();
   const { ownedByCard } = useInventory();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
   const notifList = notifications?.list ?? [];
   const inviteList = invites?.list ?? [];
+  const priceAlerts = priceWatch?.alerts ?? [];
 
   // Snapshot which ones were unread when opened, so the highlight stays while you look.
   const [unreadReqAtOpen] = useState(() => new Set(requests.list.filter((r) => !r.read).map((r) => r.id)));
   const [unreadNotifAtOpen] = useState(() => new Set(notifList.filter((n) => !n.read).map((n) => n.id)));
   const [unreadInviteAtOpen] = useState(() => new Set(inviteList.filter((i) => !i.read).map((i) => i.id)));
+  const [unreadPriceAtOpen] = useState(() => new Set(priceAlerts.filter((a) => !a.read).map((a) => a.id)));
   const { markAllRead: markReqsRead } = requests;
   const markNotifsRead = notifications?.markAllRead;
   const markInvitesRead = invites?.markAllRead;
+  const markPriceRead = priceWatch?.markAllRead;
 
   useEffect(() => {
     markReqsRead().catch(() => {});
     markNotifsRead?.().catch(() => {});
     markInvitesRead?.().catch(() => {});
-  }, [markReqsRead, markNotifsRead, markInvitesRead]);
+    markPriceRead?.().catch(() => {});
+  }, [markReqsRead, markNotifsRead, markInvitesRead, markPriceRead]);
 
   const empty =
     friendRequests.length === 0 &&
     inviteList.length === 0 &&
+    priceAlerts.length === 0 &&
     notifList.length === 0 &&
     requests.list.length === 0;
 
@@ -391,15 +477,65 @@ export default function RequestsSheet({ requests, notifications, invites, friend
       <div className="space-y-5 pt-2">
         <div className="text-center">
           <h2 className="text-2xl font-black tracking-tight">Notifications</h2>
-          <p className="mt-1 text-sm text-zinc-400">Friend invites, announcements, and card requests.</p>
+          <p className="mt-1 text-sm text-zinc-400">Price alerts, friend invites, announcements, and card requests.</p>
+          {onOpenPriceWatch && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenPriceWatch();
+              }}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-sky-500/15 px-3.5 py-1.5 text-xs font-black text-sky-200 ring-1 ring-sky-400/35 transition hover:bg-sky-500/25 active:scale-95"
+            >
+              <Eye className="h-3.5 w-3.5 text-sky-300" />
+              Price Watch ({priceWatch?.watchedCount ?? 0})
+            </button>
+          )}
         </div>
         {empty ? (
           <div className="py-10 text-center text-zinc-500">
             <Bell className="mx-auto h-8 w-8" />
-            <p className="mt-2 text-sm">You’re all caught up! Friend invites, announcements, and card requests show up here.</p>
+            <p className="mt-2 text-sm">You’re all caught up! Price Watch alerts, friend invites, announcements, and card requests show up here.</p>
           </div>
         ) : (
           <>
+            {priceAlerts.length > 0 && (
+              <section className="space-y-2.5">
+                <div className="flex items-center justify-between px-1">
+                  <h3 className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-sky-300">
+                    <Eye className="h-3.5 w-3.5" /> Price Watch ({priceAlerts.length})
+                  </h3>
+                  {priceAlerts.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => priceWatch?.dismissAllAlerts?.().catch(() => {})}
+                      className="text-[11px] font-bold text-zinc-400 hover:text-white"
+                    >
+                      Clear all
+                    </button>
+                  )}
+                </div>
+                <ul className="space-y-2.5">
+                  {priceAlerts.map((alert) => {
+                    const card = index.byId.get(alert.cardId) ?? null;
+                    return (
+                      <PriceAlertCard
+                        key={alert.id}
+                        alert={{ ...alert, read: !unreadPriceAtOpen.has(alert.id) }}
+                        card={card}
+                        onInspect={() => {
+                          if (!card) return;
+                          onClose();
+                          onInspectCard?.(card);
+                        }}
+                        onDismiss={() => priceWatch?.dismissAlert?.(alert).catch(() => {})}
+                      />
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
+
             {friendRequests.length > 0 && (
               <section className="space-y-2.5">
                 <h3 className="flex items-center gap-1.5 px-1 text-[11px] font-bold uppercase tracking-[0.14em] text-amber-300">
