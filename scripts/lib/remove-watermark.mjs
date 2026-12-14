@@ -128,7 +128,7 @@ export async function loadWatermarkModel() {
 function hasMatchingWatermark(data, model) {
   const { coreIdx, pairP, pairQ } = model;
   const n = coreIdx.length;
-  let below160 = 0;
+  let below135 = 0;
   let pureWhite = 0;
 
   for (let k = 0; k < n; k++) {
@@ -137,11 +137,11 @@ function hasMatchingWatermark(data, model) {
     const g = data[o + 1];
     const b = data[o + 2];
     const m = r < g ? (r < b ? r : b) : g < b ? g : b;
-    if (m < 160) below160++;
+    if (m < 135) below135++;
     if (r >= 253 && g >= 253 && b >= 253) pureWhite++;
   }
 
-  if (below160 / n >= 0.015) return false;
+  if (below135 / n >= 0.015) return false;
   if (pureWhite / n >= 0.65) return false;
 
   let stepSum = 0;
@@ -159,14 +159,26 @@ function hasMatchingWatermark(data, model) {
 }
 
 /**
- * Checks whether an image buffer has Bandai's semi-transparent 600x838 "SAMPLE" watermark.
- * If so, returns `{ cleaned: true, data, width: 600, height: 838, channels: 3 }`.
+ * Checks whether an image buffer has Bandai's semi-transparent "SAMPLE" watermark.
+ * Supports 600x838 and proportional high-res Bandai scans (e.g. 868x1213) by normalizing to 600x838.
+ * If matched, returns `{ cleaned: true, data, width: 600, height: 838, channels: 3 }`.
  * Otherwise returns `{ cleaned: false }`.
  */
 export async function cleanWatermarkBuffer(inputBuffer) {
   const model = await loadWatermarkModel();
-  const { data, info } = await sharp(inputBuffer)
-    .flatten({ background: '#000' })
+  const meta = await sharp(inputBuffer).metadata();
+  if (!meta.width || !meta.height || meta.width < 500) {
+    return { cleaned: false };
+  }
+  if (Math.abs(meta.width / meta.height - W / H) > 0.02) {
+    return { cleaned: false };
+  }
+
+  let pipe = sharp(inputBuffer).flatten({ background: '#000' });
+  if (meta.width !== W || meta.height !== H) {
+    pipe = pipe.resize(W, H, { fit: 'fill' });
+  }
+  const { data, info } = await pipe
     .toColourspace('srgb')
     .raw()
     .toBuffer({ resolveWithObject: true });
