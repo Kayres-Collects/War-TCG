@@ -14,6 +14,7 @@ import {
   Palette,
   PanelLeftClose,
   PanelLeftOpen,
+  RefreshCw,
   ScanLine,
   Search,
   Settings,
@@ -613,6 +614,29 @@ function PricesSection() {
 
 function DatabaseSection() {
   const { hideLeakedCards, updateSettings } = useSettings();
+  const [clearingCache, setClearingCache] = useState(false);
+
+  const handleReloadCache = async () => {
+    if (clearingCache) return;
+    setClearingCache(true);
+    try {
+      if (typeof caches !== 'undefined') {
+        const keys = await caches.keys();
+        await Promise.all(
+          keys
+            .filter((k) => /^(war-tcg-thumbs|optcg-card-art|optcg-card-db|optcg-prices|optcg-scan-index)/.test(k))
+            .map((k) => caches.delete(k)),
+        );
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.update().catch(() => {})));
+      }
+    } catch {
+      // Ignore cache API errors on restricted browsers; reload will still refresh.
+    }
+    window.location.reload();
+  };
 
   return (
     <div className="space-y-4">
@@ -675,8 +699,37 @@ function DatabaseSection() {
         </div>
       </section>
 
+      <section className="rounded-3xl bg-ink-850/95 p-5 ring-1 ring-white/10 space-y-4">
+        <div className="flex items-start gap-3 min-w-0">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30">
+            <RefreshCw className={`h-5 w-5 ${clearingCache ? 'animate-spin' : ''}`} />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-base font-black tracking-tight text-white">Reload card images &amp; cache</h2>
+            <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+              Clear saved card thumbnails, prices, and database cache on this device and fetch the latest versions. Useful if card art looks outdated after an update.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-ink-900/90 px-4 py-3 ring-1 ring-white/[0.06]">
+          <p className="text-xs leading-relaxed text-zinc-400">
+            Does not sign you out or delete your decks, collection, or settings.
+          </p>
+          <button
+            type="button"
+            onClick={handleReloadCache}
+            disabled={clearingCache}
+            className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl bg-sky-500/20 px-4 text-xs font-black text-sky-200 ring-1 ring-sky-400/35 transition hover:bg-sky-500/30 hover:text-white active:scale-95 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${clearingCache ? 'animate-spin' : ''}`} />
+            <span>{clearingCache ? 'Refreshing…' : 'Clear cache & reload'}</span>
+          </button>
+        </div>
+      </section>
+
       <p className="px-1 text-xs text-zinc-500">
-        This preference saves automatically on this device and updates your card database immediately.
+        These preferences apply to this device only.
       </p>
     </div>
   );
