@@ -39,6 +39,12 @@ export function isLegalFor(card, leader, restr = leaderRestrictions(leader)) {
   return true;
 }
 
+const UNLIMITED_COPIES_RE = /you (?:may|can) (?:have|include) any number of this card in your deck/i;
+
+export const hasUnlimitedCopies = (card) => UNLIMITED_COPIES_RE.test(card?.effect ?? '');
+
+export const maxCopiesFor = (card) => (hasUnlimitedCopies(card) ? DECK_SIZE : MAX_COPIES);
+
 export const copiesOfBase = (cards, baseId, index) =>
   Object.entries(cards).reduce((n, [id, q]) => n + ((index.byId.get(id)?.baseId ?? id.split('_')[0]) === baseId ? q : 0), 0);
 
@@ -54,6 +60,7 @@ export function deckStats(deck, index) {
   const curve = Array(11).fill(0);
   const types = { Character: 0, Event: 0, Stage: 0 };
   const perBase = new Map();
+  const baseLimit = new Map();
   let counters = 0;
   for (const e of entries) {
     if (!e.card) continue;
@@ -61,12 +68,18 @@ export function deckStats(deck, index) {
     types[e.card.category] = (types[e.card.category] ?? 0) + e.qty;
     if (e.card.counter) counters += e.qty;
     perBase.set(e.card.baseId, (perBase.get(e.card.baseId) ?? 0) + e.qty);
+    if (!baseLimit.has(e.card.baseId) || hasUnlimitedCopies(e.card)) {
+      baseLimit.set(e.card.baseId, maxCopiesFor(e.card));
+    }
   }
   const issues = [];
   if (!leader) issues.push('Leader not found in the card database.');
   if (total < DECK_SIZE) issues.push(`Add ${DECK_SIZE - total} more ${DECK_SIZE - total === 1 ? 'card' : 'cards'}.`);
   if (total > DECK_SIZE) issues.push(`Remove ${total - DECK_SIZE} ${total - DECK_SIZE === 1 ? 'card' : 'cards'}.`);
-  for (const [base, n] of perBase) if (n > MAX_COPIES) issues.push(`${base}: ${n} copies (max ${MAX_COPIES}).`);
+  for (const [base, n] of perBase) {
+    const limit = baseLimit.get(base) ?? MAX_COPIES;
+    if (n > limit) issues.push(`${base}: ${n} copies (max ${limit}).`);
+  }
   const illegal = entries.filter((e) => leader && e.card && !isLegalFor(e.card, leader, restr));
   if (illegal.length) issues.push(`${illegal.length} ${illegal.length === 1 ? 'card doesn’t' : 'cards don’t'} fit this leader.`);
   const unknown = entries.filter((e) => !e.card).length;

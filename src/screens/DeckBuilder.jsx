@@ -30,13 +30,13 @@ import { matchesSearch } from '../lib/cardFilter';
 import {
   COLOR_DOT,
   DECK_SIZE,
-  MAX_COPIES,
   copiesOfBase,
   deckStats,
   deckTotal,
   describeRestrictions,
   isLegalFor,
   leaderRestrictions,
+  maxCopiesFor,
   toDecklist
 } from '../lib/deck';
 import CardImage from '../components/CardImage';
@@ -79,7 +79,7 @@ function Chip({ active, onClick, children }) {
 }
 
 function PoolTile({ card, count, baseCount, full, onAdd, onRemove, onInfo }) {
-  const maxed = baseCount >= MAX_COPIES;
+  const maxed = baseCount >= maxCopiesFor(card);
   return (
     <div className="relative">
       <button
@@ -173,7 +173,7 @@ function DeckList({ stats, cards, index, ownedByBase, onSet, onInfo }) {
               <ul className="space-y-1.5">
                 {g.rows.map((e) => {
                   const base = e.card?.baseId ?? e.id;
-                  const room = MAX_COPIES - copiesOfBase(cards, base, index) + e.qty;
+                  const room = maxCopiesFor(e.card) - copiesOfBase(cards, base, index) + e.qty;
                   const owned = ownedByBase.get(base) ?? 0;
                   const needForBase = copiesOfBase(cards, base, index);
                   const illegal = stats.illegal.has(e.id);
@@ -463,7 +463,8 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
 
   // ---- editing ----
   const add = (card) => {
-    if (copiesOfBase(cards, card.baseId, index) >= MAX_COPIES) return showToast(`Max ${MAX_COPIES} copies of ${card.baseId}`);
+    const limit = maxCopiesFor(card);
+    if (copiesOfBase(cards, card.baseId, index) >= limit) return showToast(`Max ${limit} copies of ${card.baseId}`);
     if (total >= DECK_SIZE) return showToast(`Deck is full (${DECK_SIZE})`);
     setCards((c) => ({ ...c, [card.id]: (c[card.id] ?? 0) + 1 }));
     navigator.vibrate?.(8);
