@@ -40,10 +40,16 @@ export function isLegalFor(card, leader, restr = leaderRestrictions(leader)) {
 }
 
 const UNLIMITED_COPIES_RE = /you (?:may|can) (?:have|include) any number of this card in your deck/i;
+const SPECIAL_RULES_RE = /under the rules of this game/i;
 
 export const hasUnlimitedCopies = (card) => UNLIMITED_COPIES_RE.test(card?.effect ?? '');
 
 export const maxCopiesFor = (card) => (hasUnlimitedCopies(card) ? DECK_SIZE : MAX_COPIES);
+
+export const hasSpecialRules = (card) =>
+  SPECIAL_RULES_RE.test(card?.effect ?? '') ||
+  hasUnlimitedCopies(card) ||
+  Object.keys(leaderRestrictions(card)).length > 0;
 
 export const copiesOfBase = (cards, baseId, index) =>
   Object.entries(cards).reduce((n, [id, q]) => n + ((index.byId.get(id)?.baseId ?? id.split('_')[0]) === baseId ? q : 0), 0);

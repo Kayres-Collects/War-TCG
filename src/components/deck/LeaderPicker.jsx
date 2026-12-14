@@ -4,7 +4,7 @@ import Sheet from '../Sheet';
 import CardImage from '../CardImage';
 import { useCardDb } from '../../hooks/useCardDb';
 import { buildCardIndex } from '../../lib/inventory';
-import { COLOR_DOT, describeRestrictions, leaderRestrictions, parseDecklist } from '../../lib/deck';
+import { COLOR_DOT, hasSpecialRules, parseDecklist } from '../../lib/deck';
 import { COLOR_NAMES } from '../../lib/cardFilter';
 import { ErrorNote, PrimaryButton } from '../auth/fields';
 
@@ -37,7 +37,7 @@ function PasteList({ index, onCreate }) {
   );
 }
 
-export default function LeaderPicker({ title = 'Pick a leader', allowPaste = true, allowAlt = true, accent = 'red', onPick, onClose }) {
+export default function LeaderPicker({ title = 'Pick a leader', allowPaste = true, allowAlt = true, showSpecialRules = true, accent = 'red', onPick, onClose }) {
   const { cards } = useCardDb();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
   const [mode, setMode] = useState('pick');
@@ -133,7 +133,7 @@ export default function LeaderPicker({ title = 'Pick a leader', allowPaste = tru
             </div>
             <div className="grid grid-cols-3 lg:grid-cols-4 gap-2.5 lg:gap-3">
               {leaders.map((l) => {
-                const restr = describeRestrictions(leaderRestrictions(l));
+                const special = showSpecialRules && hasSpecialRules(l);
                 return (
                   <button
                     key={l.id}
@@ -146,14 +146,14 @@ export default function LeaderPicker({ title = 'Pick a leader', allowPaste = tru
                       {l.isLeaked && (
                         <span
                           className={`pointer-events-none absolute left-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-md backdrop-blur-sm ring-1 ring-white/25 ${
-                            restr.length > 0 ? 'bottom-1.5' : 'top-1.5'
+                            special ? 'bottom-1.5' : 'top-1.5'
                           }`}
                         >
                           Leaked
                         </span>
                       )}
-                      {restr.length > 0 && (
-                        <span className="absolute inset-x-1 top-1 rounded-md bg-black/75 px-1 py-0.5 text-center text-[9px] font-bold text-amber-300">
+                      {special && (
+                        <span className="pointer-events-none absolute inset-x-1 top-1 rounded-md bg-black/80 px-1 py-0.5 text-center text-[9px] font-bold text-amber-300 ring-1 ring-amber-400/35 backdrop-blur-xs">
                           Special rules
                         </span>
                       )}

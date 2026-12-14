@@ -34,6 +34,7 @@ import {
   deckStats,
   deckTotal,
   describeRestrictions,
+  hasSpecialRules,
   isLegalFor,
   leaderRestrictions,
   maxCopiesFor,
@@ -80,6 +81,7 @@ function Chip({ active, onClick, children }) {
 
 function PoolTile({ card, count, baseCount, full, onAdd, onRemove, onInfo }) {
   const maxed = baseCount >= maxCopiesFor(card);
+  const special = hasSpecialRules(card);
   return (
     <div className="relative">
       <button
@@ -94,6 +96,15 @@ function PoolTile({ card, count, baseCount, full, onAdd, onRemove, onInfo }) {
         {card.isLeaked && (
           <span className="pointer-events-none absolute left-8 top-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow-md backdrop-blur-sm ring-1 ring-white/25">
             Leaked
+          </span>
+        )}
+        {special && (
+          <span
+            className={`pointer-events-none absolute right-1.5 rounded-md bg-black/80 px-1.5 py-0.5 text-[9px] font-bold text-amber-300 shadow-md ring-1 ring-amber-400/40 backdrop-blur-xs ${
+              maxed ? 'bottom-6' : 'bottom-1.5'
+            }`}
+          >
+            Special rules
           </span>
         )}
         {maxed && (
@@ -202,6 +213,11 @@ function DeckList({ stats, cards, index, ownedByBase, onSet, onInfo }) {
                             {e.card?.isLeaked && (
                               <span className="rounded bg-fuchsia-500/20 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-fuchsia-200 ring-1 ring-fuchsia-400/40">
                                 Leaked
+                              </span>
+                            )}
+                            {hasSpecialRules(e.card) && (
+                              <span className="rounded bg-amber-400/20 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-amber-300 ring-1 ring-amber-400/40">
+                                Special rules
                               </span>
                             )}
                             {e.card?.isAlt && <Sparkles className="h-3 w-3 text-amber-300" />}
@@ -527,6 +543,11 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
               {leaderShown?.isLeaked && (
                 <span className="shrink-0 rounded bg-fuchsia-500/20 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-fuchsia-200 ring-1 ring-fuchsia-400/40">
                   Leaked
+                </span>
+              )}
+              {hasSpecialRules(leader) && (
+                <span className="shrink-0 rounded bg-amber-400/20 px-1.5 py-[1px] text-[9px] font-black uppercase tracking-wider text-amber-300 ring-1 ring-amber-400/40">
+                  Special rules
                 </span>
               )}
               <span className="flex items-center gap-0.5">

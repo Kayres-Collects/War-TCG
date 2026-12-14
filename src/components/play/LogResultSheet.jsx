@@ -337,6 +337,7 @@ export default function LogResultSheet({
         <LeaderPicker
           title="Your leader"
           allowPaste={false}
+          showSpecialRules={false}
           accent="blue"
           onPick={(leader) => {
             setDeckId(null);
@@ -352,6 +353,7 @@ export default function LogResultSheet({
           title="Opponent’s leader"
           allowPaste={false}
           allowAlt={false}
+          showSpecialRules={false}
           accent="blue"
           onPick={(leader) => {
             setOppLeader(leader);
