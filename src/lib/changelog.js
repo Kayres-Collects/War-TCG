@@ -1,9 +1,48 @@
 // Release changelog displayed under Account → Changelog.
 // Add new releases to the top of CHANGELOG and bump APP_VERSION.
 
-export const APP_VERSION = '1.12';
+export const APP_VERSION = '1.13';
 
 export const CHANGELOG = [
+  {
+    version: '1.13',
+    date: 'Dec 14, 2026',
+    title: 'Price Watch, Location Audit, Banlist & Block Legality, and Clean Card Art',
+    items: [
+      {
+        tag: 'New',
+        text: 'Price Watch: tap “Watch price” on any card to track daily TCGplayer Low changes, view today’s price delta on card details, get in-app notifications when watched prices rise or drop, and manage your watchlist from Account → Price Watch.'
+      },
+      {
+        tag: 'New',
+        text: 'Location Audit (Inventory → Audit location): pick any drawer, binder, or lane, scan the physical cards inside, compare against what your database expects to spot missing or extra cards (including where misplaced cards are listed), and optionally sync that location to your scanned counts.'
+      },
+      {
+        tag: 'New',
+        text: 'Block Status, Banlist & Deck Legality: cards now display their official Block number (including rotated Block 1 and Standard-legal exceptions), while Deck Builder, Deck View, and Shared Decks show Standard vs Extra legality along with Banned, Limited 1, and Banned Pair indicators.'
+      },
+      {
+        tag: 'New',
+        text: 'Smarter Local Card Scanner: fixing a misread card with “Wrong card?” teaches your device to recognize it better on future scans (view or clear saved samples in General Settings → Scanner).'
+      },
+      {
+        tag: 'New',
+        text: 'Reload Card Images & Cache: added a “Clear cache & reload” button under General Settings → Database so you can refresh cached thumbnails and database files on mobile or desktop without signing out.'
+      },
+      {
+        tag: 'Improved',
+        text: 'Removed the “SAMPLE” watermark from 3,700+ OP07+, EB02+, ST14+, PRB, and alt-art database thumbnails (and updated the card scanner index to match).'
+      },
+      {
+        tag: 'Improved',
+        text: 'Deck Builder now supports unlimited copies for cards with “any number in your deck” rule text and marks special-rule cards with a Special Rules badge.'
+      },
+      {
+        tag: 'Fixed',
+        text: 'Fixed long unbroken card names overflowing the desktop card popup, separated “Watch price” and “Wrong price or link?” from the TCGplayer link to prevent misclicks, and updated [Main] effect pills to blue.'
+      }
+    ]
+  },
   {
     version: '1.12',
     date: 'Dec 10, 2026',
