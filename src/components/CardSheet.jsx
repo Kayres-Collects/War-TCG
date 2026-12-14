@@ -104,7 +104,7 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
 
   return (
     <Sheet label={card.name} size="lg" onClose={onClose}>
-      <div className="space-y-5 lg:grid lg:grid-cols-[260px_1fr] lg:items-start lg:gap-7 lg:space-y-0 lg:pt-2">
+      <div className="space-y-5 lg:grid lg:grid-cols-[260px_minmax(0,1fr)] lg:items-start lg:gap-7 lg:space-y-0 lg:pt-2">
         <div className="space-y-4">
           <div className="relative mx-auto w-60 lg:w-full aspect-[63/88] rounded-2xl overflow-hidden shadow-2xl shadow-black/80 ring-1 ring-white/10">
             <CardImage card={card} priority className="absolute inset-0" />
@@ -134,7 +134,7 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
           )}
         </div>
 
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           <div className="text-center lg:text-left">
             <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2 text-xs">
               <span className="rounded-full bg-blood-500/15 px-2.5 py-0.5 font-bold text-blood-300 ring-1 ring-blood-500/30">
@@ -181,7 +181,7 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
                 {card.rarity && card.rarity !== card.category && ` · ${card.rarity}`}
               </span>
             </div>
-            <h2 className="mt-2 text-2xl lg:text-3xl font-black tracking-tight">{card.name}</h2>
+            <h2 className="mt-2 text-2xl lg:text-3xl font-black tracking-tight [overflow-wrap:anywhere]">{card.name}</h2>
             {card.colors.length > 0 && (
               <div className="mt-2 flex items-center justify-center lg:justify-start gap-1.5">
                 {card.colors.map((c) => (

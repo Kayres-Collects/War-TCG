@@ -146,7 +146,7 @@ export default function Sheet({ label, onClose, children, glow = true, accent = 
           if (e.target === e.currentTarget) setEntered(true);
         }}
         style={panelStyle}
-        className={`relative w-full ${SIZE_CLS[size] ?? SIZE_CLS.md} max-h-[92dvh] lg:max-h-[86dvh] overflow-y-auto overscroll-contain no-scrollbar rounded-t-[28px] sm:rounded-[28px] bg-ink-900 ring-1 ring-white/10 ${
+        className={`relative w-full ${SIZE_CLS[size] ?? SIZE_CLS.md} max-h-[92dvh] lg:max-h-[86dvh] overflow-y-auto overflow-x-hidden overscroll-contain no-scrollbar rounded-t-[28px] sm:rounded-[28px] bg-ink-900 ring-1 ring-white/10 ${
           dragging ? '' : 'transition-transform duration-200 ease-in'
         } ${
           blue
