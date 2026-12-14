@@ -24,6 +24,7 @@ const FLAG_MAP = new Map([
   ['end of your turn', { label: 'End of Your Turn', color: 'blue' }],
   ["on your opponent's attack", { label: "On Your Opponent's Attack", color: 'blue' }],
   ['on block', { label: 'On Block', color: 'blue' }],
+  ['main', { label: 'Main', color: 'blue' }],
 
   // Orange: combat / keyword traits
   ['blocker', { label: 'Blocker', color: 'orange' }],
@@ -37,8 +38,7 @@ const FLAG_MAP = new Map([
   // Pink: usage limit
   ['once per turn', { label: 'Once Per Turn', color: 'pink' }],
 
-  // Red: event timing
-  ['main', { label: 'Main', color: 'red' }],
+  // Red: counter event timing
   ['counter', { label: 'Counter', color: 'red' }],
 
   // Yellow: trigger

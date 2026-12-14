@@ -1,5 +1,5 @@
 import { useDeferredValue, useMemo, useState } from 'react';
-import { Archive, ArrowLeftRight, ArrowUpDown, ChevronDown, FileUp, FolderPlus, MapPin, Pencil, Plus, Share2 } from 'lucide-react';
+import { Archive, ArrowLeftRight, ArrowUpDown, ChevronDown, ClipboardCheck, FileUp, FolderPlus, MapPin, Pencil, Plus, Share2 } from 'lucide-react';
 import { useCardDb } from '../hooks/useCardDb';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
 import { inventoryUnitPrice, usePrices } from '../hooks/usePrices';
@@ -9,6 +9,7 @@ import { buildCardIndex, conditionShort, money } from '../lib/inventory';
 import AddCardSheet from '../components/inventory/AddCardSheet';
 import ImportSheet from '../components/inventory/ImportSheet';
 import ItemSheet from '../components/inventory/ItemSheet';
+import LocationAuditSheet from '../components/inventory/LocationAuditSheet';
 import SectionSheet from '../components/inventory/SectionSheet';
 import LocationSheet from '../components/inventory/LocationSheet';
 import ShareSheet from '../components/share/ShareSheet';
@@ -217,6 +218,9 @@ function InventoryBody({ inv, index, prices, setSheet, selected, onSelect, searc
           <ActionButton icon={Plus} primary onClick={() => setSheet({ type: 'add' })} className="w-full">
             Add cards
           </ActionButton>
+          <ActionButton icon={ClipboardCheck} onClick={() => setSheet({ type: 'audit' })} className="w-full">
+            Audit location
+          </ActionButton>
           <ActionButton icon={ArrowLeftRight} onClick={() => setSheet({ type: 'import' })} className="w-full">
             Import / Export
           </ActionButton>
@@ -251,12 +255,15 @@ function InventoryBody({ inv, index, prices, setSheet, selected, onSelect, searc
           <ActionButton icon={Plus} primary onClick={() => setSheet({ type: 'add' })} className="w-full">
             Add cards
           </ActionButton>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
+            <ActionButton icon={ClipboardCheck} onClick={() => setSheet({ type: 'audit' })}>
+              Audit
+            </ActionButton>
             <ActionButton icon={ArrowLeftRight} onClick={() => setSheet({ type: 'import' })}>
-              Import / Export
+              Import
             </ActionButton>
             <ActionButton icon={Share2} onClick={() => setSheet({ type: 'share' })}>
-              Share & Friends
+              Share
             </ActionButton>
           </div>
         </div>
@@ -379,6 +386,13 @@ export default function InventoryScreen() {
       )}
       {sheet?.type === 'scan' && (
         <CardScanner mode="bulk" defaultSectionId={selectedSection?.id} onClose={() => setSheet(null)} />
+      )}
+      {sheet?.type === 'audit' && (
+        <LocationAuditSheet
+          defaultSectionId={selectedSection?.id}
+          index={index}
+          onClose={() => setSheet(null)}
+        />
       )}
       {sheet?.type === 'import' && (
         <ImportSheet index={index} packs={packs} selectedSection={selectedSection} onClose={() => setSheet(null)} />

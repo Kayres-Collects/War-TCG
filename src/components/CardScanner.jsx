@@ -266,12 +266,14 @@ function buildAlternatives(primaryCard, topHits, cardIndex) {
 export default function CardScanner({
   mode = 'lookup', // 'lookup' | 'bulk'
   defaultSectionId = '',
+  auditContext = null,
   onInspect = null,
   onAddToInventory = null,
   onSavedBulk = null,
   onClose
 }) {
   const isBulk = mode === 'bulk';
+  const isAudit = isBulk && Boolean(auditContext);
   const { user, profile } = useAuth();
   const { cards, customCards, leakedCards } = useCardDb();
   const { prices } = usePrices();
@@ -1185,6 +1187,11 @@ export default function CardScanner({
 
   const saveBulkQueue = async () => {
     if (!queue.length || saving) return;
+    if (isAudit && auditContext?.onFinish) {
+      auditContext.onFinish(queue);
+      onClose();
+      return;
+    }
     setSaving(true);
     setSaveError('');
     try {
@@ -1213,8 +1220,9 @@ export default function CardScanner({
     }
   };
 
-  const targetSectionName =
-    inv.sections.find((s) => s.id === targetSectionId)?.name ?? inv.sections[0]?.name ?? 'My Collection';
+  const targetSectionName = isAudit
+    ? auditContext.sectionName
+    : (inv.sections.find((s) => s.id === targetSectionId)?.name ?? inv.sections[0]?.name ?? 'My Collection');
 
   const lookupAlts = useMemo(
     () => (lookupMatch ? buildAlternatives(lookupMatch.card, lookupMatch.top, cardIndex) : []),
@@ -1356,49 +1364,62 @@ export default function CardScanner({
         {/* Bulk mode target section & default variant/condition controls */}
         {isBulk && (
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            {inv.sections.length > 0 ? (
-              <select
-                value={targetSectionId}
-                onChange={(e) => setTargetSectionId(e.target.value)}
-                aria-label="Target location"
-                className="max-w-[10rem] truncate rounded-full bg-black/70 px-3 py-1 text-xs font-bold text-white ring-1 ring-white/20 backdrop-blur focus:outline-none"
-              >
-                {inv.sections.map((s) => (
-                  <option key={s.id} value={s.id} className="bg-ink-900 text-white">
-                    {s.name}
-                  </option>
-                ))}
-              </select>
+            {isAudit ? (
+              <>
+                <span className="max-w-[12rem] truncate rounded-full bg-sky-500/20 px-3 py-1 text-xs font-black text-sky-200 ring-1 ring-sky-400/40 backdrop-blur">
+                  Auditing: {auditContext.sectionName}
+                </span>
+                <span className="rounded-full bg-black/70 px-2.5 py-1 text-xs font-bold text-zinc-200 ring-1 ring-white/20 tabular-nums backdrop-blur">
+                  {(auditContext.existingTotal ?? 0) + totalQueued} / {auditContext.expectedTotal} expected
+                </span>
+              </>
             ) : (
-              <span className="rounded-full bg-black/70 px-3 py-1 text-xs font-bold text-zinc-200 ring-1 ring-white/20">
-                My Collection
-              </span>
+              <>
+                {inv.sections.length > 0 ? (
+                  <select
+                    value={targetSectionId}
+                    onChange={(e) => setTargetSectionId(e.target.value)}
+                    aria-label="Target location"
+                    className="max-w-[10rem] truncate rounded-full bg-black/70 px-3 py-1 text-xs font-bold text-white ring-1 ring-white/20 backdrop-blur focus:outline-none"
+                  >
+                    {inv.sections.map((s) => (
+                      <option key={s.id} value={s.id} className="bg-ink-900 text-white">
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="rounded-full bg-black/70 px-3 py-1 text-xs font-bold text-zinc-200 ring-1 ring-white/20">
+                    My Collection
+                  </span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setDefaultVariant((v) => (v === 'Normal' ? 'Foil' : 'Normal'))}
+                  className={`rounded-full px-2.5 py-1 text-xs font-black ring-1 backdrop-blur transition ${
+                    defaultVariant === 'Foil'
+                      ? 'bg-amber-400/25 text-amber-300 ring-amber-400/50'
+                      : 'bg-black/70 text-zinc-200 ring-white/20'
+                  }`}
+                >
+                  {defaultVariant}
+                </button>
+
+                <select
+                  value={defaultCond}
+                  onChange={(e) => setDefaultCond(e.target.value)}
+                  aria-label="Default condition"
+                  className="rounded-full bg-black/70 px-2.5 py-1 text-xs font-bold text-zinc-200 ring-1 ring-white/20 backdrop-blur focus:outline-none"
+                >
+                  {CONDITIONS.map((c) => (
+                    <option key={c.name} value={c.name} className="bg-ink-900 text-white">
+                      {c.short}
+                    </option>
+                  ))}
+                </select>
+              </>
             )}
-
-            <button
-              type="button"
-              onClick={() => setDefaultVariant((v) => (v === 'Normal' ? 'Foil' : 'Normal'))}
-              className={`rounded-full px-2.5 py-1 text-xs font-black ring-1 backdrop-blur transition ${
-                defaultVariant === 'Foil'
-                  ? 'bg-amber-400/25 text-amber-300 ring-amber-400/50'
-                  : 'bg-black/70 text-zinc-200 ring-white/20'
-              }`}
-            >
-              {defaultVariant}
-            </button>
-
-            <select
-              value={defaultCond}
-              onChange={(e) => setDefaultCond(e.target.value)}
-              aria-label="Default condition"
-              className="rounded-full bg-black/70 px-2.5 py-1 text-xs font-bold text-zinc-200 ring-1 ring-white/20 backdrop-blur focus:outline-none"
-            >
-              {CONDITIONS.map((c) => (
-                <option key={c.name} value={c.name} className="bg-ink-900 text-white">
-                  {c.short}
-                </option>
-              ))}
-            </select>
 
             <button
               type="button"
@@ -1851,24 +1872,59 @@ export default function CardScanner({
                     <p className="truncate text-xs font-black text-white">{lastScanned.card.name}</p>
                     <p className="flex items-center gap-1.5 text-[10px]">
                       <span className="font-bold text-blood-400">{lastScanned.card.baseId}</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const newVar = lastScanned.variant === 'Foil' ? 'Normal' : 'Foil';
-                          const nextKey = `${lastScanned.card.id}|${newVar}|${lastScanned.cond}`;
-                          updateQueueItem(lastScanned.key, (x) => ({ ...x, variant: newVar }));
-                          setLastScannedKey(nextKey);
-                        }}
-                        className={`rounded px-1.5 py-0.5 font-black ${
-                          lastScanned.variant === 'Foil' ? 'bg-amber-400/20 text-amber-300' : 'bg-ink-800 text-zinc-300'
-                        }`}
-                      >
-                        {lastScanned.variant}
-                      </button>
-                      {pickCardPrice(getCardPrice(prices, lastScanned.card.id, lastScanned.variant), inventoryPriceMode) != null && (
-                        <span className="font-bold text-emerald-300">
-                          {formatPrice(pickCardPrice(getCardPrice(prices, lastScanned.card.id, lastScanned.variant), inventoryPriceMode))}
-                        </span>
+                      {isAudit ? (() => {
+                        const cardId = lastScanned.card.id;
+                        const qQty = queue.reduce((n, x) => (x.card.id === cardId ? n + x.qty : n), 0);
+                        const totalForCard = (auditContext.existingScannedByCard?.get(cardId) ?? 0) + qQty;
+                        const exp = auditContext.expectedByCard?.get(cardId) ?? 0;
+                        if (exp === 0) {
+                          return (
+                            <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-black text-amber-300">
+                              Extra (+{totalForCard})
+                            </span>
+                          );
+                        }
+                        if (totalForCard === exp) {
+                          return (
+                            <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-black text-emerald-300">
+                              {totalForCard}/{exp} Match
+                            </span>
+                          );
+                        }
+                        if (totalForCard < exp) {
+                          return (
+                            <span className="rounded bg-sky-500/20 px-1.5 py-0.5 font-black text-sky-300">
+                              {totalForCard}/{exp} expected
+                            </span>
+                          );
+                        }
+                        return (
+                          <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-black text-amber-300">
+                            {totalForCard}/{exp} (+{totalForCard - exp})
+                          </span>
+                        );
+                      })() : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const newVar = lastScanned.variant === 'Foil' ? 'Normal' : 'Foil';
+                              const nextKey = `${lastScanned.card.id}|${newVar}|${lastScanned.cond}`;
+                              updateQueueItem(lastScanned.key, (x) => ({ ...x, variant: newVar }));
+                              setLastScannedKey(nextKey);
+                            }}
+                            className={`rounded px-1.5 py-0.5 font-black ${
+                              lastScanned.variant === 'Foil' ? 'bg-amber-400/20 text-amber-300' : 'bg-ink-800 text-zinc-300'
+                            }`}
+                          >
+                            {lastScanned.variant}
+                          </button>
+                          {pickCardPrice(getCardPrice(prices, lastScanned.card.id, lastScanned.variant), inventoryPriceMode) != null && (
+                            <span className="font-bold text-emerald-300">
+                              {formatPrice(pickCardPrice(getCardPrice(prices, lastScanned.card.id, lastScanned.variant), inventoryPriceMode))}
+                            </span>
+                          )}
+                        </>
                       )}
                     </p>
                   </div>
@@ -1956,7 +2012,11 @@ export default function CardScanner({
                 type="button"
                 disabled={!queue.length || saving}
                 onClick={saveBulkQueue}
-                className="flex h-12 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 px-4 text-xs font-black text-white shadow-lg shadow-blood-600/40 ring-1 ring-white/15 transition active:scale-[0.98] disabled:opacity-40"
+                className={`flex h-12 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-2xl px-4 text-xs font-black text-white shadow-lg ring-1 ring-white/15 transition active:scale-[0.98] disabled:opacity-40 ${
+                  isAudit
+                    ? 'bg-gradient-to-b from-sky-500 to-sky-600 shadow-sky-600/40'
+                    : 'bg-gradient-to-b from-blood-500 to-blood-600 shadow-blood-600/40'
+                }`}
               >
                 {saving ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -1967,8 +2027,12 @@ export default function CardScanner({
                   {saving
                     ? 'Saving…'
                     : queue.length
-                      ? `Save ${totalQueued} to ${targetSectionName}`
-                      : 'Scan cards to queue'}
+                      ? isAudit
+                        ? `Compare ${totalQueued} scanned`
+                        : `Save ${totalQueued} to ${targetSectionName}`
+                      : isAudit
+                        ? 'Scan cards to compare'
+                        : 'Scan cards to queue'}
                 </span>
               </button>
             </div>
@@ -1989,11 +2053,14 @@ export default function CardScanner({
               <AlertTriangle className="h-6 w-6" />
             </div>
             <div className="space-y-1">
-              <h3 className="text-base font-black text-white">Unsaved scanned cards</h3>
+              <h3 className="text-base font-black text-white">
+                {isAudit ? 'Uncompared scanned cards' : 'Unsaved scanned cards'}
+              </h3>
               <p className="text-xs leading-relaxed text-zinc-400">
                 You have <span className="font-bold text-white">{totalQueued}</span> scanned{' '}
-                {totalQueued === 1 ? 'card' : 'cards'} that haven’t been added to{' '}
-                <span className="font-bold text-zinc-200">{targetSectionName}</span> yet. Leave without saving?
+                {totalQueued === 1 ? 'card' : 'cards'} for{' '}
+                <span className="font-bold text-zinc-200">{targetSectionName}</span>.{' '}
+                {isAudit ? 'Add them to the comparison report before leaving?' : 'Leave without saving?'}
               </p>
             </div>
             {saveError && <p className="text-xs font-bold text-blood-300">{saveError}</p>}
@@ -2002,10 +2069,14 @@ export default function CardScanner({
                 type="button"
                 disabled={saving}
                 onClick={saveBulkQueue}
-                className="flex w-full items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-b from-blood-500 to-blood-600 py-3 text-xs font-black text-white ring-1 ring-white/15 active:scale-[0.98] disabled:opacity-50"
+                className={`flex w-full items-center justify-center gap-1.5 rounded-2xl py-3 text-xs font-black text-white ring-1 ring-white/15 active:scale-[0.98] disabled:opacity-50 ${
+                  isAudit
+                    ? 'bg-gradient-to-b from-sky-500 to-sky-600'
+                    : 'bg-gradient-to-b from-blood-500 to-blood-600'
+                }`}
               >
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-                {saving ? 'Saving…' : `Save ${totalQueued} & Exit`}
+                {saving ? 'Saving…' : isAudit ? `Compare ${totalQueued} & Exit` : `Save ${totalQueued} & Exit`}
               </button>
               <button
                 type="button"
