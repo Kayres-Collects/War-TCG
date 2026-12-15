@@ -295,13 +295,11 @@ function OptionsSheet({ onClose, onView, buyDeck, onShare, onCopy, onChangeLeade
   return (
     <Sheet label="Deck options" onClose={onClose} glow={false}>
       <div className="space-y-2 pt-2">
-        {buyDeck?.url && (
+        {buyDeck?.available && (
           <div className="space-y-1 lg:hidden">
-            <a
-              href={buyDeck.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={onClose}
+            <button
+              type="button"
+              onClick={buyDeck.onOpen}
               className="flex w-full items-center justify-between gap-3 rounded-2xl bg-gradient-to-b from-blue-500 to-blue-600 px-4 py-3.5 text-left text-[15px] font-black text-white shadow-md shadow-blue-600/30 ring-1 ring-white/20 transition hover:brightness-110 active:scale-[0.98]"
             >
               <span className="flex items-center gap-3">
@@ -321,12 +319,7 @@ function OptionsSheet({ onClose, onView, buyDeck, onShare, onCopy, onChangeLeade
                 )}
                 <ExternalLink className="h-4 w-4 opacity-90" />
               </span>
-            </a>
-            {buyDeck.skippedCards > 0 && (
-              <p className="px-1 text-[11px] text-zinc-400">
-                {buyDeck.skippedCards} {buyDeck.skippedCards === 1 ? 'card has' : 'cards have'} no TCGplayer listing yet and {buyDeck.skippedCards === 1 ? 'was' : 'were'} skipped.
-              </p>
-            )}
+            </button>
           </div>
         )}
         <button type="button" className={item} onClick={onView}>
@@ -352,6 +345,103 @@ function OptionsSheet({ onClose, onView, buyDeck, onShare, onCopy, onChangeLeade
         <button type="button" className={`${item} text-blood-300`} onClick={() => (confirm ? onDelete() : setConfirm(true))}>
           <Trash2 className="h-5 w-5" /> {confirm ? 'Tap again to delete this deck' : 'Delete deck'}
         </button>
+      </div>
+    </Sheet>
+  );
+}
+
+function BuyDeckSheet({ deckName, full, missing, totalCost, missingCost, missingCount, totalCount, onClose }) {
+  const fullPrice = totalCost > 0 ? formatPrice(totalCost) : '';
+  const needPrice = missingCost > 0 ? formatPrice(missingCost) : '$0.00';
+  const ownsAll = missingCount === 0;
+
+  return (
+    <Sheet label="Buy deck on TCGplayer" accent="blue" onClose={onClose}>
+      <div className="space-y-4 pt-1">
+        <div className="flex items-center gap-3">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white p-1.5 shadow-md ring-1 ring-blue-400/40">
+            <img
+              src={`${import.meta.env.BASE_URL}tcgplayer-logo.png`}
+              alt=""
+              aria-hidden="true"
+              className="h-full w-full object-contain"
+            />
+          </span>
+          <div className="min-w-0">
+            <h2 className="text-lg font-black tracking-tight text-white">Buy on TCGplayer</h2>
+            <p className="truncate text-xs text-zinc-400">
+              Choose what to load into TCGplayer Mass Entry for <strong className="text-zinc-200">{deckName}</strong>.
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-2.5">
+          {full.url && (
+            <a
+              href={full.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={onClose}
+              className="flex w-full items-center justify-between gap-3 rounded-2xl bg-gradient-to-b from-blue-500 to-blue-600 px-4 py-3.5 text-left text-white shadow-md shadow-blue-600/30 ring-1 ring-white/20 transition hover:brightness-110 active:scale-[0.98]"
+            >
+              <div className="min-w-0">
+                <p className="text-sm font-black">Full deck</p>
+                <p className="text-[11px] font-semibold text-blue-100/90 tabular-nums">
+                  All {totalCount} {totalCount === 1 ? 'card' : 'cards'} (Leader + main deck)
+                </p>
+              </div>
+              <span className="flex shrink-0 items-center gap-1.5 text-sm font-black tabular-nums">
+                {fullPrice && <span className="rounded-lg bg-black/20 px-2.5 py-1 text-xs">{fullPrice}</span>}
+                <ExternalLink className="h-4 w-4 opacity-90" />
+              </span>
+            </a>
+          )}
+
+          {ownsAll ? (
+            <div className="flex w-full items-center justify-between gap-3 rounded-2xl bg-emerald-500/10 px-4 py-3.5 ring-1 ring-emerald-500/30">
+              <div className="min-w-0">
+                <p className="text-sm font-black text-emerald-300">Only what you need</p>
+                <p className="text-[11px] font-semibold text-emerald-200/80">
+                  You already own every card in this deck!
+                </p>
+              </div>
+              <span className="rounded-lg bg-emerald-500/20 px-2.5 py-1 text-xs font-black text-emerald-200 tabular-nums">
+                $0.00
+              </span>
+            </div>
+          ) : missing.url ? (
+            <a
+              href={missing.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={onClose}
+              className="flex w-full items-center justify-between gap-3 rounded-2xl bg-ink-800 px-4 py-3.5 text-left text-white ring-1 ring-sky-400/40 transition hover:bg-ink-700 active:scale-[0.98]"
+            >
+              <div className="min-w-0">
+                <p className="text-sm font-black text-sky-200">Only what you need</p>
+                <p className="text-[11px] font-semibold text-zinc-400 tabular-nums">
+                  {missingCount} missing {missingCount === 1 ? 'card' : 'cards'} based on your Inventory
+                </p>
+              </div>
+              <span className="flex shrink-0 items-center gap-1.5 text-sm font-black tabular-nums">
+                <span className="rounded-lg bg-sky-500/20 px-2.5 py-1 text-xs text-sky-200 ring-1 ring-sky-400/30">
+                  {needPrice}
+                </span>
+                <ExternalLink className="h-4 w-4 text-sky-300" />
+              </span>
+            </a>
+          ) : (
+            <div className="rounded-2xl bg-ink-850 px-4 py-3 text-xs text-zinc-400 ring-1 ring-white/10">
+              Your missing cards don’t have TCGplayer listings yet.
+            </div>
+          )}
+        </div>
+
+        {full.skippedCards > 0 && (
+          <p className="px-1 text-[11px] text-zinc-400">
+            Note: {full.skippedCards} {full.skippedCards === 1 ? 'card has' : 'cards have'} no TCGplayer listing yet (e.g. leaked/unreleased) and {full.skippedCards === 1 ? 'was' : 'were'} skipped.
+          </p>
+        )}
       </div>
     </Sheet>
   );
@@ -455,11 +545,14 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
     let totalCost = 0;
     let missingCost = 0;
     let missingCount = 0;
-    const leaderUnit = pickCardPrice(getCardPrice(prices, leaderArt || leaderId), dbPriceMode) ?? 0;
+    const missingItems = [];
+    const leaderKey = leaderArt || leaderId;
+    const leaderUnit = pickCardPrice(getCardPrice(prices, leaderKey), dbPriceMode) ?? 0;
     totalCost += leaderUnit;
     if (leader && (ownedByBase.get(leader.baseId) ?? 0) < 1) {
       missingCost += leaderUnit;
       missingCount += 1;
+      if (leaderKey) missingItems.push({ id: leaderKey, qty: 1 });
     }
     const usedByBase = new Map();
     for (const e of stats.entries) {
@@ -474,18 +567,32 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
       if (need > 0) {
         missingCost += unit * need;
         missingCount += need;
+        missingItems.push({ id: e.id, qty: need });
       }
     }
-    return { totalCost, missingCost, missingCount };
+    return { totalCost, missingCost, missingCount, missingItems };
   }, [prices, dbPriceMode, leaderArt, leaderId, leader, stats.entries, ownedByBase]);
 
   const buyDeckInfo = useMemo(() => {
-    const items = [];
+    const fullItems = [];
     const leaderKey = leaderArt || leaderId;
-    if (leaderKey) items.push({ id: leaderKey, qty: 1 });
-    for (const e of stats.entries) items.push({ id: e.id, qty: e.qty });
-    return buildTcgplayerMassEntryUrl(prices, items);
-  }, [prices, leaderArt, leaderId, stats.entries]);
+    if (leaderKey) fullItems.push({ id: leaderKey, qty: 1 });
+    for (const e of stats.entries) fullItems.push({ id: e.id, qty: e.qty });
+    return {
+      full: buildTcgplayerMassEntryUrl(prices, fullItems),
+      missing: buildTcgplayerMassEntryUrl(prices, deckPricing.missingItems),
+      totalCount: (leaderKey ? 1 : 0) + stats.total
+    };
+  }, [prices, leaderArt, leaderId, stats.entries, stats.total, deckPricing.missingItems]);
+
+  const buyPriceBadge = useMemo(() => {
+    if (deckPricing.totalCost <= 0) return '';
+    const fullStr = formatPrice(deckPricing.totalCost);
+    const needStr = deckPricing.missingCost > 0 ? formatPrice(deckPricing.missingCost) : '$0.00';
+    return `${fullStr} / ${needStr}`;
+  }, [deckPricing.totalCost, deckPricing.missingCost]);
+
+  const [buyOpen, setBuyOpen] = useState(false);
 
   // ---- autosave (debounced) ----
   // Compares against the last version *we* saved (not the Firestore copy), so echoes don't trigger re-saves.
@@ -670,16 +777,11 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
               </span>
             </p>
           </div>
-          {buyDeckInfo.url && (
-            <a
-              href={buyDeckInfo.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={
-                buyDeckInfo.skippedCards > 0
-                  ? `Buy deck on TCGplayer (${buyDeckInfo.skippedCards} unlisted skipped)`
-                  : 'Buy deck on TCGplayer'
-              }
+          {buyDeckInfo.full.url && (
+            <button
+              type="button"
+              onClick={() => setBuyOpen(true)}
+              title="Buy full deck or only missing cards on TCGplayer"
               className="hidden lg:inline-flex shrink-0 items-center gap-1.5 rounded-full bg-gradient-to-b from-blue-500 to-blue-600 px-3.5 py-2 text-xs font-black text-white shadow-md shadow-blue-600/30 ring-1 ring-white/20 transition hover:brightness-110 active:scale-95"
             >
               <span className="grid h-4 w-4 shrink-0 place-items-center rounded bg-white p-[1px]">
@@ -691,13 +793,13 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
                 />
               </span>
               <span>Buy deck</span>
-              {deckPricing.totalCost > 0 && (
-                <span className="rounded-full bg-black/20 px-1.5 py-[1px] text-[11px] tabular-nums">
-                  {formatPrice(deckPricing.totalCost)}
+              {buyPriceBadge && (
+                <span className="rounded-full bg-black/20 px-2 py-[1px] text-[11px] tabular-nums">
+                  {buyPriceBadge}
                 </span>
               )}
               <ExternalLink className="h-3 w-3 opacity-85" />
-            </a>
+            </button>
           )}
           <button
             type="button"
@@ -940,8 +1042,9 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
           cards={cards}
           stats={stats}
           deckValueLabel={deckPricing.totalCost > 0 ? formatPrice(deckPricing.totalCost) : ''}
-          buyDeckUrl={buyDeckInfo.url}
-          cardOpen={Boolean(info)}
+          buyPriceBadge={buyPriceBadge}
+          onBuyDeck={buyDeckInfo.full.url ? () => setBuyOpen(true) : null}
+          cardOpen={Boolean(info) || buyOpen}
           onInspectCard={setInfo}
           onClose={() => setSheet(null)}
         />
@@ -949,13 +1052,29 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
 
       {info && <CardSheet key={info.uid} card={info} onClose={() => setInfo(null)} />}
 
+      {buyOpen && (
+        <BuyDeckSheet
+          deckName={name}
+          full={buyDeckInfo.full}
+          missing={buyDeckInfo.missing}
+          totalCost={deckPricing.totalCost}
+          missingCost={deckPricing.missingCost}
+          missingCount={deckPricing.missingCount}
+          totalCount={buyDeckInfo.totalCount}
+          onClose={() => setBuyOpen(false)}
+        />
+      )}
+
       {sheet === 'options' && (
         <OptionsSheet
           onClose={() => setSheet(null)}
           buyDeck={{
-            url: buyDeckInfo.url,
-            priceLabel: deckPricing.totalCost > 0 ? formatPrice(deckPricing.totalCost) : '',
-            skippedCards: buyDeckInfo.skippedCards
+            available: Boolean(buyDeckInfo.full.url),
+            priceLabel: buyPriceBadge,
+            onOpen: () => {
+              setSheet(null);
+              setBuyOpen(true);
+            }
           }}
           onView={async () => {
             await flush();

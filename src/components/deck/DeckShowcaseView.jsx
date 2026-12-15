@@ -77,7 +77,8 @@ export default function DeckShowcaseView({
   cards,
   stats,
   deckValueLabel = '',
-  buyDeckUrl = '',
+  buyPriceBadge = '',
+  onBuyDeck = null,
   cardOpen = false,
   onInspectCard,
   onClose
@@ -518,11 +519,10 @@ export default function DeckShowcaseView({
                       Includes Leaked
                     </span>
                   )}
-                  {buyDeckUrl ? (
-                    <a
-                      href={buyDeckUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                  {onBuyDeck ? (
+                    <button
+                      type="button"
+                      onClick={onBuyDeck}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-b from-blue-500 to-blue-600 px-3 py-1 text-[11px] font-black text-white shadow-md shadow-blue-600/30 ring-1 ring-white/20 transition hover:brightness-110 active:scale-95"
                     >
                       <span className="grid h-4 w-4 shrink-0 place-items-center rounded bg-white p-[1px]">
@@ -534,13 +534,13 @@ export default function DeckShowcaseView({
                         />
                       </span>
                       <span>Buy deck</span>
-                      {deckValueLabel && (
+                      {(buyPriceBadge || deckValueLabel) && (
                         <span className="rounded bg-black/20 px-1.5 py-[1px] text-[10px] tabular-nums">
-                          {deckValueLabel}
+                          {buyPriceBadge || deckValueLabel}
                         </span>
                       )}
                       <ExternalLink className="h-3 w-3 opacity-85" />
-                    </a>
+                    </button>
                   ) : deckValueLabel ? (
                     <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-black text-emerald-300 ring-1 ring-emerald-500/35 tabular-nums">
                       {deckValueLabel}
