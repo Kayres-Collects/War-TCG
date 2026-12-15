@@ -94,6 +94,11 @@ function PoolTile({ card, count, baseCount, full, banlist, onAdd, onRemove, onIn
       <button
         type="button"
         onClick={() => onAdd(card)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (count > 0) onRemove(card);
+        }}
+        title={count > 0 ? `${card.name} — Click to add, right-click to remove` : `${card.name} — Click to add`}
         aria-label={`Add ${card.name}`}
         className={`relative block aspect-[63/88] w-full overflow-hidden rounded-xl ring-1 shadow-lg shadow-black/50 transition lg:hover:-translate-y-1 lg:hover:ring-white/30 active:scale-[0.94] ${
           count ? 'ring-2 ring-blood-500' : restr.status === 'banned' ? 'ring-red-500/50' : 'ring-white/10'
