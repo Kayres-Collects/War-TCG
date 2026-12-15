@@ -270,17 +270,26 @@ export default function CardSheet({ card, onClose, onAddToInventory }) {
                   {priceInfo.foilLow ? ` · Low ${formatPrice(priceInfo.foilLow)}` : ''}
                 </p>
               )}
-              <div className="mt-2.5 flex items-center justify-between border-t border-white/5 pt-2.5 text-[11px]">
+              <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-white/5 pt-2.5 text-[11px]">
                 <span className="text-zinc-500">
-                  TCGplayer{dateLabel ? ` · ${dateLabel}` : ''}
+                  {dateLabel ? `Updated ${dateLabel}` : 'Live pricing'}
                 </span>
                 <a
                   href={tcgplayerUrl(priceInfo, card)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-center gap-1 font-bold text-sky-400 transition hover:text-sky-300"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-b from-blue-500 to-blue-600 px-3 py-1.5 text-xs font-black text-white shadow-md shadow-blue-600/30 ring-1 ring-white/20 transition hover:brightness-110 active:scale-95"
                 >
-                  View listing <ExternalLink className="h-3 w-3" />
+                  <span className="grid h-4 w-4 shrink-0 place-items-center rounded bg-white p-[1px]">
+                    <img
+                      src={`${import.meta.env.BASE_URL}tcgplayer-logo.png`}
+                      alt=""
+                      aria-hidden="true"
+                      className="h-full w-full object-contain"
+                    />
+                  </span>
+                  <span>TCGplayer</span>
+                  <ExternalLink className="h-3 w-3 opacity-85" />
                 </a>
               </div>
               {canReportPrice && (

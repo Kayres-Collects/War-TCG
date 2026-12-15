@@ -363,7 +363,8 @@ service cloud.firestore {
         && request.resource.data.expiresAt > request.time
         && request.resource.data.expiresAt <= request.time + duration.value(1445, 'm');
       allow update: if false;
-      allow delete: if signedIn();
+      allow delete: if isAdmin()
+        || (signedIn() && (resource.data.owner == request.auth.uid || request.time >= resource.data.expiresAt));
     }
 
     // users/{owner}/grants/{viewerUid} → which share code a friend redeemed (checked by the rules above).
@@ -637,8 +638,13 @@ service cloud.firestore {
 
     // users/{uid}/games/{code} → games this player hosted or joined (for the Play tab list).
     match /users/{uid}/games/{code} {
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
-      allow write: if signedIn() && request.auth.uid == uid;
+      allow read, delete: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && code.matches('^[A-HJ-NP-Z2-9]{6}$')
+        && request.resource.data.keys().hasOnly(['role', 'joinedAt'])
+        && request.resource.data.role in ['host', 'player']
+        && request.resource.data.joinedAt == request.time;
     }
 
     // users/{uid}/notifications/{id} → admin-pushed messages, event alerts, and feature updates.
@@ -651,7 +657,18 @@ service cloud.firestore {
 
     // users/{uid}/priceWatch/{docId} → player's watched cards and daily price-change alert state (1 doc per user).
     match /users/{uid}/priceWatch/{docId} {
-      allow read, write: if signedIn() && request.auth.uid == uid;
+      allow read, delete: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create, update: if signedIn()
+        && request.auth.uid == uid
+        && docId == 'state'
+        && request.resource.data.keys().hasOnly(['cards', 'seen', 'dismissed', 'updatedAt'])
+        && request.resource.data.cards is map
+        && request.resource.data.cards.size() <= 200
+        && request.resource.data.seen is map
+        && request.resource.data.seen.size() <= 200
+        && request.resource.data.dismissed is map
+        && request.resource.data.dismissed.size() <= 200
+        && request.resource.data.updatedAt == request.time;
     }
 
     // users/{uid}/matchLogs/{id} → a player's logged local match results (private, readable by admin).
