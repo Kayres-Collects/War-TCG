@@ -133,11 +133,12 @@ export async function renderDeckPosterBlob({
   const footerH = 60;
   const H = bentoTop + bentoH + footerH + 20;
 
-  const [leaderImg, qrImg, logoImg, avatarImg, ...cardImgs] = await Promise.all([
+  const [leaderImg, qrImg, logoImg, avatarImg, tcgLogoImg, ...cardImgs] = await Promise.all([
     loadCardBitmap(leaderShown || leader),
     loadImg(qrDataUrl),
     loadImg(logoSrc),
     loadImg(builderPhoto),
+    deckValueLabel ? loadImg(`${import.meta.env.BASE_URL}tcgplayer-logo.png`) : Promise.resolve(null),
     ...entries.map((e) => loadCardBitmap(e.card))
   ]);
 
@@ -338,6 +339,15 @@ export async function renderDeckPosterBlob({
   const chips = [
     { text: `${total} / 50 Cards`, bg: `${accentMid}2a`, stroke: `${accentLight}88`, color: '#ffffff' }
   ];
+  if (deckValueLabel) {
+    chips.push({
+      text: `TCGplayer · ${deckValueLabel}`,
+      bg: '#2563eb',
+      stroke: 'rgba(147, 197, 253, 0.55)',
+      color: '#ffffff',
+      icon: tcgLogoImg
+    });
+  }
   if (legalBadge?.label) {
     const legalStyles = {
       emerald: { bg: 'rgba(16, 185, 129, 0.16)', stroke: 'rgba(52, 211, 153, 0.5)', color: '#6ee7b7' },
@@ -361,14 +371,6 @@ export async function renderDeckPosterBlob({
   if (setTag) {
     chips.push({ text: setTag, bg: 'rgba(255,255,255,0.06)', stroke: 'rgba(255,255,255,0.14)', color: '#e4e4e7' });
   }
-  if (deckValueLabel) {
-    chips.push({
-      text: deckValueLabel,
-      bg: 'rgba(16, 185, 129, 0.14)',
-      stroke: 'rgba(52, 211, 153, 0.4)',
-      color: '#6ee7b7'
-    });
-  }
   if (hasLeaked) {
     chips.push({
       text: 'Includes Leaked',
@@ -383,7 +385,8 @@ export async function renderDeckPosterBlob({
   ctx.font = '800 15px system-ui, -apple-system, sans-serif';
   for (const ch of chips) {
     const dotSpace = ch.dots ? ch.dots.length * 14 + 6 : 0;
-    const cw = Math.ceil(ctx.measureText(ch.text).width) + 28 + dotSpace;
+    const iconSpace = ch.icon ? 26 : 0;
+    const cw = Math.ceil(ctx.measureText(ch.text).width) + 28 + dotSpace + iconSpace;
     const chH = 34;
     if (chipX + cw > infoX + maxTitleW) break;
     roundRectPath(ctx, chipX, chipY, cw, chH, 11);
@@ -394,6 +397,15 @@ export async function renderDeckPosterBlob({
     ctx.stroke();
 
     let tx = chipX + 14;
+    if (ch.icon) {
+      const box = 20;
+      const by = chipY + (chH - box) / 2;
+      roundRectPath(ctx, tx - 2, by, box, box, 5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.drawImage(ch.icon, tx, by + 2, box - 4, box - 4);
+      tx += 24;
+    }
     if (ch.dots) {
       for (const col of ch.dots) {
         ctx.beginPath();

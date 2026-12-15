@@ -355,32 +355,6 @@ export default function DeckShowcaseView({
               </button>
             )}
 
-            {buyDeckUrl && (
-              <a
-                href={buyDeckUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={deckValueLabel ? `Buy deck on TCGplayer (${deckValueLabel})` : 'Buy deck on TCGplayer'}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-b from-blue-500 to-blue-600 px-2.5 sm:px-3 py-1.5 text-xs font-black text-white shadow-md shadow-blue-600/30 ring-1 ring-white/20 transition hover:brightness-110 active:scale-95"
-              >
-                <span className="grid h-4 w-4 shrink-0 place-items-center rounded bg-white p-[1px]">
-                  <img
-                    src={`${import.meta.env.BASE_URL}tcgplayer-logo.png`}
-                    alt=""
-                    aria-hidden="true"
-                    className="h-full w-full object-contain"
-                  />
-                </span>
-                <span>Buy<span className="hidden sm:inline"> deck</span></span>
-                {deckValueLabel && (
-                  <span className="hidden md:inline rounded bg-black/20 px-1.5 py-[1px] text-[10px] tabular-nums">
-                    {deckValueLabel}
-                  </span>
-                )}
-                <ExternalLink className="hidden sm:inline h-3 w-3 opacity-85" />
-              </a>
-            )}
-
             <button
               type="button"
               disabled={exporting}
@@ -430,128 +404,154 @@ export default function DeckShowcaseView({
 
           <div className="relative space-y-5 p-3.5 sm:space-y-6 sm:p-6 lg:p-8">
             {/* ---- War TCG Hero Header Card ---- */}
-            <div className="flex flex-col gap-4 rounded-3xl bg-white/[0.03] p-4 ring-1 ring-white/[0.08] backdrop-blur-sm sm:flex-row sm:items-center sm:justify-between sm:p-5">
-              <div className="flex items-start gap-3.5 sm:items-center sm:gap-5 min-w-0">
-                {/* Leader Card with War TCG Theme Frame */}
-                <button
-                  type="button"
-                  onClick={() => leaderShown && onInspectCard?.(leaderShown)}
-                  aria-label={`Inspect leader ${leader?.name || ''}`}
-                  className={`group relative aspect-[63/88] w-24 shrink-0 overflow-hidden rounded-2xl bg-black shadow-2xl shadow-blood-600/20 ring-2 transition hover:scale-[1.02] sm:w-32 lg:w-36 ${
-                    leaderFlag === 'banned'
-                      ? 'ring-red-500'
-                      : leaderFlag === 'pair'
-                        ? 'ring-orange-500'
-                        : 'ring-blood-500/65'
-                  }`}
-                >
-                  {leaderShown && <CardImage card={leaderShown} priority className="absolute inset-0" />}
-                  {leaderShown?.isLeaked ? (
-                    <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-white/25">
-                      Leaked
+            <div className="flex flex-col gap-3.5 rounded-3xl bg-white/[0.03] p-3.5 ring-1 ring-white/[0.08] backdrop-blur-sm sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:p-5">
+              <div className="min-w-0 flex-1 space-y-3">
+                <div className="flex items-center gap-3.5 sm:gap-5 min-w-0">
+                  {/* Leader Card with War TCG Theme Frame */}
+                  <button
+                    type="button"
+                    onClick={() => leaderShown && onInspectCard?.(leaderShown)}
+                    aria-label={`Inspect leader ${leader?.name || ''}`}
+                    className={`group relative aspect-[63/88] w-20 shrink-0 overflow-hidden rounded-2xl bg-black shadow-2xl shadow-blood-600/20 ring-2 transition hover:scale-[1.02] sm:w-32 lg:w-36 ${
+                      leaderFlag === 'banned'
+                        ? 'ring-red-500'
+                        : leaderFlag === 'pair'
+                          ? 'ring-orange-500'
+                          : 'ring-blood-500/65'
+                    }`}
+                  >
+                    {leaderShown && <CardImage card={leaderShown} priority className="absolute inset-0" />}
+                    {leaderShown?.isLeaked ? (
+                      <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-fuchsia-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-white/25">
+                        Leaked
+                      </span>
+                    ) : leaderFlag === 'banned' ? (
+                      <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-red-600/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-red-300/40">
+                        Banned
+                      </span>
+                    ) : leaderFlag === 'pair' ? (
+                      <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-orange-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-white/25">
+                        Pair Ban
+                      </span>
+                    ) : leaderFlag === 'rotated' ? (
+                      <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-black/85 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-amber-300 shadow ring-1 ring-amber-400/50">
+                        Block 1
+                      </span>
+                    ) : null}
+                    <span className="pointer-events-none absolute bottom-1 left-1 sm:bottom-1.5 sm:left-1.5 rounded-md bg-ink-950/90 px-1.5 py-0.5 text-[8px] font-black uppercase tracking-widest text-blood-400 ring-1 ring-blood-500/50 backdrop-blur-sm">
+                      Leader
                     </span>
-                  ) : leaderFlag === 'banned' ? (
-                    <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-red-600/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-red-300/40">
-                      Banned
-                    </span>
-                  ) : leaderFlag === 'pair' ? (
-                    <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-orange-500/95 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-white shadow ring-1 ring-white/25">
-                      Pair Ban
-                    </span>
-                  ) : leaderFlag === 'rotated' ? (
-                    <span className="pointer-events-none absolute left-1.5 top-1.5 rounded-md bg-black/85 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-amber-300 shadow ring-1 ring-amber-400/50">
-                      Block 1
-                    </span>
-                  ) : null}
-                  <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded-md bg-ink-950/90 px-1.5 py-0.5 text-[8px] font-black uppercase tracking-widest text-blood-400 ring-1 ring-blood-500/50 backdrop-blur-sm">
-                    Leader
-                  </span>
-                </button>
+                  </button>
 
-                {/* Brand + Deck Title + Builder Credit + Stat Chips */}
-                <div className="min-w-0 space-y-2">
-                  <div className="flex items-center gap-2">
-                    <img
-                      src={logoSrc}
-                      alt=""
-                      width={24}
-                      height={24}
-                      className="h-6 w-6 object-contain drop-shadow-[0_2px_8px_color-mix(in_srgb,var(--color-blood-500)_50%,transparent)]"
-                    />
-                    <span className="text-xs font-black tracking-tight text-white">
-                      WAR <span className="text-blood-400">TCG</span>
-                    </span>
-                    <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-500">
-                      · Deck Sheet
-                    </span>
-                  </div>
-
-                  <h1 className="text-xl font-black leading-tight tracking-tight text-white sm:text-3xl lg:text-4xl">
-                    {displayTitle}
-                  </h1>
-
-                  {leader && (
-                    <p className="truncate text-xs font-bold text-zinc-400 sm:text-sm">
-                      {leader.name} <span className="text-zinc-600">·</span>{' '}
-                      <span className="font-mono text-blood-400">{leader.baseId}</span>
-                    </p>
-                  )}
-
-                  {profile?.username && (
-                    <div className="inline-flex items-center gap-2 rounded-full bg-white/[0.05] py-1 pl-1 pr-3 ring-1 ring-white/10">
-                      <Avatar profile={profile} size="xs" />
-                      <span className="text-[11px] font-bold text-zinc-300">
-                        Built by <span className="text-white">{profile.username}</span>
+                  {/* Brand + Deck Title + Builder Credit */}
+                  <div className="min-w-0 flex-1 space-y-1.5 sm:space-y-2">
+                    <div className="flex items-center gap-1.5 sm:gap-2">
+                      <img
+                        src={logoSrc}
+                        alt=""
+                        width={20}
+                        height={20}
+                        className="h-5 w-5 sm:h-6 sm:w-6 object-contain drop-shadow-[0_2px_8px_color-mix(in_srgb,var(--color-blood-500)_50%,transparent)]"
+                      />
+                      <span className="text-[11px] sm:text-xs font-black tracking-tight text-white">
+                        WAR <span className="text-blood-400">TCG</span>
+                      </span>
+                      <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-500">
+                        · Deck Sheet
                       </span>
                     </div>
-                  )}
 
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    <span className="rounded-lg bg-blood-500/20 px-2.5 py-1 text-[11px] font-black text-white ring-1 ring-blood-500/45 tabular-nums">
-                      {stats.total} / 50 Cards
-                    </span>
-                    <span className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-black ring-1 ${legalChipClass}`}>
-                      {legal.kind === 'standard' ? (
-                        <ShieldCheck className="h-3.5 w-3.5" />
-                      ) : legal.kind === 'banned' || legal.kind === 'pair' || legal.kind === 'restricted' ? (
-                        <Ban className="h-3.5 w-3.5" />
-                      ) : (
-                        <AlertTriangle className="h-3.5 w-3.5" />
-                      )}
-                      {legal.label}
-                    </span>
-                    {leader?.colors?.length > 0 && (
-                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/[0.05] px-2.5 py-1 text-[11px] font-bold text-zinc-200 ring-1 ring-white/10">
-                        <span className="flex items-center gap-1">
-                          {leader.colors.map((c) => (
-                            <span key={c} className={`h-2 w-2 rounded-full ${COLOR_DOT[c]}`} />
-                          ))}
+                    <h1 className="text-lg font-black leading-tight tracking-tight text-white [overflow-wrap:anywhere] sm:text-3xl lg:text-4xl">
+                      {displayTitle}
+                    </h1>
+
+                    {leader && (
+                      <p className="truncate text-xs font-bold text-zinc-400 sm:text-sm">
+                        {leader.name} <span className="text-zinc-600">·</span>{' '}
+                        <span className="font-mono text-blood-400">{leader.baseId}</span>
+                      </p>
+                    )}
+
+                    {profile?.username && (
+                      <div className="inline-flex max-w-full items-center gap-1.5 sm:gap-2 rounded-full bg-white/[0.05] py-0.5 sm:py-1 pl-1 pr-2.5 sm:pr-3 ring-1 ring-white/10">
+                        <Avatar profile={profile} size="xs" />
+                        <span className="truncate text-[11px] font-bold text-zinc-300">
+                          Built by <span className="text-white">{profile.username}</span>
                         </span>
-                        {leader.colors.join(' / ')}
-                      </span>
-                    )}
-                    {analytics.setTag && (
-                      <span className="rounded-lg bg-white/[0.05] px-2.5 py-1 font-mono text-[11px] font-bold text-zinc-200 ring-1 ring-white/10">
-                        {analytics.setTag}
-                      </span>
-                    )}
-                    {deckValueLabel && (
-                      <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-black text-emerald-300 ring-1 ring-emerald-500/35 tabular-nums">
-                        {deckValueLabel}
-                      </span>
-                    )}
-                    {analytics.hasLeaked && (
-                      <span className="rounded-lg bg-fuchsia-500/20 px-2.5 py-1 text-[11px] font-black text-fuchsia-200 ring-1 ring-fuchsia-400/45">
-                        Includes Leaked
-                      </span>
+                      </div>
                     )}
                   </div>
+                </div>
+
+                {/* Stat Chips + Interactive TCGplayer Buy Button (full-width clean wrap on mobile) */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded-lg bg-blood-500/20 px-2.5 py-1 text-[11px] font-black text-white ring-1 ring-blood-500/45 tabular-nums">
+                    {stats.total} / 50 Cards
+                  </span>
+                  <span className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-black ring-1 ${legalChipClass}`}>
+                    {legal.kind === 'standard' ? (
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                    ) : legal.kind === 'banned' || legal.kind === 'pair' || legal.kind === 'restricted' ? (
+                      <Ban className="h-3.5 w-3.5" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                    )}
+                    {legal.label}
+                  </span>
+                  {leader?.colors?.length > 0 && (
+                    <span className="inline-flex items-center gap-1.5 rounded-lg bg-white/[0.05] px-2.5 py-1 text-[11px] font-bold text-zinc-200 ring-1 ring-white/10">
+                      <span className="flex items-center gap-1">
+                        {leader.colors.map((c) => (
+                          <span key={c} className={`h-2 w-2 rounded-full ${COLOR_DOT[c]}`} />
+                        ))}
+                      </span>
+                      {leader.colors.join(' / ')}
+                    </span>
+                  )}
+                  {analytics.setTag && (
+                    <span className="rounded-lg bg-white/[0.05] px-2.5 py-1 font-mono text-[11px] font-bold text-zinc-200 ring-1 ring-white/10">
+                      {analytics.setTag}
+                    </span>
+                  )}
+                  {analytics.hasLeaked && (
+                    <span className="rounded-lg bg-fuchsia-500/20 px-2.5 py-1 text-[11px] font-black text-fuchsia-200 ring-1 ring-fuchsia-400/45">
+                      Includes Leaked
+                    </span>
+                  )}
+                  {buyDeckUrl ? (
+                    <a
+                      href={buyDeckUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-b from-blue-500 to-blue-600 px-3 py-1 text-[11px] font-black text-white shadow-md shadow-blue-600/30 ring-1 ring-white/20 transition hover:brightness-110 active:scale-95"
+                    >
+                      <span className="grid h-4 w-4 shrink-0 place-items-center rounded bg-white p-[1px]">
+                        <img
+                          src={`${import.meta.env.BASE_URL}tcgplayer-logo.png`}
+                          alt=""
+                          aria-hidden="true"
+                          className="h-full w-full object-contain"
+                        />
+                      </span>
+                      <span>Buy deck</span>
+                      {deckValueLabel && (
+                        <span className="rounded bg-black/20 px-1.5 py-[1px] text-[10px] tabular-nums">
+                          {deckValueLabel}
+                        </span>
+                      )}
+                      <ExternalLink className="h-3 w-3 opacity-85" />
+                    </a>
+                  ) : deckValueLabel ? (
+                    <span className="rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-black text-emerald-300 ring-1 ring-emerald-500/35 tabular-nums">
+                      {deckValueLabel}
+                    </span>
+                  ) : null}
                 </div>
               </div>
 
               {/* Scannable War TCG QR Panel */}
               {showQr && (qrDataUrl || shareLoading) && (
-                <div className="flex shrink-0 items-center gap-3 self-start rounded-2xl bg-black/45 p-2.5 ring-1 ring-blood-500/35 sm:flex-col sm:items-center sm:gap-2 sm:self-center sm:p-3">
+                <div className="flex shrink-0 items-center justify-between gap-3 self-stretch rounded-2xl bg-black/45 p-2.5 ring-1 ring-blood-500/35 sm:flex-col sm:items-center sm:justify-center sm:gap-2 sm:self-center sm:p-3">
                   <div className="grid h-20 w-20 place-items-center overflow-hidden rounded-xl bg-white p-1.5 shadow-lg sm:h-28 sm:w-28 sm:p-2">
                     {qrDataUrl ? (
                       <img src={qrDataUrl} alt={`Deck share QR ${share?.code}`} className="h-full w-full" />
