@@ -39,7 +39,7 @@ export const CHANGELOG = [
       },
       {
         tag: 'Fixed',
-        text: 'Fixed long unbroken card names overflowing the desktop card popup, separated “Watch price” and “Wrong price or link?” from the TCGplayer link to prevent misclicks, and updated [Main] effect pills to blue.'
+        text: 'Fixed long unbroken card names overflowing the desktop card popup, replaced the TCGplayer link with a blue TCGplayer button and logo, separated “Watch price” and “Wrong price or link?” to prevent misclicks, and updated [Main] effect pills to blue.'
       }
     ]
   },
