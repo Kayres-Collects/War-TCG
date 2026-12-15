@@ -296,7 +296,7 @@ function OptionsSheet({ onClose, onView, buyDeck, onShare, onCopy, onChangeLeade
     <Sheet label="Deck options" onClose={onClose} glow={false}>
       <div className="space-y-2 pt-2">
         {buyDeck?.url && (
-          <div className="space-y-1">
+          <div className="space-y-1 lg:hidden">
             <a
               href={buyDeck.url}
               target="_blank"
@@ -670,6 +670,35 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
               </span>
             </p>
           </div>
+          {buyDeckInfo.url && (
+            <a
+              href={buyDeckInfo.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              title={
+                buyDeckInfo.skippedCards > 0
+                  ? `Buy deck on TCGplayer (${buyDeckInfo.skippedCards} unlisted skipped)`
+                  : 'Buy deck on TCGplayer'
+              }
+              className="hidden lg:inline-flex shrink-0 items-center gap-1.5 rounded-full bg-gradient-to-b from-blue-500 to-blue-600 px-3.5 py-2 text-xs font-black text-white shadow-md shadow-blue-600/30 ring-1 ring-white/20 transition hover:brightness-110 active:scale-95"
+            >
+              <span className="grid h-4 w-4 shrink-0 place-items-center rounded bg-white p-[1px]">
+                <img
+                  src={`${import.meta.env.BASE_URL}tcgplayer-logo.png`}
+                  alt=""
+                  aria-hidden="true"
+                  className="h-full w-full object-contain"
+                />
+              </span>
+              <span>Buy deck</span>
+              {deckPricing.totalCost > 0 && (
+                <span className="rounded-full bg-black/20 px-1.5 py-[1px] text-[11px] tabular-nums">
+                  {formatPrice(deckPricing.totalCost)}
+                </span>
+              )}
+              <ExternalLink className="h-3 w-3 opacity-85" />
+            </a>
+          )}
           <button
             type="button"
             onClick={copyList}
