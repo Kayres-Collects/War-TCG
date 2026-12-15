@@ -12,10 +12,12 @@ import {
   Loader2,
   Minus,
   MoreHorizontal,
+  Plus,
   Repeat,
   Palette,
   Search,
   Share2,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   X
@@ -355,99 +357,379 @@ function OptionsSheet({ onClose, onView, buyDeck, onShare, onCopy, onChangeLeade
   );
 }
 
-function BuyDeckSheet({ deckName, full, missing, totalCost, missingCost, missingCount, totalCount, onClose }) {
+function BuyDeckSheet({
+  deckName,
+  full,
+  missing,
+  totalCost,
+  missingCost,
+  missingCount,
+  totalCount,
+  deckCards,
+  missingItems,
+  prices,
+  onClose
+}) {
   const fullPrice = totalCost > 0 ? formatPrice(totalCost) : '';
   const needPrice = missingCost > 0 ? formatPrice(missingCost) : '$0.00';
   const ownsAll = missingCount === 0;
 
+  const [customMode, setCustomMode] = useState(false);
+  const [customQty, setCustomQty] = useState(() => {
+    const m = {};
+    for (const c of deckCards) {
+      m[c.id] = c.hasListing ? c.maxQty : 0;
+    }
+    return m;
+  });
+
+  const missingQtyById = useMemo(() => {
+    const m = new Map();
+    for (const it of missingItems) m.set(it.id, (m.get(it.id) ?? 0) + it.qty);
+    return m;
+  }, [missingItems]);
+
+  const setPreset = (mode) => {
+    const next = {};
+    for (const c of deckCards) {
+      if (!c.hasListing) {
+        next[c.id] = 0;
+      } else if (mode === 'full') {
+        next[c.id] = c.maxQty;
+      } else if (mode === 'missing') {
+        next[c.id] = Math.min(c.maxQty, missingQtyById.get(c.id) ?? 0);
+      } else {
+        next[c.id] = 0;
+      }
+    }
+    setCustomQty(next);
+  };
+
+  const adjustCard = (card, delta) => {
+    if (!card.hasListing) return;
+    setCustomQty((prev) => {
+      const cur = prev[card.id] ?? 0;
+      const next = Math.max(0, Math.min(card.maxQty, cur + delta));
+      if (next === cur) return prev;
+      return { ...prev, [card.id]: next };
+    });
+  };
+
+  const customExport = useMemo(() => {
+    const items = [];
+    let count = 0;
+    let cost = 0;
+    for (const c of deckCards) {
+      const q = customQty[c.id] ?? 0;
+      if (q > 0 && c.hasListing) {
+        items.push({ id: c.id, qty: q });
+        count += q;
+        cost += c.unitPrice * q;
+      }
+    }
+    return {
+      ...buildTcgplayerMassEntryUrl(prices, items),
+      count,
+      cost
+    };
+  }, [deckCards, customQty, prices]);
+
   return (
-    <Sheet label="Buy deck on TCGplayer" accent="blue" onClose={onClose}>
-      <div className="space-y-4 pt-1">
-        <div className="flex items-center gap-3">
-          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white p-1.5 shadow-md ring-1 ring-blue-400/40">
-            <img
-              src={`${import.meta.env.BASE_URL}tcgplayer-logo.png`}
-              alt=""
-              aria-hidden="true"
-              className="h-full w-full object-contain"
-            />
-          </span>
-          <div className="min-w-0">
-            <h2 className="text-lg font-black tracking-tight text-white">Buy on TCGplayer</h2>
-            <p className="truncate text-xs text-zinc-400">
-              Choose what to load into TCGplayer Mass Entry for <strong className="text-zinc-200">{deckName}</strong>.
+    <Sheet
+      label={customMode ? 'Custom TCGplayer export' : 'Buy deck on TCGplayer'}
+      size={customMode ? 'xl' : 'md'}
+      accent="blue"
+      onClose={onClose}
+    >
+      {!customMode ? (
+        <div className="space-y-4 pt-1">
+          <div className="flex items-center gap-3">
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-white p-1.5 shadow-md ring-1 ring-blue-400/40">
+              <img
+                src={`${import.meta.env.BASE_URL}tcgplayer-logo.png`}
+                alt=""
+                aria-hidden="true"
+                className="h-full w-full object-contain"
+              />
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-lg font-black tracking-tight text-white">Buy on TCGplayer</h2>
+              <p className="truncate text-xs text-zinc-400">
+                Choose what to load into TCGplayer Mass Entry for <strong className="text-zinc-200">{deckName}</strong>.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            {full.url && (
+              <a
+                href={full.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={onClose}
+                className="flex w-full items-center justify-between gap-3 rounded-2xl bg-gradient-to-b from-blue-500 to-blue-600 px-4 py-3.5 text-left text-white shadow-md shadow-blue-600/30 ring-1 ring-white/20 transition hover:brightness-110 active:scale-[0.98]"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-black">Full deck</p>
+                  <p className="text-[11px] font-semibold text-blue-100/90 tabular-nums">
+                    All {totalCount} {totalCount === 1 ? 'card' : 'cards'} (Leader + main deck)
+                  </p>
+                </div>
+                <span className="flex shrink-0 items-center gap-1.5 text-sm font-black tabular-nums">
+                  {fullPrice && <span className="rounded-lg bg-black/20 px-2.5 py-1 text-xs">{fullPrice}</span>}
+                  <ExternalLink className="h-4 w-4 opacity-90" />
+                </span>
+              </a>
+            )}
+
+            {ownsAll ? (
+              <div className="flex w-full items-center justify-between gap-3 rounded-2xl bg-emerald-500/10 px-4 py-3.5 ring-1 ring-emerald-500/30">
+                <div className="min-w-0">
+                  <p className="text-sm font-black text-emerald-300">Only what you need</p>
+                  <p className="text-[11px] font-semibold text-emerald-200/80">
+                    You already own every card in this deck!
+                  </p>
+                </div>
+                <span className="rounded-lg bg-emerald-500/20 px-2.5 py-1 text-xs font-black text-emerald-200 tabular-nums">
+                  $0.00
+                </span>
+              </div>
+            ) : missing.url ? (
+              <a
+                href={missing.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={onClose}
+                className="flex w-full items-center justify-between gap-3 rounded-2xl bg-ink-800 px-4 py-3.5 text-left text-white ring-1 ring-sky-400/40 transition hover:bg-ink-700 active:scale-[0.98]"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-black text-sky-200">Only what you need</p>
+                  <p className="text-[11px] font-semibold text-zinc-400 tabular-nums">
+                    {missingCount} missing {missingCount === 1 ? 'card' : 'cards'} based on your Inventory
+                  </p>
+                </div>
+                <span className="flex shrink-0 items-center gap-1.5 text-sm font-black tabular-nums">
+                  <span className="rounded-lg bg-sky-500/20 px-2.5 py-1 text-xs text-sky-200 ring-1 ring-sky-400/30">
+                    {needPrice}
+                  </span>
+                  <ExternalLink className="h-4 w-4 text-sky-300" />
+                </span>
+              </a>
+            ) : (
+              <div className="rounded-2xl bg-ink-850 px-4 py-3 text-xs text-zinc-400 ring-1 ring-white/10">
+                Your missing cards don’t have TCGplayer listings yet.
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setCustomMode(true)}
+              className="flex w-full items-center justify-between gap-3 rounded-2xl bg-ink-850 px-4 py-3.5 text-left text-white ring-1 ring-white/15 transition hover:bg-ink-800 active:scale-[0.98]"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/[0.06] text-sky-300 ring-1 ring-white/10">
+                  <SlidersHorizontal className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-black text-white">Custom selection</p>
+                  <p className="text-[11px] font-semibold text-zinc-400">
+                    Pick exact cards &amp; amounts to export to TCGplayer
+                  </p>
+                </div>
+              </div>
+              <span className="shrink-0 rounded-lg bg-white/[0.06] px-2.5 py-1 text-xs font-black text-zinc-200 ring-1 ring-white/10">
+                Customize
+              </span>
+            </button>
+          </div>
+
+          {full.skippedCards > 0 && (
+            <p className="px-1 text-[11px] text-zinc-400">
+              Note: {full.skippedCards} {full.skippedCards === 1 ? 'card has' : 'cards have'} no TCGplayer listing yet (e.g. leaked/unreleased) and {full.skippedCards === 1 ? 'was' : 'were'} skipped.
             </p>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-3.5 pt-1">
+          {/* Custom Picker Header */}
+          <div className="flex items-center justify-between gap-2 pr-8">
+            <div className="flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCustomMode(false)}
+                aria-label="Back to buy options"
+                className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-ink-800 text-zinc-200 ring-1 ring-white/10 transition hover:bg-ink-700 active:scale-95"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <div className="min-w-0">
+                <h2 className="truncate text-base font-black tracking-tight text-white">Custom TCGplayer export</h2>
+                <p className="hidden text-[11px] text-zinc-400 sm:block">
+                  Left-click to add · Right-click to remove · Or use − / + below any card
+                </p>
+                <p className="text-[11px] text-zinc-400 sm:hidden">
+                  Tap card to add · Use − / + to adjust
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Quick Preset Pills */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPreset('full')}
+              className="rounded-full bg-ink-800 px-3 py-1.5 text-[11px] font-black text-zinc-200 ring-1 ring-white/10 transition hover:bg-ink-700 active:scale-95"
+            >
+              Full deck ({totalCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreset('missing')}
+              className="rounded-full bg-sky-500/15 px-3 py-1.5 text-[11px] font-black text-sky-200 ring-1 ring-sky-400/35 transition hover:bg-sky-500/25 active:scale-95"
+            >
+              Missing only ({missingCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setPreset('none')}
+              className="rounded-full bg-ink-850 px-3 py-1.5 text-[11px] font-bold text-zinc-400 ring-1 ring-white/10 transition hover:text-white active:scale-95"
+            >
+              Clear all
+            </button>
+          </div>
+
+          {/* Card Selection Grid */}
+          <div className="grid max-h-[50dvh] grid-cols-3 gap-2.5 overflow-y-auto overscroll-contain pr-0.5 sm:grid-cols-4 lg:grid-cols-5">
+            {deckCards.map((c) => {
+              const q = customQty[c.id] ?? 0;
+              const active = q > 0;
+              return (
+                <div key={c.id} className="flex flex-col gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!c.hasListing}
+                    onClick={() => adjustCard(c, 1)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      adjustCard(c, -1);
+                    }}
+                    title={
+                      c.hasListing
+                        ? `${c.name} — Click to add, right-click to remove (${q}/${c.maxQty})`
+                        : `${c.name} — No TCGplayer listing`
+                    }
+                    className={`relative block aspect-[63/88] w-full overflow-hidden rounded-xl text-left shadow-md shadow-black/50 transition active:scale-[0.96] disabled:cursor-not-allowed ${
+                      !c.hasListing
+                        ? 'opacity-35 ring-1 ring-white/10'
+                        : active
+                          ? 'ring-2 ring-blue-500'
+                          : 'opacity-45 ring-1 ring-white/10 hover:opacity-75'
+                    }`}
+                  >
+                    {c.card && <CardImage card={c.card} className="absolute inset-0" />}
+                    {c.isLeader && (
+                      <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-ink-950/90 px-1.5 py-0.5 text-[8px] font-black uppercase tracking-wider text-blood-300 ring-1 ring-blood-500/40">
+                        Leader
+                      </span>
+                    )}
+                    {!c.hasListing ? (
+                      <span className="pointer-events-none absolute inset-x-1 bottom-1.5 rounded-md bg-black/85 py-0.5 text-center text-[9px] font-black text-zinc-300 ring-1 ring-white/15">
+                        No listing
+                      </span>
+                    ) : (
+                      <>
+                        <span
+                          className={`pointer-events-none absolute right-1.5 top-1.5 rounded-md px-1.5 py-0.5 text-[10px] font-black tabular-nums shadow ${
+                            active
+                              ? 'bg-blue-600 text-white ring-1 ring-blue-300/60'
+                              : 'bg-black/75 text-zinc-300 ring-1 ring-white/15'
+                          }`}
+                        >
+                          {q}/{c.maxQty}
+                        </span>
+                        {c.unitPrice > 0 && (
+                          <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black via-black/75 to-transparent px-1.5 pb-1 pt-4 text-[10px] font-bold text-emerald-300 tabular-nums">
+                            {formatPrice(c.unitPrice)}
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </button>
+
+                  {/* Mobile- & desktop-friendly stepper */}
+                  <div className="flex items-center justify-between gap-1 rounded-xl bg-ink-850 p-1 ring-1 ring-white/10">
+                    <button
+                      type="button"
+                      disabled={!c.hasListing || q <= 0}
+                      onClick={() => adjustCard(c, -1)}
+                      aria-label={`Remove one ${c.name}`}
+                      className="grid h-7 w-7 place-items-center rounded-lg bg-ink-800 text-zinc-200 transition active:scale-90 disabled:opacity-30"
+                    >
+                      <Minus className="h-3.5 w-3.5" />
+                    </button>
+                    <span className={`text-xs font-black tabular-nums ${active ? 'text-white' : 'text-zinc-500'}`}>
+                      {q}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!c.hasListing || q >= c.maxQty}
+                      onClick={() => adjustCard(c, 1)}
+                      aria-label={`Add one ${c.name}`}
+                      className="grid h-7 w-7 place-items-center rounded-lg bg-blue-500/20 text-blue-300 ring-1 ring-blue-400/35 transition active:scale-90 disabled:opacity-30"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Sticky Export Footer */}
+          <div className="border-t border-white/10 pt-3">
+            {customExport.url ? (
+              <a
+                href={customExport.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={onClose}
+                className="flex w-full items-center justify-between gap-3 rounded-2xl bg-gradient-to-b from-blue-500 to-blue-600 px-4 py-3.5 text-white shadow-md shadow-blue-600/30 ring-1 ring-white/20 transition hover:brightness-110 active:scale-[0.98]"
+              >
+                <span className="flex items-center gap-2.5 text-sm font-black">
+                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded bg-white p-[1px]">
+                    <img
+                      src={`${import.meta.env.BASE_URL}tcgplayer-logo.png`}
+                      alt=""
+                      aria-hidden="true"
+                      className="h-full w-full object-contain"
+                    />
+                  </span>
+                  <span>
+                    Buy {customExport.count} {customExport.count === 1 ? 'card' : 'cards'} on TCGplayer
+                  </span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1.5 text-sm font-black tabular-nums">
+                  {customExport.cost > 0 && (
+                    <span className="rounded-lg bg-black/20 px-2.5 py-0.5 text-xs">
+                      {formatPrice(customExport.cost)}
+                    </span>
+                  )}
+                  <ExternalLink className="h-4 w-4 opacity-90" />
+                </span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                disabled
+                className="flex w-full items-center justify-center rounded-2xl bg-ink-800 px-4 py-3.5 text-sm font-bold text-zinc-500 ring-1 ring-white/10"
+              >
+                Select at least 1 card to export
+              </button>
+            )}
           </div>
         </div>
-
-        <div className="space-y-2.5">
-          {full.url && (
-            <a
-              href={full.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={onClose}
-              className="flex w-full items-center justify-between gap-3 rounded-2xl bg-gradient-to-b from-blue-500 to-blue-600 px-4 py-3.5 text-left text-white shadow-md shadow-blue-600/30 ring-1 ring-white/20 transition hover:brightness-110 active:scale-[0.98]"
-            >
-              <div className="min-w-0">
-                <p className="text-sm font-black">Full deck</p>
-                <p className="text-[11px] font-semibold text-blue-100/90 tabular-nums">
-                  All {totalCount} {totalCount === 1 ? 'card' : 'cards'} (Leader + main deck)
-                </p>
-              </div>
-              <span className="flex shrink-0 items-center gap-1.5 text-sm font-black tabular-nums">
-                {fullPrice && <span className="rounded-lg bg-black/20 px-2.5 py-1 text-xs">{fullPrice}</span>}
-                <ExternalLink className="h-4 w-4 opacity-90" />
-              </span>
-            </a>
-          )}
-
-          {ownsAll ? (
-            <div className="flex w-full items-center justify-between gap-3 rounded-2xl bg-emerald-500/10 px-4 py-3.5 ring-1 ring-emerald-500/30">
-              <div className="min-w-0">
-                <p className="text-sm font-black text-emerald-300">Only what you need</p>
-                <p className="text-[11px] font-semibold text-emerald-200/80">
-                  You already own every card in this deck!
-                </p>
-              </div>
-              <span className="rounded-lg bg-emerald-500/20 px-2.5 py-1 text-xs font-black text-emerald-200 tabular-nums">
-                $0.00
-              </span>
-            </div>
-          ) : missing.url ? (
-            <a
-              href={missing.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={onClose}
-              className="flex w-full items-center justify-between gap-3 rounded-2xl bg-ink-800 px-4 py-3.5 text-left text-white ring-1 ring-sky-400/40 transition hover:bg-ink-700 active:scale-[0.98]"
-            >
-              <div className="min-w-0">
-                <p className="text-sm font-black text-sky-200">Only what you need</p>
-                <p className="text-[11px] font-semibold text-zinc-400 tabular-nums">
-                  {missingCount} missing {missingCount === 1 ? 'card' : 'cards'} based on your Inventory
-                </p>
-              </div>
-              <span className="flex shrink-0 items-center gap-1.5 text-sm font-black tabular-nums">
-                <span className="rounded-lg bg-sky-500/20 px-2.5 py-1 text-xs text-sky-200 ring-1 ring-sky-400/30">
-                  {needPrice}
-                </span>
-                <ExternalLink className="h-4 w-4 text-sky-300" />
-              </span>
-            </a>
-          ) : (
-            <div className="rounded-2xl bg-ink-850 px-4 py-3 text-xs text-zinc-400 ring-1 ring-white/10">
-              Your missing cards don’t have TCGplayer listings yet.
-            </div>
-          )}
-        </div>
-
-        {full.skippedCards > 0 && (
-          <p className="px-1 text-[11px] text-zinc-400">
-            Note: {full.skippedCards} {full.skippedCards === 1 ? 'card has' : 'cards have'} no TCGplayer listing yet (e.g. leaked/unreleased) and {full.skippedCards === 1 ? 'was' : 'were'} skipped.
-          </p>
-        )}
-      </div>
+      )}
     </Sheet>
   );
 }
@@ -580,15 +862,41 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
 
   const buyDeckInfo = useMemo(() => {
     const fullItems = [];
+    const deckCards = [];
     const leaderKey = leaderArt || leaderId;
-    if (leaderKey) fullItems.push({ id: leaderKey, qty: 1 });
-    for (const e of stats.entries) fullItems.push({ id: e.id, qty: e.qty });
+    if (leaderKey) {
+      fullItems.push({ id: leaderKey, qty: 1 });
+      const info = getCardPrice(prices, leaderKey);
+      deckCards.push({
+        id: leaderKey,
+        card: leaderShown || leader,
+        name: leaderShown?.name || leader?.name || leaderKey,
+        maxQty: 1,
+        isLeader: true,
+        hasListing: Boolean(info?.productId),
+        unitPrice: pickCardPrice(info, dbPriceMode) ?? 0
+      });
+    }
+    for (const e of stats.entries) {
+      fullItems.push({ id: e.id, qty: e.qty });
+      const info = getCardPrice(prices, e.id);
+      deckCards.push({
+        id: e.id,
+        card: e.card,
+        name: e.card?.name || e.id,
+        maxQty: e.qty,
+        isLeader: false,
+        hasListing: Boolean(info?.productId),
+        unitPrice: pickCardPrice(info, dbPriceMode) ?? 0
+      });
+    }
     return {
       full: buildTcgplayerMassEntryUrl(prices, fullItems),
       missing: buildTcgplayerMassEntryUrl(prices, deckPricing.missingItems),
-      totalCount: (leaderKey ? 1 : 0) + stats.total
+      totalCount: (leaderKey ? 1 : 0) + stats.total,
+      deckCards
     };
-  }, [prices, leaderArt, leaderId, stats.entries, stats.total, deckPricing.missingItems]);
+  }, [prices, dbPriceMode, leaderArt, leaderId, leader, leaderShown, stats.entries, stats.total, deckPricing.missingItems]);
 
   const buyPriceBadge = useMemo(() => {
     if (deckPricing.totalCost <= 0) return '';
@@ -1066,6 +1374,9 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
           missingCost={deckPricing.missingCost}
           missingCount={deckPricing.missingCount}
           totalCount={buyDeckInfo.totalCount}
+          deckCards={buyDeckInfo.deckCards}
+          missingItems={deckPricing.missingItems}
+          prices={prices}
           onClose={() => setBuyOpen(false)}
         />
       )}
