@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   Copy,
   Download,
+  ExternalLink,
   Loader2,
   QrCode,
   Share2,
@@ -76,6 +77,7 @@ export default function DeckShowcaseView({
   cards,
   stats,
   deckValueLabel = '',
+  buyDeckUrl = '',
   cardOpen = false,
   onInspectCard,
   onClose
@@ -351,6 +353,32 @@ export default function DeckShowcaseView({
                 {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
                 <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy link'}</span>
               </button>
+            )}
+
+            {buyDeckUrl && (
+              <a
+                href={buyDeckUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={deckValueLabel ? `Buy deck on TCGplayer (${deckValueLabel})` : 'Buy deck on TCGplayer'}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-b from-blue-500 to-blue-600 px-2.5 sm:px-3 py-1.5 text-xs font-black text-white shadow-md shadow-blue-600/30 ring-1 ring-white/20 transition hover:brightness-110 active:scale-95"
+              >
+                <span className="grid h-4 w-4 shrink-0 place-items-center rounded bg-white p-[1px]">
+                  <img
+                    src={`${import.meta.env.BASE_URL}tcgplayer-logo.png`}
+                    alt=""
+                    aria-hidden="true"
+                    className="h-full w-full object-contain"
+                  />
+                </span>
+                <span>Buy<span className="hidden sm:inline"> deck</span></span>
+                {deckValueLabel && (
+                  <span className="hidden md:inline rounded bg-black/20 px-1.5 py-[1px] text-[10px] tabular-nums">
+                    {deckValueLabel}
+                  </span>
+                )}
+                <ExternalLink className="hidden sm:inline h-3 w-3 opacity-85" />
+              </a>
             )}
 
             <button

@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   Copy,
   CopyPlus,
+  ExternalLink,
   Info,
   LayoutGrid,
   Loader2,
@@ -23,7 +24,7 @@ import { useBackClose } from '../hooks/useBackClose';
 import { useCardDb } from '../hooks/useCardDb';
 import { useBanlist } from '../hooks/useBanlist';
 import { useInfiniteScroll } from '../hooks/useInfiniteScroll';
-import { formatPrice, getCardPrice, pickCardPrice, usePrices } from '../hooks/usePrices';
+import { buildTcgplayerMassEntryUrl, formatPrice, getCardPrice, pickCardPrice, usePrices } from '../hooks/usePrices';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { useInventory } from '../inventory/context';
 import { useSettings } from '../lib/settings';
@@ -288,12 +289,46 @@ function DeckList({ stats, cards, index, banlist, ownedByBase, onSet, onInfo }) 
   );
 }
 
-function OptionsSheet({ onClose, onView, onShare, onCopy, onChangeLeader, onChangeArt, onDuplicate, onDelete }) {
+function OptionsSheet({ onClose, onView, buyDeck, onShare, onCopy, onChangeLeader, onChangeArt, onDuplicate, onDelete }) {
   const [confirm, setConfirm] = useState(false);
   const item = 'flex w-full items-center gap-3 rounded-2xl bg-ink-800 px-4 py-3.5 text-left text-[15px] font-bold ring-1 ring-white/10 hover:bg-ink-700 active:scale-[0.98] transition';
   return (
     <Sheet label="Deck options" onClose={onClose} glow={false}>
       <div className="space-y-2 pt-2">
+        {buyDeck?.url && (
+          <div className="space-y-1">
+            <a
+              href={buyDeck.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={onClose}
+              className="flex w-full items-center justify-between gap-3 rounded-2xl bg-gradient-to-b from-blue-500 to-blue-600 px-4 py-3.5 text-left text-[15px] font-black text-white shadow-md shadow-blue-600/30 ring-1 ring-white/20 transition hover:brightness-110 active:scale-[0.98]"
+            >
+              <span className="flex items-center gap-3">
+                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-md bg-white p-0.5 shadow-sm">
+                  <img
+                    src={`${import.meta.env.BASE_URL}tcgplayer-logo.png`}
+                    alt=""
+                    aria-hidden="true"
+                    className="h-full w-full object-contain"
+                  />
+                </span>
+                <span>Buy deck</span>
+              </span>
+              <span className="flex items-center gap-1.5 text-sm font-black tabular-nums">
+                {buyDeck.priceLabel && (
+                  <span className="rounded-lg bg-black/20 px-2 py-0.5 text-xs">{buyDeck.priceLabel}</span>
+                )}
+                <ExternalLink className="h-4 w-4 opacity-90" />
+              </span>
+            </a>
+            {buyDeck.skippedCards > 0 && (
+              <p className="px-1 text-[11px] text-zinc-400">
+                {buyDeck.skippedCards} {buyDeck.skippedCards === 1 ? 'card has' : 'cards have'} no TCGplayer listing yet and {buyDeck.skippedCards === 1 ? 'was' : 'were'} skipped.
+              </p>
+            )}
+          </div>
+        )}
         <button type="button" className={item} onClick={onView}>
           <LayoutGrid className="h-5 w-5 text-amber-300" /> Deck view
         </button>
@@ -443,6 +478,14 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
     }
     return { totalCost, missingCost, missingCount };
   }, [prices, dbPriceMode, leaderArt, leaderId, leader, stats.entries, ownedByBase]);
+
+  const buyDeckInfo = useMemo(() => {
+    const items = [];
+    const leaderKey = leaderArt || leaderId;
+    if (leaderKey) items.push({ id: leaderKey, qty: 1 });
+    for (const e of stats.entries) items.push({ id: e.id, qty: e.qty });
+    return buildTcgplayerMassEntryUrl(prices, items);
+  }, [prices, leaderArt, leaderId, stats.entries]);
 
   // ---- autosave (debounced) ----
   // Compares against the last version *we* saved (not the Firestore copy), so echoes don't trigger re-saves.
@@ -868,6 +911,7 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
           cards={cards}
           stats={stats}
           deckValueLabel={deckPricing.totalCost > 0 ? formatPrice(deckPricing.totalCost) : ''}
+          buyDeckUrl={buyDeckInfo.url}
           cardOpen={Boolean(info)}
           onInspectCard={setInfo}
           onClose={() => setSheet(null)}
@@ -879,6 +923,11 @@ export default function DeckBuilder({ deck, decksApi, onClose }) {
       {sheet === 'options' && (
         <OptionsSheet
           onClose={() => setSheet(null)}
+          buyDeck={{
+            url: buyDeckInfo.url,
+            priceLabel: deckPricing.totalCost > 0 ? formatPrice(deckPricing.totalCost) : '',
+            skippedCards: buyDeckInfo.skippedCards
+          }}
           onView={async () => {
             await flush();
             setSheet('view');

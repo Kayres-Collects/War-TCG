@@ -204,6 +204,34 @@ export function tcgplayerUrl(entry, card) {
   return `https://www.tcgplayer.com/search/one-piece-card-game/product?q=${q}`;
 }
 
+export function buildTcgplayerMassEntryUrl(prices, items) {
+  const qtyByProduct = new Map();
+  let matchedCards = 0;
+  let skippedCards = 0;
+
+  for (const it of items || []) {
+    const qty = Number(it?.qty) || 0;
+    if (!it?.id || qty <= 0) continue;
+    const pid = getCardPrice(prices, it.id)?.productId;
+    if (pid) {
+      qtyByProduct.set(pid, (qtyByProduct.get(pid) ?? 0) + qty);
+      matchedCards += qty;
+    } else {
+      skippedCards += qty;
+    }
+  }
+
+  if (qtyByProduct.size === 0) {
+    return { url: '', matchedCards: 0, skippedCards };
+  }
+
+  const encodedList = [...qtyByProduct.entries()]
+    .map(([pid, qty]) => `${qty}-${pid}`)
+    .join('||');
+  const url = `https://www.tcgplayer.com/massentry?productline=One%20Piece%20Card%20Game&c=${encodeURIComponent(encodedList)}`;
+  return { url, matchedCards, skippedCards };
+}
+
 export function formatPrice(n) {
   if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) return '—';
   return new Intl.NumberFormat('en-US', {
