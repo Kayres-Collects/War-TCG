@@ -13,7 +13,6 @@ import {
   LogOut,
   MoreVertical,
   PlusSquare,
-  ScrollText,
   Send,
   Settings,
   Share,
@@ -34,13 +33,7 @@ import { friendlyAuthError } from '../../lib/authErrors';
 import { compressProofImage } from '../../lib/avatar';
 import { BUG_CATEGORIES, MAX_BUG_SCREENSHOTS, submitBugReport } from '../../lib/bugReports';
 import { FEATURE_AREAS, submitFeatureRequest } from '../../lib/featureRequests';
-import { APP_VERSION, CHANGELOG } from '../../lib/changelog';
-
-const TAG_STYLE = {
-  New: 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30',
-  Improved: 'bg-sky-500/15 text-sky-300 ring-sky-500/30',
-  Fixed: 'bg-amber-400/15 text-amber-300 ring-amber-400/30'
-};
+import { APP_VERSION } from '../../lib/changelog';
 
 function ReportBugView({ uid, username, onBack }) {
   const [category, setCategory] = useState('other');
@@ -509,69 +502,6 @@ export default function AccountSheet({ onClose, onOpenSettings, onOpenPriceWatch
     );
   }
 
-  if (view === 'changelog') {
-    return (
-      <Sheet label="Changelog" onClose={onClose} size="lg">
-        <div className="space-y-4 pt-1">
-          <button
-            type="button"
-            onClick={() => setView('main')}
-            className="inline-flex items-center gap-1 rounded-full py-1 pr-2 text-xs font-bold text-zinc-400 hover:text-zinc-200 transition"
-          >
-            <ChevronLeft className="h-4 w-4" /> Back to account
-          </button>
-
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-2xl font-black tracking-tight text-white">Changelog</h2>
-              <p className="mt-0.5 text-xs text-zinc-400">Significant additions and updates to War TCG.</p>
-            </div>
-            <span className="shrink-0 rounded-full bg-blood-500/15 px-3 py-1 text-xs font-black text-blood-300 ring-1 ring-blood-500/30">
-              v{APP_VERSION}
-            </span>
-          </div>
-
-          <div className="space-y-3">
-            {CHANGELOG.map((entry, idx) => (
-              <section key={entry.version} className="rounded-2xl bg-ink-850/90 p-4 ring-1 ring-white/10">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ring-1 ${
-                        idx === 0
-                          ? 'bg-blood-500/20 text-blood-300 ring-blood-500/40'
-                          : 'bg-ink-800 text-zinc-300 ring-white/10'
-                      }`}
-                    >
-                      v{entry.version}
-                    </span>
-                    <h3 className="text-sm font-black tracking-tight text-white">{entry.title}</h3>
-                  </div>
-                  <span className="text-[11px] font-semibold text-zinc-500">{entry.date}</span>
-                </div>
-
-                <ul className="mt-3 space-y-2">
-                  {entry.items.map((item, i) => (
-                    <li key={i} className="flex items-start gap-2 text-xs leading-relaxed text-zinc-300">
-                      <span
-                        className={`mt-0.5 shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wider ring-1 ${
-                          TAG_STYLE[item.tag] ?? 'bg-ink-800 text-zinc-300 ring-white/10'
-                        }`}
-                      >
-                        {item.tag}
-                      </span>
-                      <span>{item.text}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
-          </div>
-        </div>
-      </Sheet>
-    );
-  }
-
   if (view === 'delete') {
     return (
       <Sheet label="Delete account" onClose={onClose}>
@@ -775,22 +705,6 @@ export default function AccountSheet({ onClose, onOpenSettings, onOpenPriceWatch
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-bold text-white">General Settings</span>
               <span className="block text-xs text-zinc-400">App preferences</span>
-            </span>
-            <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setView('changelog')}
-            className="flex w-full items-center gap-3 rounded-2xl bg-ink-850/90 px-4 py-3.5 text-left ring-1 ring-white/10 transition hover:bg-ink-800 active:scale-[0.98]"
-          >
-            <ScrollText className="h-4 w-4 shrink-0 text-sky-400" />
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-bold text-white">Changelog</span>
-              <span className="block text-xs text-zinc-400">See what’s new in War TCG</span>
-            </span>
-            <span className="rounded-full bg-ink-800 px-2.5 py-0.5 text-[11px] font-black text-zinc-300 ring-1 ring-white/10">
-              v{APP_VERSION}
             </span>
             <ChevronRight className="h-4 w-4 shrink-0 text-zinc-500" />
           </button>

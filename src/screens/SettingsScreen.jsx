@@ -16,6 +16,7 @@ import {
   PanelLeftOpen,
   RefreshCw,
   ScanLine,
+  ScrollText,
   Search,
   Settings,
   Sparkles,
@@ -34,6 +35,7 @@ import { useCardDb } from '../hooks/useCardDb';
 import { useNow } from '../hooks/useNow';
 import { friendlyAuthError } from '../lib/authErrors';
 import { compressAvatarFile, loadAvatarPreview } from '../lib/avatar';
+import { APP_VERSION, CHANGELOG } from '../lib/changelog';
 import { buildCardIndex } from '../lib/inventory';
 import {
   clearAllLocalScanSamples,
@@ -42,6 +44,12 @@ import {
 } from '../lib/scannerLearning';
 import { PRICE_MODES, useSettings } from '../lib/settings';
 import { getThemeLogoSrc, useTheme } from '../lib/themes';
+
+const CHANGELOG_TAG_STYLE = {
+  New: 'bg-emerald-500/15 text-emerald-300 ring-emerald-500/30',
+  Improved: 'bg-sky-500/15 text-sky-300 ring-sky-500/30',
+  Fixed: 'bg-amber-400/15 text-amber-300 ring-amber-400/30'
+};
 
 const USERNAME_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
@@ -88,6 +96,13 @@ const SETTING_GROUPS = [
         hint: 'Themes & custom logos',
         description: 'Switch the app color scheme, glows, and matching compass logo on this device.',
         icon: Palette
+      },
+      {
+        id: 'changelog',
+        label: 'Changelog',
+        hint: `What’s new · v${APP_VERSION}`,
+        description: 'Recent features, improvements, and fixes in War TCG.',
+        icon: ScrollText
       }
     ]
   }
@@ -956,6 +971,54 @@ function ScannerSection() {
   );
 }
 
+function ChangelogSection() {
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-3 rounded-3xl bg-ink-850/95 px-5 py-3.5 ring-1 ring-white/10">
+        <span className="text-xs font-bold text-zinc-400">Current app version</span>
+        <span className="rounded-full bg-blood-500/15 px-3 py-1 text-xs font-black text-blood-300 ring-1 ring-blood-500/30">
+          v{APP_VERSION}
+        </span>
+      </div>
+
+      {CHANGELOG.map((entry, idx) => (
+        <section key={entry.version} className="rounded-3xl bg-ink-850/95 p-5 ring-1 ring-white/10">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ring-1 ${
+                  idx === 0
+                    ? 'bg-blood-500/20 text-blood-300 ring-blood-500/40'
+                    : 'bg-ink-800 text-zinc-300 ring-white/10'
+                }`}
+              >
+                v{entry.version}
+              </span>
+              <h2 className="text-sm font-black tracking-tight text-white">{entry.title}</h2>
+            </div>
+            <span className="text-[11px] font-semibold text-zinc-500">{entry.date}</span>
+          </div>
+
+          <ul className="mt-3 space-y-2">
+            {entry.items.map((item, i) => (
+              <li key={i} className="flex items-start gap-2 text-xs leading-relaxed text-zinc-300">
+                <span
+                  className={`mt-0.5 shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wider ring-1 ${
+                    CHANGELOG_TAG_STYLE[item.tag] ?? 'bg-ink-800 text-zinc-300 ring-white/10'
+                  }`}
+                >
+                  {item.tag}
+                </span>
+                <span>{item.text}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  );
+}
+
 export default function SettingsScreen({ initialCategory = 'account', onClose }) {
   useBackClose(onClose);
   const [activeCategory, setActiveCategory] = useState(initialCategory);
@@ -1188,6 +1251,7 @@ export default function SettingsScreen({ initialCategory = 'account', onClose })
             {activeCategory === 'database' && <DatabaseSection />}
             {activeCategory === 'scanner' && <ScannerSection />}
             {activeCategory === 'appearance' && <AppearanceSection />}
+            {activeCategory === 'changelog' && <ChangelogSection />}
           </div>
         </main>
       </div>
