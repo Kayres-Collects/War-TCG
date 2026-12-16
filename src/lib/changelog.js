@@ -1,9 +1,32 @@
-// Release changelog displayed under Account → Changelog.
+// Release changelog displayed under General Settings → Changelog.
 // Add new releases to the top of CHANGELOG and bump APP_VERSION.
 
-export const APP_VERSION = '1.13';
+export const APP_VERSION = '1.14';
 
 export const CHANGELOG = [
+  {
+    version: '1.14',
+    date: 'Dec 15, 2026',
+    title: 'TCGplayer Buy Deck, Quick Actions & Deck Builder Polish',
+    items: [
+      {
+        tag: 'New',
+        text: 'TCGplayer “Buy deck” Mass Entry: buy any deck directly on TCGplayer from Deck Builder (next to Copy list on desktop or in the 3-dots menu on mobile) and Deck View. The button shows both the full deck price and your remaining cost after subtracting owned inventory, and lets you export the Full deck, Only what you need, or a Custom selection with an interactive card picker.'
+      },
+      {
+        tag: 'New',
+        text: 'Deck Quick Actions: right-click any deck on desktop — or tap and hold on mobile — on the Decks screen to Copy decklist, Duplicate deck, Share deck, or Delete deck (with confirmation).'
+      },
+      {
+        tag: 'Improved',
+        text: 'Mobile Deck View & PNG Poster: reformatted Deck View for cleaner mobile viewing with the TCGplayer Buy deck button built into the deck card, and added a blue TCGplayer cost pill to saved deck PNGs.'
+      },
+      {
+        tag: 'Improved',
+        text: 'Right-click any card in the Deck Builder database on desktop to remove one copy from your deck, and moved Changelog into General Settings → Changelog.'
+      }
+    ]
+  },
   {
     version: '1.13',
     date: 'Dec 14, 2026',
