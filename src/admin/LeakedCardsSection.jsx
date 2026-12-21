@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  Eraser,
   ExternalLink,
   FolderPlus,
   ImagePlus,
@@ -11,17 +12,20 @@ import {
   Minimize2,
   Pencil,
   Plus,
+  RotateCcw,
   ScanLine,
   ScanText,
   Search,
   Sparkles,
   Trash2,
   Upload,
+  Wand2,
   X,
   ZoomIn,
   ZoomOut
 } from 'lucide-react';
 import { compressCardPhoto, sanitizeCardId, tcgplayerImageUrl } from '../lib/customCards';
+import { removeCardWatermark } from '../lib/watermarkRemover';
 import {
   adminCreateLeakGroup,
   adminDeleteLeakGroup,
@@ -100,6 +104,8 @@ export default function LeakedCardsSection({
   leakedCards = [],
   leakedGroups = [],
   scanSamples = [],
+  incomingImage = null,
+  onConsumeIncomingImage,
   adminUid
 }) {
   const [groupFilter, setGroupFilter] = useState('all'); // 'all' | 'ungrouped' | groupId
@@ -114,15 +120,24 @@ export default function LeakedCardsSection({
 
   // Add / Edit Leaked Card form
   const [editingId, setEditingId] = useState(null);
-  const [form, setForm] = useState(EMPTY_LEAK_FORM);
+  const [form, setForm] = useState(() =>
+    incomingImage?.compressedDataUrl
+      ? { ...EMPTY_LEAK_FORM, imgInput: incomingImage.compressedDataUrl }
+      : EMPTY_LEAK_FORM
+  );
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [wmBusy, setWmBusy] = useState(false);
+  const [wmSkipped, setWmSkipped] = useState(false);
+  const [preCleanSnapshot, setPreCleanSnapshot] = useState(null);
   const [ocrBusy, setOcrBusy] = useState(false);
   const [ocrStatus, setOcrStatus] = useState('');
   const [geminiKey, setGeminiKey] = useState(() => getSavedGeminiKey());
   const [geminiDraft, setGeminiDraft] = useState(() => getSavedGeminiKey());
   const [geminiModel, setGeminiModel] = useState(() => getSavedGeminiModel());
   const [showAiSettings, setShowAiSettings] = useState(false);
-  const [originalPhotoUrl, setOriginalPhotoUrl] = useState(null);
+  const [originalPhotoUrl, setOriginalPhotoUrl] = useState(
+    () => incomingImage?.hiResDataUrl || incomingImage?.compressedDataUrl || null
+  );
   const [largePreview, setLargePreview] = useState(false);
   const [fullView, setFullView] = useState(null); // { src, title, fromComposer } | null
   const [fullViewZoom, setFullViewZoom] = useState(1);
@@ -130,15 +145,27 @@ export default function LeakedCardsSection({
   const [indexingId, setIndexingId] = useState(null);
   const [lastSavedCard, setLastSavedCard] = useState(null);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState(() =>
+    incomingImage?.compressedDataUrl
+      ? `Loaded cleaned artwork${incomingImage.filename ? ` (${incomingImage.filename})` : ''} from Watermark Remover — click Auto-read or fill in card details.`
+      : ''
+  );
   const [deleteBanner, setDeleteBanner] = useState(null); // { where: 'group' | 'card', ok: boolean, text: string } | null
   const photoInputRef = useRef(null);
 
   useEffect(() => {
     return () => {
-      if (originalPhotoUrl) URL.revokeObjectURL(originalPhotoUrl);
+      if (originalPhotoUrl?.startsWith('blob:') && preCleanSnapshot?.originalPhotoUrl !== originalPhotoUrl) {
+        URL.revokeObjectURL(originalPhotoUrl);
+      }
     };
-  }, [originalPhotoUrl]);
+  }, [originalPhotoUrl, preCleanSnapshot]);
+
+  useEffect(() => {
+    if (!incomingImage?.compressedDataUrl) return;
+    onConsumeIncomingImage?.();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [incomingImage, onConsumeIncomingImage]);
 
   useEffect(() => {
     if (!fullView) return;
@@ -250,6 +277,8 @@ export default function LeakedCardsSection({
   const startEdit = (c) => {
     setEditingId(c.id);
     setOriginalPhotoUrl(null);
+    setPreCleanSnapshot(null);
+    setWmSkipped(false);
     setForm(formFromLeakedCard(c));
     setError('');
     setNotice('');
@@ -262,6 +291,9 @@ export default function LeakedCardsSection({
     if (!file) return;
     setPhotoBusy(true);
     setError('');
+    setNotice('');
+    setWmSkipped(false);
+    setPreCleanSnapshot(null);
     try {
       const dataUrl = await compressCardPhoto(file);
       const hiRes = URL.createObjectURL(file);
@@ -272,6 +304,49 @@ export default function LeakedCardsSection({
     } finally {
       setPhotoBusy(false);
     }
+  };
+
+  const handleRemoveWatermark = async (force = false) => {
+    if (!highResImg || wmBusy) return;
+    setWmBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const srcForClean = preCleanSnapshot?.originalPhotoUrl || highResImg;
+      const res = await removeCardWatermark(srcForClean, { force });
+      if (!res.cleaned) {
+        setWmSkipped(true);
+        setNotice(res.reason || 'No standard semi-transparent Bandai SAMPLE watermark detected.');
+        return;
+      }
+      if (!preCleanSnapshot) {
+        setPreCleanSnapshot({
+          originalPhotoUrl: highResImg,
+          imgInput: form.imgInput
+        });
+      }
+      setOriginalPhotoUrl(res.hiResDataUrl);
+      setForm((prev) => ({ ...prev, imgInput: res.compressedDataUrl }));
+      setWmSkipped(false);
+      setNotice(
+        res.forced
+          ? 'Forced SAMPLE watermark removal applied — inspect the preview or click Undo to revert.'
+          : 'Removed SAMPLE watermark! Preview & saved art updated (click Undo to revert).'
+      );
+    } catch (err) {
+      setError(err?.message || 'Could not remove watermark from this image.');
+    } finally {
+      setWmBusy(false);
+    }
+  };
+
+  const handleUndoWatermark = () => {
+    if (!preCleanSnapshot) return;
+    setOriginalPhotoUrl(preCleanSnapshot.originalPhotoUrl);
+    setForm((prev) => ({ ...prev, imgInput: preCleanSnapshot.imgInput }));
+    setPreCleanSnapshot(null);
+    setWmSkipped(false);
+    setNotice('Restored original image before watermark removal.');
   };
 
   const handleSaveAiKey = (e) => {
@@ -960,6 +1035,41 @@ export default function LeakedCardsSection({
                     </>
                   )}
                 </button>
+
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    disabled={wmBusy || photoBusy || ocrBusy}
+                    onClick={() => handleRemoveWatermark(false)}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500/15 px-2.5 py-2 text-[11px] font-black text-emerald-300 ring-1 ring-emerald-500/35 transition hover:bg-emerald-500/25 active:scale-[0.98] disabled:opacity-50"
+                  >
+                    {wmBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Eraser className="h-3.5 w-3.5" />}
+                    {wmBusy ? 'Cleaning…' : 'Remove SAMPLE'}
+                  </button>
+                  {preCleanSnapshot && (
+                    <button
+                      type="button"
+                      onClick={handleUndoWatermark}
+                      title="Restore original image"
+                      className="inline-flex items-center justify-center gap-1 rounded-xl bg-ink-800 px-2.5 py-2 text-[11px] font-bold text-zinc-200 ring-1 ring-white/10 hover:bg-ink-700 hover:text-white"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Undo
+                    </button>
+                  )}
+                </div>
+
+                {wmSkipped && (
+                  <button
+                    type="button"
+                    disabled={wmBusy}
+                    onClick={() => handleRemoveWatermark(true)}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-black text-amber-300 ring-1 ring-amber-400/35 transition hover:bg-amber-500/25 disabled:opacity-50"
+                  >
+                    <Wand2 className="h-3.5 w-3.5" />
+                    Force remove SAMPLE anyway
+                  </button>
+                )}
 
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
