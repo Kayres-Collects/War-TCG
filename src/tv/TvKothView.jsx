@@ -3,9 +3,10 @@ import { Crown, Flame, Swords, Trophy } from 'lucide-react';
 import { playSfx } from '../lib/sfx';
 import { FitText, LeaderArt } from '../components/play/fx';
 import { leaderGradient } from '../play/fxUtils';
+import { getMatchConfirmStatus } from '../lib/tvCast';
 import TvMatchSpotlight from './TvMatchSpotlight';
 
-export default function TvKothView({ game, st, names, index, allDecks, command }) {
+export default function TvKothView({ game, st, actions = [], names, index, allDecks, command }) {
   const isPool = game.settings?.decks === 'pool';
   const roster = useMemo(() => game.roster ?? [], [game.roster]);
   const liveMatch = st.live[0] ?? null;
@@ -304,10 +305,11 @@ export default function TvKothView({ game, st, names, index, allDecks, command }
           index={index}
           allDecks={allDecks}
           label="Battle for the Crown"
-          subtitle={isPool ? 'Deck Pool Leader Roll' : 'Locked-In Leaders'}
+          subtitle={isPool ? 'Deck Pool Leader Roll · Confirm on Phone' : 'Locked-In Leaders · Confirm on Phone'}
           kingUid={st.koth?.king ?? null}
           spin={isPool}
-          autoAdvanceMs={3200}
+          waitForConfirm
+          confirmStatus={getMatchConfirmStatus(actions, liveMatch)}
           onDone={handleSpotlightDone}
         />
       )}

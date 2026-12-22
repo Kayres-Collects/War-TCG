@@ -286,16 +286,16 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
       <main className="relative min-h-0 flex-1 overflow-hidden">
         {game.status === 'lobby' ? (
           <TvLobby code={code} game={game} players={players} index={index} />
-        ) : st?.finished ? (
+        ) : st?.finished && mode !== 'bracket' ? (
           <TvChampion key={stageKey} st={st} names={names} mode={mode} />
         ) : mode === 'bracket' ? (
-          <TvBracketView key={stageKey} game={game} st={st} names={names} index={index} allDecks={allDecks} command={command} />
+          <TvBracketView key={stageKey} game={game} st={st} actions={actions} names={names} index={index} allDecks={allDecks} command={command} />
         ) : mode === 'swiss' ? (
           <TvSwissView key={stageKey} game={game} st={st} actions={actions} names={names} index={index} allDecks={allDecks} command={command} />
         ) : mode === 'koth' ? (
-          <TvKothView key={stageKey} game={game} st={st} names={names} index={index} allDecks={allDecks} command={command} />
+          <TvKothView key={stageKey} game={game} st={st} actions={actions} names={names} index={index} allDecks={allDecks} command={command} />
         ) : mode === 'life' ? (
-          <TvLifeView key={stageKey} game={game} st={st} names={names} index={index} allDecks={allDecks} command={command} />
+          <TvLifeView key={stageKey} game={game} st={st} actions={actions} names={names} index={index} allDecks={allDecks} command={command} />
         ) : mode === 'movie' ? (
           <TvMovieView key={stageKey} st={st} names={names} index={index} />
         ) : (
@@ -375,14 +375,14 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
               {demoStage === 'lobby' ? 'Start Game' : 'Show Lobby'}
             </button>
 
-            {demoMode === 'swiss' && demoStage === 'running' && (
+            {demoMode !== 'movie' && demoStage === 'running' && (
               <button
                 type="button"
                 onClick={() => setDemoOverride((cur) => confirmNextDemoSwissTable(cur || demoBasePayload))}
                 className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-black text-emerald-200 ring-1 ring-emerald-400/40 hover:bg-emerald-500/30"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                Confirm Table on Phones
+                Confirm Match on Phones
               </button>
             )}
 

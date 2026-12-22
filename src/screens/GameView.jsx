@@ -601,7 +601,7 @@ function Running({ code, game, results, actions, payouts, me, isHost, index, act
           kingUid={st.koth?.king}
           spin={(s.decks === 'pool' || s.mode === 'life') && !(s.mode === 'movie' && s.movieChoose)}
           onDone={() => {
-            if (s.mode === 'swiss') {
+            if (isCastableMode(s.mode)) {
               sendAction(code, me, 'lock', m.round, { tvReady: true, matchId: m.id }).catch(() => {});
             }
             done();

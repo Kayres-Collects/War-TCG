@@ -4,9 +4,10 @@ import { dealLives } from '../lib/play';
 import { playSfx } from '../lib/sfx';
 import { LeaderArt } from '../components/play/fx';
 import { leaderGradient } from '../play/fxUtils';
+import { getMatchConfirmStatus } from '../lib/tvCast';
 import TvMatchSpotlight from './TvMatchSpotlight';
 
-export default function TvLifeView({ game, st, names, index, allDecks, command }) {
+export default function TvLifeView({ game, st, actions = [], names, index, allDecks, command }) {
   const roster = useMemo(() => game.roster ?? [], [game.roster]);
   const draftSteps = useMemo(() => {
     if (!game.roster?.length || !game.pool?.length || !game.seed) return [];
@@ -325,9 +326,10 @@ export default function TvLifeView({ game, st, names, index, allDecks, command }
           index={index}
           allDecks={allDecks}
           label={`Life Battle · Table ${spotlightMatch.table ?? 1}`}
-          subtitle="Lose the match, lose the leader!"
+          subtitle="Lose the match, lose the leader! · Confirm on Phone"
           spin
-          autoAdvanceMs={2800}
+          waitForConfirm
+          confirmStatus={getMatchConfirmStatus(actions, spotlightMatch)}
           onDone={handleMatchSpotlightDone}
         />
       )}

@@ -13,6 +13,20 @@ export function isCastableMode(mode) {
   return CASTABLE_MODES.has(mode);
 }
 
+export function getMatchConfirmStatus(actions, match) {
+  if (!match) return null;
+  if (match.result) return { aReady: true, bReady: true };
+  let aReady = false;
+  let bReady = false;
+  for (const a of actions || []) {
+    if (a.type === 'lock' && a.data?.tvReady && a.data?.matchId === match.id) {
+      if (a.uid === match.a) aReady = true;
+      if (a.uid === match.b) bReady = true;
+    }
+  }
+  return { aReady, bReady };
+}
+
 export function getSavedCastAppId() {
   try {
     const saved = localStorage.getItem(CAST_APP_ID_KEY);
