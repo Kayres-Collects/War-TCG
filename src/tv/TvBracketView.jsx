@@ -59,17 +59,28 @@ function buildBracketTrees(game, st, names) {
   for (let c = 0; c < totalWinnersCols; c++) {
     const slotCount = Math.max(1, bracketSize / Math.pow(2, c + 1));
     const roundData = winnersRounds[c];
+    const prevCol = c > 0 ? winnersCols[c - 1] : null;
     const matches = [];
     for (let s = 0; s < slotCount; s++) {
       const m = roundData?.matches?.[s] ?? null;
       const byeUid = !m && c === 0 ? roundData?.byes?.[s - (roundData?.matches?.length || 0)] : null;
+      // When a feeder match in the previous column already has a winner (e.g. 1-table or 2-table play),
+      // project that winner into the next bracket slot immediately while waiting for their opponent.
+      const topFeeder = !m && prevCol ? prevCol.matches[s * 2] : null;
+      const botFeeder = !m && prevCol ? prevCol.matches[s * 2 + 1] : null;
+      const projAUid = topFeeder?.match?.winner ?? (topFeeder?.isBye ? topFeeder.aUid : null) ?? null;
+      const projBUid = botFeeder?.match?.winner ?? (botFeeder?.isBye ? botFeeder.aUid : null) ?? null;
+      const aUid = m ? m.a : byeUid || projAUid;
+      const bUid = m ? m.b : projBUid;
       matches.push({
         slotKey: `w-c${c}-s${s}`,
         col: c,
         slot: s,
         match: m,
-        aName: m ? names.get(m.a) ?? 'Player' : byeUid ? names.get(byeUid) : null,
-        bName: m ? names.get(m.b) ?? 'Player' : null,
+        aUid,
+        bUid,
+        aName: aUid ? names.get(aUid) ?? 'Player' : null,
+        bName: bUid ? names.get(bUid) ?? 'Player' : null,
         isBye: !m && Boolean(byeUid)
       });
     }
@@ -84,20 +95,56 @@ function buildBracketTrees(game, st, names) {
   if (isDouble) {
     const baseLoserSlots = Math.max(1, bracketSize / 4);
     const totalLosersCols = Math.max(2, losersRounds.length, totalWinnersCols);
+
+    // Track players who already have 1 loss from Winners Bracket and aren't yet placed in a Losers match
+    const inLosersMatch = new Set();
+    for (const lr of losersRounds) {
+      for (const lm of lr.matches) {
+        if (!lm.result) {
+          inLosersMatch.add(lm.a);
+          inLosersMatch.add(lm.b);
+        }
+      }
+    }
+    const waitingDropped = [];
+    for (const col of winnersCols) {
+      for (const item of col.matches) {
+        const wm = item.match;
+        if (wm?.loser && !inLosersMatch.has(wm.loser) && (st.rec?.[wm.loser]?.losses ?? 0) === 1 && !waitingDropped.includes(wm.loser)) {
+          waitingDropped.push(wm.loser);
+        }
+      }
+    }
+    let dropCursor = 0;
+
     for (let c = 0; c < totalLosersCols; c++) {
       const roundData = losersRounds[c];
       const expectedSlots = Math.max(1, Math.ceil(baseLoserSlots / Math.pow(2, Math.floor(c / 1.25))));
       const slotCount = Math.max(expectedSlots, roundData?.matches?.length ?? 0);
+      const prevCol = c > 0 ? losersCols[c - 1] : null;
       const matches = [];
       for (let s = 0; s < slotCount; s++) {
         const m = roundData?.matches?.[s] ?? null;
+        let aUid = m ? m.a : null;
+        let bUid = m ? m.b : null;
+        if (!m && c === 0 && !roundData?.matches?.length) {
+          if (dropCursor < waitingDropped.length) aUid = waitingDropped[dropCursor++];
+          if (dropCursor < waitingDropped.length) bUid = waitingDropped[dropCursor++];
+        } else if (!m && prevCol) {
+          const topFeeder = prevCol.matches[s * 2];
+          const botFeeder = prevCol.matches[s * 2 + 1];
+          aUid = topFeeder?.match?.winner ?? null;
+          bUid = botFeeder?.match?.winner ?? null;
+        }
         matches.push({
           slotKey: `l-c${c}-s${s}`,
           col: c,
           slot: s,
           match: m,
-          aName: m ? names.get(m.a) ?? 'Player' : null,
-          bName: m ? names.get(m.b) ?? 'Player' : null,
+          aUid,
+          bUid,
+          aName: aUid ? names.get(aUid) ?? 'Player' : null,
+          bName: bUid ? names.get(bUid) ?? 'Player' : null,
           isBye: false
         });
       }
@@ -133,8 +180,14 @@ function MatchNodeCard({
   const winner = m?.winner;
   const isLosers = accent === 'losers';
   const isGrand = accent === 'grand';
+  const hasProjected = !m && !item.isBye && Boolean(item.aUid || item.bUid);
 
-  const hasArriving = Boolean(m && arrivingUids && (arrivingUids.has(m.a) || arrivingUids.has(m.b)));
+  // Only treat players as "arriving" in UNFINISHED or PROJECTED next-round slots — never in the match they just won!
+  const hasArriving = Boolean(
+    !winner &&
+      arrivingUids &&
+      ((item.aUid && arrivingUids.has(item.aUid)) || (item.bUid && arrivingUids.has(item.bUid)))
+  );
   const arrivedGlow = hasArriving && advanceConnected;
 
   return (
@@ -166,22 +219,22 @@ function MatchNodeCard({
         animationDelay: buildReveal ? `${delayMs}ms` : undefined
       }}
     >
-      {m ? (
+      {m || hasProjected ? (
         <>
           {[
-            { uid: m.a, name: item.aName, deck: m.decks?.[m.a] },
-            { uid: m.b, name: item.bName, deck: m.decks?.[m.b] }
+            { uid: item.aUid, name: item.aName, deck: m?.decks?.[m.a] ?? null },
+            { uid: item.bUid, name: item.bName, deck: m?.decks?.[m.b] ?? null }
           ].map((row, idx) => {
-            const won = winner === row.uid;
-            const lost = Boolean(winner && winner !== row.uid);
-            const rowArriving = Boolean(arrivingUids?.has(row.uid));
+            const won = Boolean(winner && row.uid && winner === row.uid);
+            const lost = Boolean(winner && row.uid && winner !== row.uid);
+            const rowArriving = Boolean(!winner && row.uid && arrivingUids?.has(row.uid));
             const pendingArrival = rowArriving && !advanceConnected;
             const justArrived = rowArriving && advanceConnected;
             const dropsToLosers = lost && isJustDone && isDouble && accent === 'winners';
 
             return (
               <div
-                key={row.uid}
+                key={row.uid || `empty-${idx}`}
                 className={`flex items-center gap-2 rounded-xl px-2 py-0.5 transition-all duration-300 ${
                   idx === 0 ? 'border-b border-white/[0.06]' : ''
                 } ${
@@ -197,7 +250,9 @@ function MatchNodeCard({
                         ? isLosers
                           ? 'bg-rose-500/20 text-rose-100 animate-pop-in'
                           : 'bg-amber-400/20 text-amber-100 animate-pop-in'
-                        : 'text-white'
+                        : row.uid
+                          ? 'text-white'
+                          : 'text-zinc-600'
                 }`}
               >
                 {pendingArrival ? (
@@ -209,13 +264,22 @@ function MatchNodeCard({
                       ···
                     </span>
                   </>
+                ) : !row.uid ? (
+                  <>
+                    <span className="grid h-5 w-5 shrink-0 place-items-center rounded bg-white/5 text-[9px] font-black text-zinc-600">
+                      ?
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-[11px] font-bold uppercase tracking-wider text-zinc-600">
+                      TBD
+                    </span>
+                  </>
                 ) : (
                   <>
                     {row.deck && !hideLeaders ? (
                       <LeaderArt deck={row.deck} index={index} className="w-5 shrink-0 rounded" />
                     ) : (
                       <span className="grid h-5 w-5 shrink-0 place-items-center rounded bg-white/5 text-[9px] font-black text-zinc-500">
-                        {hideLeaders ? '?' : idx === 0 ? 'A' : 'B'}
+                        {hideLeaders || !m ? '?' : idx === 0 ? 'A' : 'B'}
                       </span>
                     )}
                     <span className="min-w-0 flex-1 truncate text-xs font-black">{row.name}</span>
@@ -239,7 +303,7 @@ function MatchNodeCard({
                         <Skull className="h-2.5 w-2.5" /> Out
                       </span>
                     )}
-                    {!winner && m.table && idx === 0 && !justArrived && (
+                    {m && !winner && m.table && idx === 0 && !justArrived && (
                       <span
                         className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase ${
                           isLosers ? 'bg-rose-500/25 text-rose-200' : 'bg-blood-500/20 text-blood-300'
@@ -347,11 +411,17 @@ function BracketTreeCanvas({
     let grandPos = null;
     if (isDouble) {
       const gy = (wTop + wBandH / 2 + lTop + lBandH / 2) / 2 - cardH / 2;
+      const wChampUid = winnersCols[winnersCols.length - 1]?.matches[0]?.match?.winner ?? null;
+      const lChampUid = losersCols[losersCols.length - 1]?.matches[0]?.match?.winner ?? null;
+      const gfAUid = grandFinalMatch ? grandFinalMatch.a : wChampUid;
+      const gfBUid = grandFinalMatch ? grandFinalMatch.b : lChampUid;
       const grandItem = {
         slotKey: 'grand-final',
         match: grandFinalMatch,
-        aName: grandFinalMatch ? names.get(grandFinalMatch.a) ?? 'Winners Champ' : null,
-        bName: grandFinalMatch ? names.get(grandFinalMatch.b) ?? 'Losers Champ' : null,
+        aUid: gfAUid,
+        bUid: gfBUid,
+        aName: gfAUid ? names.get(gfAUid) ?? 'Winners Champ' : null,
+        bName: gfBUid ? names.get(gfBUid) ?? 'Losers Champ' : null,
         isBye: false
       };
       grandPos = { x: grandColX, y: gy, cx: grandColX + colW / 2, cy: gy + cardH / 2, item: grandItem };
@@ -373,12 +443,12 @@ function BracketTreeCanvas({
         const from = layout.pos.get(item.slotKey);
         if (!from) continue;
 
-        // Find the newest Losers match containing this dropped player
+        // Find the newest unfinished or projected Losers slot containing this dropped player
         let targetPos = null;
         for (let lc = losersCols.length - 1; lc >= 0 && !targetPos; lc--) {
           for (const lItem of losersCols[lc].matches) {
             const lm = lItem.match;
-            if (lm && !lm.result && (lm.a === m.loser || lm.b === m.loser)) {
+            if ((!lm || !lm.result) && (lItem.aUid === m.loser || lItem.bUid === m.loser)) {
               targetPos = layout.pos.get(lItem.slotKey);
               break;
             }
