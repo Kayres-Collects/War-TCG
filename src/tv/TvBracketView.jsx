@@ -115,7 +115,7 @@ function buildBracketTrees(game, st, names) {
   return { isDouble, winnersCols, losersCols, grandFinalMatch, bracketSize };
 }
 
-function MatchNodeCard({ item, pos, colW, cardH, index, isFocused, buildReveal, delayMs, accent = 'winners' }) {
+function MatchNodeCard({ item, pos, colW, cardH, index, isFocused, buildReveal, delayMs, accent = 'winners', hideLeaders = false }) {
   const m = item.match;
   const isLive = m && m.dealt !== null && !m.result;
   const winner = m?.winner;
@@ -160,11 +160,11 @@ function MatchNodeCard({ item, pos, colW, cardH, index, isFocused, buildReveal, 
                   idx === 0 ? 'border-b border-white/[0.06]' : ''
                 } ${won ? 'bg-amber-400/15 text-amber-200' : lost ? 'opacity-40' : 'text-white'}`}
               >
-                {row.deck ? (
+                {row.deck && !hideLeaders ? (
                   <LeaderArt deck={row.deck} index={index} className="w-5 shrink-0 rounded" />
                 ) : (
                   <span className="grid h-5 w-5 shrink-0 place-items-center rounded bg-white/5 text-[9px] font-black text-zinc-500">
-                    {idx === 0 ? 'A' : 'B'}
+                    {hideLeaders ? '?' : idx === 0 ? 'A' : 'B'}
                   </span>
                 )}
                 <span className="min-w-0 flex-1 truncate text-xs font-black">{row.name}</span>
@@ -198,7 +198,7 @@ function MatchNodeCard({ item, pos, colW, cardH, index, isFocused, buildReveal, 
   );
 }
 
-function BracketTreeCanvas({ trees, st, names, index, zoomTargetId, buildReveal }) {
+function BracketTreeCanvas({ trees, st, names, index, zoomTargetId, buildReveal, hideLeaderIds }) {
   const { isDouble, winnersCols, losersCols, grandFinalMatch } = trees;
   const containerRef = useRef(null);
   const [fitScale, setFitScale] = useState(1);
@@ -486,6 +486,7 @@ function BracketTreeCanvas({ trees, st, names, index, zoomTargetId, buildReveal 
                 buildReveal={buildReveal}
                 delayMs={c * 130 + s * 65}
                 accent="winners"
+                hideLeaders={Boolean(hideLeaderIds && item.match && hideLeaderIds.has(item.match.id))}
               />
             );
           })
@@ -509,6 +510,7 @@ function BracketTreeCanvas({ trees, st, names, index, zoomTargetId, buildReveal 
                   buildReveal={buildReveal}
                   delayMs={240 + c * 130 + s * 65}
                   accent="losers"
+                  hideLeaders={Boolean(hideLeaderIds && item.match && hideLeaderIds.has(item.match.id))}
                 />
               );
             })
@@ -526,6 +528,7 @@ function BracketTreeCanvas({ trees, st, names, index, zoomTargetId, buildReveal 
             buildReveal={buildReveal}
             delayMs={500}
             accent="grand"
+            hideLeaders={Boolean(hideLeaderIds && layout.grandPos.item.match && hideLeaderIds.has(layout.grandPos.item.match.id))}
           />
         )}
 
@@ -662,7 +665,7 @@ export default function TvBracketView({ game, st, names, index, allDecks, comman
     lastCmdTsRef.current = command.ts;
     const t = setTimeout(() => {
       if (command.cmd === 'next') {
-        if (phase === 'build') {
+        if (phase === 'build' || phase === 'round-preview') {
           if (queue.length > 0) {
             setActiveMatchId(queue[0]);
             setPhase('zoom');
@@ -688,15 +691,18 @@ export default function TvBracketView({ game, st, names, index, allDecks, comman
 
   // Choreography state machine
   useEffect(() => {
-    if (phase === 'build') {
-      const t = setTimeout(() => {
-        if (queue.length > 0) {
-          setActiveMatchId(queue[0]);
-          setPhase('zoom');
-        } else {
-          setPhase('tables');
-        }
-      }, 1500);
+    if (phase === 'build' || phase === 'round-preview') {
+      const t = setTimeout(
+        () => {
+          if (queue.length > 0) {
+            setActiveMatchId(queue[0]);
+            setPhase('zoom');
+          } else {
+            setPhase('tables');
+          }
+        },
+        phase === 'build' ? 3200 : 3000
+      );
       return () => clearTimeout(t);
     }
 
@@ -722,8 +728,8 @@ export default function TvBracketView({ game, st, names, index, allDecks, comman
 
     if (phase === 'tables' && queue.length > 0) {
       const t = setTimeout(() => {
-        setActiveMatchId(queue[0]);
-        setPhase('zoom');
+        setActiveMatchId(null);
+        setPhase('round-preview');
       }, 0);
       return () => clearTimeout(t);
     }
@@ -732,6 +738,12 @@ export default function TvBracketView({ game, st, names, index, allDecks, comman
   const handleSpotlightDone = useCallback(() => {
     setPhase('zoomout');
   }, []);
+
+  // In Deck Pool mode, keep leaders hidden (?) on the bracket tree until their roll finishes.
+  const hideLeaderIds = useMemo(() => {
+    if (!isPool) return null;
+    return new Set(queue);
+  }, [isPool, queue]);
 
   const spotlightMatch = activeMatchId ? st.byId.get(activeMatchId) : null;
   const showingTables = phase === 'tables' && st.live.length > 0 && !showBracketView;
@@ -766,6 +778,7 @@ export default function TvBracketView({ game, st, names, index, allDecks, comman
           index={index}
           zoomTargetId={phase === 'zoom' || phase === 'spotlight' ? activeMatchId : null}
           buildReveal={phase === 'build'}
+          hideLeaderIds={hideLeaderIds}
         />
       )}
 

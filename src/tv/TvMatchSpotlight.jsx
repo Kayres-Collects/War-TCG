@@ -6,20 +6,33 @@ import { FitText, LeaderArt } from '../components/play/fx';
 
 const ROLL_MS = 2600;
 
-function CompetitorPanel({ name, deck, rollingDeck, rolling, index, side, crown, ready, showReady }) {
+function Side({ name, deck, rollingDeck, rolling, index, side, crown, ready, showReady }) {
   const shown = rolling ? rollingDeck : deck;
   const card = shown ? index.byId.get(shown.leader) : null;
   const left = side === 'left';
 
   return (
     <div
-      className="relative flex h-full w-1/2 flex-col items-center justify-center overflow-hidden px-6 lg:px-12 transition-all duration-700"
-      style={rolling ? { backgroundColor: '#141418' } : leaderGradient(card)}
+      className={`absolute inset-0 ${left ? '' : rolling ? '' : 'animate-jagged-v'}`}
+      style={
+        rolling
+          ? {
+              clipPath: left
+                ? 'polygon(0 0, calc(54% - 2px) 0, calc(46% - 2px) 100%, 0 100%)'
+                : 'polygon(calc(54% + 2px) 0, 100% 0, 100% 100%, calc(46% + 2px) 100%)'
+            }
+          : undefined
+      }
     >
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,transparent_25%,rgba(0,0,0,0.62))]" />
       <div
-        className={`relative z-10 flex w-full max-w-xl flex-col items-center gap-5 text-center transition-all duration-500 ${
-          left ? 'animate-fade-in' : 'animate-fade-in'
+        className="absolute inset-0 transition-[background] duration-700"
+        style={rolling ? { backgroundColor: '#18181b' } : leaderGradient(card)}
+      />
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,transparent_28%,rgba(0,0,0,0.58))]" />
+
+      <div
+        className={`absolute inset-y-0 flex w-1/2 flex-col items-center justify-center gap-5 px-8 lg:px-14 text-center ${
+          left ? 'left-0' : 'right-0'
         }`}
       >
         {crown && (
@@ -28,15 +41,15 @@ function CompetitorPanel({ name, deck, rollingDeck, rolling, index, side, crown,
           </div>
         )}
 
-        <div className="h-16 w-full max-w-lg -skew-x-6 text-white drop-shadow-[0_6px_12px_rgba(0,0,0,0.85)]">
+        <div className="h-16 w-full max-w-lg -skew-x-12 text-white drop-shadow-[0_6px_10px_rgba(0,0,0,0.85)]">
           <FitText text={name || 'Player'} />
         </div>
 
         <div
-          className={`relative transition-all duration-300 ${
+          className={`shrink-0 transition-all duration-200 ${
             rolling
-              ? 'animate-slot scale-95 opacity-80 grayscale'
-              : 'scale-105 drop-shadow-[0_0_45px_rgba(255,255,255,0.4)]'
+              ? 'animate-slot scale-95 opacity-75 grayscale'
+              : 'scale-105 drop-shadow-[0_0_40px_rgba(255,255,255,0.45)]'
           }`}
         >
           <LeaderArt
@@ -45,13 +58,10 @@ function CompetitorPanel({ name, deck, rollingDeck, rolling, index, side, crown,
             priority
             className="w-52 sm:w-60 lg:w-72 rounded-3xl border-4 border-white/30 shadow-2xl"
           />
-          {!rolling && (
-            <div className="pointer-events-none absolute inset-0 rounded-3xl ring-2 ring-white/40" />
-          )}
         </div>
 
         <div className="space-y-1">
-          <div className="inline-block max-w-md truncate rounded-full bg-black/70 px-5 py-1.5 text-base font-black text-white ring-1 ring-white/20 backdrop-blur">
+          <div className="inline-block max-w-md truncate rounded-full bg-black/65 px-5 py-1.5 text-base font-black text-white ring-1 ring-white/20 backdrop-blur">
             {shown?.name ?? '???'}
           </div>
           {!rolling && shown?.ownerName && (
@@ -88,7 +98,7 @@ export default function TvMatchSpotlight({
   kingUid = null,
   spin = true,
   waitForConfirm = false,
-  confirmStatus = null, // { aReady: boolean, bReady: boolean }
+  confirmStatus = null,
   autoAdvanceMs = 3400,
   onDone
 }) {
@@ -128,7 +138,6 @@ export default function TvMatchSpotlight({
     };
   }, [pool, spin]);
 
-  // Auto-advance once rolling finishes (unless waitForConfirm is active, in which case advance when both confirm)
   const bothConfirmed = Boolean(confirmStatus?.aReady && confirmStatus?.bReady);
   useEffect(() => {
     if (rolling || !onDone) return;
@@ -146,8 +155,8 @@ export default function TvMatchSpotlight({
   if (!match) return null;
 
   return (
-    <div className="fixed inset-0 z-40 flex select-none overflow-hidden bg-black animate-pop-in">
-      <CompetitorPanel
+    <div className="fixed inset-0 z-40 select-none overflow-hidden bg-black animate-pop-in">
+      <Side
         name={names.get(match.a)}
         deck={match.decks?.[match.a]}
         rollingDeck={aIsKing ? match.decks?.[match.a] : roll[0]}
@@ -159,10 +168,12 @@ export default function TvMatchSpotlight({
         showReady={waitForConfirm}
       />
 
-      {/* Center glowing clash divider */}
-      <div className="pointer-events-none absolute inset-y-0 left-1/2 z-20 w-1.5 -translate-x-1/2 -skew-x-6 bg-white/85 shadow-[0_0_30px_rgba(255,255,255,0.9)]" />
+      {/* Glowing jagged lightning seam matching mobile VsReveal */}
+      {!rolling && (
+        <div className="pointer-events-none absolute inset-0 -translate-x-[6px] animate-jagged-v bg-white drop-shadow-[0_0_14px_rgba(255,255,255,0.9)]" />
+      )}
 
-      <CompetitorPanel
+      <Side
         name={names.get(match.b)}
         deck={match.decks?.[match.b]}
         rollingDeck={bIsKing ? match.decks?.[match.b] : roll[1]}

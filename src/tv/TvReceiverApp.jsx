@@ -188,6 +188,7 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
   const [demoMode, setDemoMode] = useState('bracket');
   const [demoDecks, setDemoDecks] = useState('pool');
   const [demoDoubleElim, setDemoDoubleElim] = useState(false);
+  const [demoTables, setDemoTables] = useState(4);
   const [demoStage, setDemoStage] = useState('running');
   const [demoSeedNonce, setDemoSeedNonce] = useState(0);
   const [demoOverride, setDemoOverride] = useState(null);
@@ -211,8 +212,8 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
 
   const demoBasePayload = useMemo(() => {
     if (!isDemo || cards.length === 0) return null;
-    return createDemoState({ mode: demoMode, decksMode: demoDecks, doubleElim: demoDoubleElim, stage: demoStage, cards });
-  }, [isDemo, demoMode, demoDecks, demoDoubleElim, demoStage, cards]);
+    return createDemoState({ mode: demoMode, decksMode: demoDecks, doubleElim: demoDoubleElim, tables: demoTables, stage: demoStage, cards });
+  }, [isDemo, demoMode, demoDecks, demoDoubleElim, demoTables, demoStage, cards]);
 
   const payload = isDemo ? demoOverride || demoBasePayload : livePayload;
 
@@ -234,11 +235,12 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
 
   const allDecks = useMemo(() => (st ? [...st.deckMap.values()] : []), [st]);
 
-  const switchDemo = (nextMode, nextDecks = demoDecks, nextStage = demoStage, nextDouble = demoDoubleElim) => {
+  const switchDemo = (nextMode, nextDecks = demoDecks, nextStage = demoStage, nextDouble = demoDoubleElim, nextTables = demoTables) => {
     setDemoOverride(null);
     setDemoMode(nextMode);
     setDemoDecks(nextDecks);
     setDemoDoubleElim(nextDouble);
+    setDemoTables(nextTables);
     setDemoStage(nextStage);
     setDemoSeedNonce((n) => n + 1);
   };
@@ -249,7 +251,7 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
 
   const mode = game.settings?.mode;
   const info = modeInfo(mode);
-  const stageKey = isDemo ? `${demoMode}-${demoDecks}-${demoDoubleElim ? 'de' : 'se'}-${demoStage}-${demoSeedNonce}` : `${code}-${mode}`;
+  const stageKey = isDemo ? `${demoMode}-${demoDecks}-${demoDoubleElim ? 'de' : 'se'}-t${demoTables}-${demoStage}-${demoSeedNonce}` : `${code}-${mode}`;
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-ink-950 text-white select-none">
@@ -342,6 +344,24 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
               >
                 {demoDecks === 'pool' ? 'Deck Pool (Spin)' : 'Own Decks (BYOD)'}
               </button>
+            )}
+
+            {(demoMode === 'bracket' || demoMode === 'swiss' || demoMode === 'life') && (
+              <label className="inline-flex items-center gap-2 rounded-lg bg-ink-850 px-2.5 py-1 text-[11px] font-black text-zinc-200 ring-1 ring-white/10">
+                <span className="text-zinc-400">Tables:</span>
+                <input
+                  type="range"
+                  min={1}
+                  max={demoMode === 'life' ? 2 : 4}
+                  step={1}
+                  value={Math.min(demoTables, demoMode === 'life' ? 2 : 4)}
+                  onChange={(e) => switchDemo(demoMode, demoDecks, 'running', demoDoubleElim, Number(e.target.value))}
+                  className="h-1.5 w-16 accent-amber-400 cursor-pointer"
+                />
+                <span className="w-3 text-center tabular-nums text-amber-300">
+                  {Math.min(demoTables, demoMode === 'life' ? 2 : 4)}
+                </span>
+              </label>
             )}
           </div>
 

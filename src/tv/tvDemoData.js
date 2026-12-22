@@ -32,7 +32,7 @@ function pickDemoLeaders(cards = []) {
   return picked;
 }
 
-export function createDemoState({ mode = 'bracket', decksMode = 'pool', doubleElim = false, stage = 'running', cards = [] }) {
+export function createDemoState({ mode = 'bracket', decksMode = 'pool', doubleElim = false, tables = null, stage = 'running', cards = [] }) {
   const leaders = pickDemoLeaders(cards);
   const playerCount = mode === 'movie' ? 2 : mode === 'life' ? 4 : mode === 'koth' ? 6 : 8;
   const code = 'DEMO88';
@@ -61,11 +61,12 @@ export function createDemoState({ mode = 'bracket', decksMode = 'pool', doubleEl
     };
   });
 
+  const defaultTables = mode === 'koth' || mode === 'movie' ? 1 : Math.max(1, Math.floor(playerCount / 2));
   const settings = {
     mode,
     decks: mode === 'life' ? 'pool' : decksMode,
     maxPlayers: playerCount,
-    tables: mode === 'koth' || mode === 'movie' ? 1 : Math.max(1, Math.floor(playerCount / 2)),
+    tables: mode === 'koth' || mode === 'movie' ? 1 : Math.max(1, Math.min(4, tables || defaultTables)),
     bestOf: 1,
     swissRounds: 3,
     doubleElim: mode === 'bracket' ? doubleElim : false,
