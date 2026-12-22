@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Crown, Swords, Trophy } from 'lucide-react';
+import { Crown, Flame, Swords, Trophy } from 'lucide-react';
 import { LeaderArt } from '../components/play/fx';
 import { leaderGradient } from '../play/fxUtils';
 import TvMatchSpotlight from './TvMatchSpotlight';
@@ -10,140 +10,384 @@ function nextPow2(n) {
   return Math.min(32, p);
 }
 
-function roundTitle(rIdx, totalCols) {
+function roundTitle(rIdx, totalCols, prefix = '') {
   const fromEnd = totalCols - 1 - rIdx;
-  if (fromEnd === 0) return 'Finals';
-  if (fromEnd === 1) return 'Semifinals';
+  if (prefix === 'Losers') {
+    if (fromEnd === 0) return 'Losers Final';
+    return `Losers R${rIdx + 1}`;
+  }
+  if (fromEnd === 0) return prefix ? `${prefix} Final` : 'Finals';
+  if (fromEnd === 1) return prefix ? `${prefix} Semis` : 'Semifinals';
   if (fromEnd === 2) return 'Quarterfinals';
   return `Round ${rIdx + 1}`;
 }
 
-// Build a traditional tournament tree layout (columns left -> right leading to the Finals trophy).
-function buildBracketTree(game, st, names) {
+// Build Single-Elim or Double-Elim (Winners + Losers + Grand Finals) SVG bracket trees.
+function buildBracketTrees(game, st, names) {
+  const isDouble = Boolean(game.settings?.doubleElim);
   const rosterCount = Math.max(2, (game.roster ?? []).length);
   const bracketSize = nextPow2(rosterCount);
-  const totalCols = Math.max(1, Math.round(Math.log2(bracketSize)));
+  const totalWinnersCols = Math.max(1, Math.round(Math.log2(bracketSize)));
 
-  const winnersRounds = st.rounds.map((r) => ({
-    ...r,
-    wMatches: r.matches.filter((m) => !m.bracket || m.bracket === 'Winners' || m.bracket === 'Grand Final' || m.bracket === 'Reset')
-  }));
-  const losersMatches = st.matches.filter((m) => m.bracket === 'Losers');
+  // Group real matches by bracket type per round
+  const winnersRounds = [];
+  const losersRounds = [];
+  let grandFinalMatch = null;
 
-  const cols = [];
-  for (let c = 0; c < totalCols; c++) {
+  for (const r of st.rounds) {
+    const w = [];
+    const l = [];
+    for (const m of r.matches) {
+      if (m.bracket === 'Losers') l.push(m);
+      else if (m.bracket === 'Grand Finals' || m.bracket === 'Grand Final' || m.bracket === 'Reset') {
+        grandFinalMatch = m;
+      } else if (m.bracket === 'Crossover') {
+        l.push(m);
+      } else {
+        w.push(m);
+      }
+    }
+    if (w.length > 0 || (r.n === 1 && !isDouble)) {
+      winnersRounds.push({ label: r.label, byes: r.byes ?? [], matches: w });
+    }
+    if (l.length > 0) {
+      losersRounds.push({ label: r.label, matches: l });
+    }
+  }
+
+  // Winners columns
+  const winnersCols = [];
+  for (let c = 0; c < totalWinnersCols; c++) {
     const slotCount = Math.max(1, bracketSize / Math.pow(2, c + 1));
     const roundData = winnersRounds[c];
     const matches = [];
     for (let s = 0; s < slotCount; s++) {
-      const m = roundData?.wMatches?.[s] ?? null;
+      const m = roundData?.matches?.[s] ?? null;
+      const byeUid = !m && c === 0 ? roundData?.byes?.[s - (roundData?.matches?.length || 0)] : null;
       matches.push({
-        slotKey: `c${c}-s${s}`,
+        slotKey: `w-c${c}-s${s}`,
         col: c,
         slot: s,
         match: m,
-        aName: m ? names.get(m.a) ?? 'Player' : c === 0 && roundData?.byes?.[s - (roundData?.wMatches?.length || 0)] ? names.get(roundData.byes[s - (roundData?.wMatches?.length || 0)]) : null,
+        aName: m ? names.get(m.a) ?? 'Player' : byeUid ? names.get(byeUid) : null,
         bName: m ? names.get(m.b) ?? 'Player' : null,
-        isBye: !m && c === 0 && Boolean(roundData?.byes?.[s - (roundData?.wMatches?.length || 0)])
+        isBye: !m && Boolean(byeUid)
       });
     }
-    cols.push({
+    winnersCols.push({
       col: c,
-      title: roundData?.label || roundTitle(c, totalCols),
+      title: roundData?.label && !isDouble ? roundData.label : roundTitle(c, totalWinnersCols, isDouble ? 'Winners' : ''),
       matches
     });
   }
 
-  return { cols, totalCols, bracketSize, losersMatches };
+  // Losers columns (only in Double Elim):
+  // Standard double elim has roughly (totalWinnersCols * 2 - 2) or at least 2 columns leading up to Losers Final -> Grand Finals
+  const losersCols = [];
+  if (isDouble) {
+    const baseLoserSlots = Math.max(1, bracketSize / 4);
+    const totalLosersCols = Math.max(2, losersRounds.length, totalWinnersCols);
+    for (let c = 0; c < totalLosersCols; c++) {
+      const roundData = losersRounds[c];
+      const expectedSlots = Math.max(1, Math.ceil(baseLoserSlots / Math.pow(2, Math.floor(c / 1.25))));
+      const slotCount = Math.max(expectedSlots, roundData?.matches?.length ?? 0);
+      const matches = [];
+      for (let s = 0; s < slotCount; s++) {
+        const m = roundData?.matches?.[s] ?? null;
+        matches.push({
+          slotKey: `l-c${c}-s${s}`,
+          col: c,
+          slot: s,
+          match: m,
+          aName: m ? names.get(m.a) ?? 'Player' : null,
+          bName: m ? names.get(m.b) ?? 'Player' : null,
+          isBye: false
+        });
+      }
+      losersCols.push({
+        col: c,
+        title: roundTitle(c, totalLosersCols, 'Losers'),
+        matches
+      });
+    }
+  }
+
+  return { isDouble, winnersCols, losersCols, grandFinalMatch, bracketSize };
 }
 
-function BracketTreeCanvas({ tree, st, index, zoomTargetId, buildReveal }) {
-  const { cols, totalCols, losersMatches } = tree;
-  const colW = 280;
-  const colGap = 64;
-  const cardH = 86;
-  const baseRowGap = 24;
-  const firstColCount = cols[0]?.matches.length || 1;
-  const totalH = Math.max(360, firstColCount * (cardH + baseRowGap) + 40);
-  const totalW = totalCols * colW + (totalCols - 1) * colGap + 220;
+function MatchNodeCard({ item, pos, colW, cardH, index, isFocused, buildReveal, delayMs, accent = 'winners' }) {
+  const m = item.match;
+  const isLive = m && m.dealt !== null && !m.result;
+  const winner = m?.winner;
+  const isLosers = accent === 'losers';
+  const isGrand = accent === 'grand';
 
-  // Compute exact (x, y) center of every match node so SVG lines & camera zoom lock cleanly.
-  const nodePositions = useMemo(() => {
+  return (
+    <div
+      className={`absolute flex flex-col justify-between overflow-hidden rounded-2xl bg-ink-850/95 p-1.5 transition-all duration-500 ${
+        isFocused
+          ? 'z-30 scale-110 ring-4 ring-amber-400 shadow-[0_0_50px_rgba(251,191,36,0.65)]'
+          : isLive
+            ? isLosers
+              ? 'ring-2 ring-rose-500/80 shadow-[0_0_24px_rgba(244,63,94,0.3)]'
+              : 'ring-2 ring-blood-500/80 shadow-[0_0_24px_rgba(239,68,68,0.28)]'
+            : isGrand
+              ? 'ring-2 ring-amber-400/55 shadow-[0_0_30px_rgba(251,191,36,0.2)]'
+              : isLosers
+                ? 'ring-1 ring-rose-400/25'
+                : 'ring-1 ring-white/12'
+      } ${buildReveal ? 'animate-pop-in' : ''}`}
+      style={{
+        left: pos.x,
+        top: pos.y,
+        width: colW,
+        height: cardH,
+        animationDelay: buildReveal ? `${delayMs}ms` : undefined
+      }}
+    >
+      {m ? (
+        <>
+          {[
+            { uid: m.a, name: item.aName, deck: m.decks?.[m.a] },
+            { uid: m.b, name: item.bName, deck: m.decks?.[m.b] }
+          ].map((row, idx) => {
+            const won = winner === row.uid;
+            const lost = Boolean(winner && winner !== row.uid);
+            return (
+              <div
+                key={row.uid}
+                className={`flex items-center gap-2 rounded-xl px-2 py-0.5 ${
+                  idx === 0 ? 'border-b border-white/[0.06]' : ''
+                } ${won ? 'bg-amber-400/15 text-amber-200' : lost ? 'opacity-40' : 'text-white'}`}
+              >
+                {row.deck ? (
+                  <LeaderArt deck={row.deck} index={index} className="w-5 shrink-0 rounded" />
+                ) : (
+                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded bg-white/5 text-[9px] font-black text-zinc-500">
+                    {idx === 0 ? 'A' : 'B'}
+                  </span>
+                )}
+                <span className="min-w-0 flex-1 truncate text-xs font-black">{row.name}</span>
+                {won && <Trophy className="h-3 w-3 shrink-0 text-amber-300" />}
+                {!winner && m.table && idx === 0 && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase ${
+                      isLosers ? 'bg-rose-500/25 text-rose-200' : 'bg-blood-500/20 text-blood-300'
+                    }`}
+                  >
+                    T{m.table}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </>
+      ) : item.isBye ? (
+        <div className="flex h-full items-center justify-between px-3 text-xs font-black text-zinc-300">
+          <span className="truncate">{item.aName}</span>
+          <span className="rounded-md bg-white/5 px-2 py-0.5 text-[9px] uppercase tracking-wider text-zinc-500">
+            BYE
+          </span>
+        </div>
+      ) : (
+        <div className="flex h-full items-center justify-center text-[11px] font-bold uppercase tracking-widest text-zinc-600">
+          {isGrand ? 'Grand Finals' : isLosers ? 'Drops from Winners' : 'TBD'}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BracketTreeCanvas({ trees, st, names, index, zoomTargetId, buildReveal }) {
+  const { isDouble, winnersCols, losersCols, grandFinalMatch } = trees;
+  const containerRef = useRef(null);
+  const [fitScale, setFitScale] = useState(1);
+
+  const colW = isDouble ? 236 : 272;
+  const colGap = isDouble ? 50 : 62;
+  const cardH = isDouble ? 68 : 84;
+  const rowGap = isDouble ? 14 : 22;
+
+  const wFirstCount = winnersCols[0]?.matches.length || 1;
+  const wBandH = Math.max(isDouble ? 240 : 340, wFirstCount * (cardH + rowGap) + 20);
+  const sectionGap = isDouble ? 56 : 0;
+
+  const lMaxCount = isDouble ? Math.max(1, ...losersCols.map((c) => c.matches.length)) : 0;
+  const lBandH = isDouble ? Math.max(160, lMaxCount * (cardH + rowGap) + 20) : 0;
+
+  const mainCols = Math.max(winnersCols.length, losersCols.length);
+  const grandColX = mainCols * (colW + colGap);
+  const champX = isDouble ? grandColX + colW + colGap : mainCols * (colW + colGap);
+  const champW = 160;
+  const totalW = champX + champW + 16;
+  const headerH = 34;
+  const totalH = headerH + wBandH + (isDouble ? sectionGap + headerH + lBandH : 0) + 16;
+
+  // Auto-fit entire SVG bracket cleanly inside TV viewport
+  useEffect(() => {
+    const updateScale = () => {
+      const el = containerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const s = Math.min(1, (rect.width - 32) / totalW, (rect.height - 24) / totalH);
+      setFitScale(Math.max(0.45, s));
+    };
+    updateScale();
+    window.addEventListener('resize', updateScale);
+    return () => window.removeEventListener('resize', updateScale);
+  }, [totalW, totalH]);
+
+  // Compute exact node coordinates for Winners, Losers, and Grand Finals
+  const layout = useMemo(() => {
     const pos = new Map();
-    for (let c = 0; c < cols.length; c++) {
-      const count = cols[c].matches.length;
-      const bandH = totalH / count;
+    const wTop = headerH;
+    for (let c = 0; c < winnersCols.length; c++) {
+      const count = winnersCols[c].matches.length;
+      const step = wBandH / count;
       for (let s = 0; s < count; s++) {
         const x = c * (colW + colGap);
-        const y = bandH * s + bandH / 2 - cardH / 2;
-        pos.set(cols[c].matches[s].slotKey, { x, y, cx: x + colW / 2, cy: y + cardH / 2, item: cols[c].matches[s] });
+        const y = wTop + step * s + step / 2 - cardH / 2;
+        pos.set(winnersCols[c].matches[s].slotKey, { x, y, cx: x + colW / 2, cy: y + cardH / 2, item: winnersCols[c].matches[s] });
       }
     }
-    return pos;
-  }, [cols, totalH]);
 
-  // Camera transform: zoom into focused match node when zoomTargetId is set
-  let zoomStyle = { transform: 'translate3d(0px, 0px, 0px) scale(1)' };
+    const lTop = headerH + wBandH + sectionGap + headerH;
+    for (let c = 0; c < losersCols.length; c++) {
+      const count = losersCols[c].matches.length;
+      const step = lBandH / count;
+      for (let s = 0; s < count; s++) {
+        const x = c * (colW + colGap);
+        const y = lTop + step * s + step / 2 - cardH / 2;
+        pos.set(losersCols[c].matches[s].slotKey, { x, y, cx: x + colW / 2, cy: y + cardH / 2, item: losersCols[c].matches[s] });
+      }
+    }
+
+    let grandPos = null;
+    if (isDouble) {
+      const gy = (wTop + wBandH / 2 + lTop + lBandH / 2) / 2 - cardH / 2;
+      const grandItem = {
+        slotKey: 'grand-final',
+        match: grandFinalMatch,
+        aName: grandFinalMatch ? names.get(grandFinalMatch.a) ?? 'Winners Champ' : null,
+        bName: grandFinalMatch ? names.get(grandFinalMatch.b) ?? 'Losers Champ' : null,
+        isBye: false
+      };
+      grandPos = { x: grandColX, y: gy, cx: grandColX + colW / 2, cy: gy + cardH / 2, item: grandItem };
+      pos.set('grand-final', grandPos);
+    }
+
+    const champY = isDouble && grandPos ? grandPos.cy - 44 : wTop + wBandH / 2 - 44;
+    return { pos, wTop, lTop, grandPos, champY };
+  }, [winnersCols, losersCols, isDouble, grandFinalMatch, names, headerH, wBandH, lBandH, sectionGap, colW, colGap, cardH, grandColX]);
+
+  // Camera zoom transform: base fitScale normally, or smooth zoom straight into focused match node!
+  let cameraTransform = `scale(${fitScale})`;
   if (zoomTargetId) {
-    for (const p of nodePositions.values()) {
+    for (const p of layout.pos.values()) {
       if (p.item.match?.id === zoomTargetId) {
+        const zoomScale = Math.min(2.1, fitScale * 1.95);
         const dx = totalW / 2 - p.cx;
         const dy = totalH / 2 - p.cy;
-        zoomStyle = {
-          transform: `scale(1.85) translate3d(${dx * 0.55}px, ${dy * 0.55}px, 0px)`
-        };
+        cameraTransform = `scale(${zoomScale}) translate3d(${dx * 0.65}px, ${dy * 0.65}px, 0px)`;
         break;
       }
     }
   }
 
-  const championSlotX = totalCols * (colW + colGap) - 8;
-  const championSlotY = totalH / 2 - 46;
-
   return (
-    <div className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden px-6 py-4">
+    <div
+      ref={containerRef}
+      className="relative flex h-full w-full items-center justify-center overflow-hidden"
+    >
       <div
-        className="relative transition-transform duration-700 ease-in-out will-change-transform"
-        style={{
-          width: totalW,
-          height: totalH + 56,
-          maxWidth: '100%',
-          ...zoomStyle
-        }}
+        className="relative origin-center transition-transform duration-700 ease-in-out will-change-transform"
+        style={{ width: totalW, height: totalH, transform: cameraTransform }}
       >
-        {/* Round Column Headers */}
-        <div className="relative h-10 w-full">
-          {cols.map((col, c) => (
-            <div
-              key={col.col}
-              className="absolute top-0 flex items-center justify-center text-xs font-black uppercase tracking-[0.22em] text-zinc-400"
-              style={{ left: c * (colW + colGap), width: colW }}
-            >
-              {col.title}
-            </div>
-          ))}
+        {/* Winners Bracket Label & Column Headers */}
+        {isDouble && (
           <div
-            className="absolute top-0 flex items-center justify-center gap-1.5 text-xs font-black uppercase tracking-[0.22em] text-amber-300"
-            style={{ left: championSlotX, width: 170 }}
+            className="absolute left-0 flex items-center gap-1.5 text-[11px] font-black uppercase tracking-[0.22em] text-amber-300"
+            style={{ top: 0 }}
           >
-            <Trophy className="h-3.5 w-3.5" /> Champion
+            <Crown className="h-3.5 w-3.5" /> Winners Bracket
           </div>
-        </div>
-
-        {/* Bracket Canvas */}
-        <div className="relative" style={{ width: totalW, height: totalH }}>
-          {/* SVG Connecting Bracket Lines */}
-          <svg
-            width={totalW}
-            height={totalH}
-            className="pointer-events-none absolute inset-0 overflow-visible"
+        )}
+        {winnersCols.map((col, c) => (
+          <div
+            key={`wh-${col.col}`}
+            className="absolute flex items-center justify-center text-[11px] font-black uppercase tracking-[0.2em] text-zinc-400"
+            style={{ left: c * (colW + colGap), top: isDouble ? 16 : 6, width: colW }}
           >
-            {cols.map((col, c) => {
-              if (c >= cols.length - 1) return null;
+            {col.title}
+          </div>
+        ))}
+
+        {/* Losers Bracket Label & Column Headers */}
+        {isDouble && (
+          <>
+            <div
+              className="absolute left-0 flex items-center gap-1.5 text-[11px] font-black uppercase tracking-[0.22em] text-rose-400"
+              style={{ top: layout.lTop - headerH + 2 }}
+            >
+              <Flame className="h-3.5 w-3.5" /> Losers Bracket · Crawl Back to Grand Finals
+            </div>
+            {losersCols.map((col, c) => (
+              <div
+                key={`lh-${col.col}`}
+                className="absolute flex items-center justify-center text-[11px] font-black uppercase tracking-[0.2em] text-rose-300/80"
+                style={{ left: c * (colW + colGap), top: layout.lTop - 18, width: colW }}
+              >
+                {col.title}
+              </div>
+            ))}
+            <div
+              className="absolute flex items-center justify-center text-[11px] font-black uppercase tracking-[0.2em] text-amber-300"
+              style={{ left: grandColX, top: (layout.grandPos?.y ?? 0) - 22, width: colW }}
+            >
+              Grand Finals
+            </div>
+          </>
+        )}
+
+        {/* SVG Connecting Bracket Lines for Winners + Losers + Crawl-Out to Grand Finals */}
+        <svg width={totalW} height={totalH} className="pointer-events-none absolute inset-0 overflow-visible">
+          {/* Winners Bracket Lines */}
+          {winnersCols.map((col, c) => {
+            if (c >= winnersCols.length - 1) return null;
+            return col.matches.map((item, s) => {
+              const from = layout.pos.get(item.slotKey);
+              const nextSlot = Math.floor(s / 2);
+              const to = layout.pos.get(`w-c${c + 1}-s${nextSlot}`);
+              if (!from || !to) return null;
+              const x1 = from.x + colW;
+              const y1 = from.cy;
+              const x2 = to.x;
+              const y2 = to.cy;
+              const midX = x1 + colGap / 2;
+              const done = Boolean(item.match?.winner);
+              return (
+                <path
+                  key={`wl-${item.slotKey}`}
+                  d={`M ${x1} ${y1} H ${midX} V ${y2} H ${x2}`}
+                  fill="none"
+                  stroke={done ? 'rgba(251, 191, 36, 0.8)' : 'rgba(255, 255, 255, 0.18)'}
+                  strokeWidth={done ? 3 : 2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              );
+            });
+          })}
+
+          {/* Losers Bracket Lines */}
+          {isDouble &&
+            losersCols.map((col, c) => {
+              if (c >= losersCols.length - 1) return null;
+              const nextColLen = losersCols[c + 1].matches.length;
               return col.matches.map((item, s) => {
-                const from = nodePositions.get(item.slotKey);
-                const nextSlot = Math.floor(s / 2);
-                const to = nodePositions.get(`c${c + 1}-s${nextSlot}`);
+                const from = layout.pos.get(item.slotKey);
+                const nextSlot = Math.min(nextColLen - 1, Math.floor((s * nextColLen) / col.matches.length));
+                const to = layout.pos.get(`l-c${c + 1}-s${nextSlot}`);
                 if (!from || !to) return null;
                 const x1 = from.x + colW;
                 const y1 = from.cy;
@@ -153,152 +397,149 @@ function BracketTreeCanvas({ tree, st, index, zoomTargetId, buildReveal }) {
                 const done = Boolean(item.match?.winner);
                 return (
                   <path
-                    key={`line-${item.slotKey}`}
+                    key={`ll-${item.slotKey}`}
                     d={`M ${x1} ${y1} H ${midX} V ${y2} H ${x2}`}
                     fill="none"
-                    stroke={done ? 'rgba(251, 191, 36, 0.75)' : 'rgba(255, 255, 255, 0.16)'}
+                    stroke={done ? 'rgba(244, 63, 94, 0.85)' : 'rgba(244, 63, 94, 0.28)'}
                     strokeWidth={done ? 3 : 2}
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    className="transition-all duration-700"
                   />
                 );
               });
             })}
 
-            {/* Final line to Champion trophy */}
-            {(() => {
-              const lastCol = cols[cols.length - 1];
-              const finalNode = lastCol ? nodePositions.get(lastCol.matches[0]?.slotKey) : null;
+          {/* Final Connectors -> Grand Finals -> Champion */}
+          {isDouble && layout.grandPos ? (
+            <>
+              {(() => {
+                const wFinal = layout.pos.get(winnersCols[winnersCols.length - 1]?.matches[0]?.slotKey);
+                const lFinal = layout.pos.get(losersCols[losersCols.length - 1]?.matches[0]?.slotKey);
+                const gf = layout.grandPos;
+                const midX = gf.x - colGap / 2;
+                return (
+                  <>
+                    {wFinal && (
+                      <path
+                        d={`M ${wFinal.x + colW} ${wFinal.cy} H ${midX} V ${gf.cy - 12} H ${gf.x}`}
+                        fill="none"
+                        stroke="rgba(251, 191, 36, 0.75)"
+                        strokeWidth={3}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    )}
+                    {lFinal && (
+                      <path
+                        d={`M ${lFinal.x + colW} ${lFinal.cy} H ${midX} V ${gf.cy + 12} H ${gf.x}`}
+                        fill="none"
+                        stroke="rgba(244, 63, 94, 0.85)"
+                        strokeWidth={3}
+                        strokeDasharray={lFinal.item.match?.winner ? undefined : '6 5'}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    )}
+                    <path
+                      d={`M ${gf.x + colW} ${gf.cy} H ${champX}`}
+                      fill="none"
+                      stroke={st.champion ? 'rgba(251, 191, 36, 0.95)' : 'rgba(251, 191, 36, 0.4)'}
+                      strokeWidth={3}
+                      strokeDasharray={st.champion ? undefined : '6 6'}
+                    />
+                  </>
+                );
+              })()}
+            </>
+          ) : (
+            (() => {
+              const lastCol = winnersCols[winnersCols.length - 1];
+              const finalNode = lastCol ? layout.pos.get(lastCol.matches[0]?.slotKey) : null;
               if (!finalNode) return null;
-              const x1 = finalNode.x + colW;
-              const y1 = finalNode.cy;
-              const x2 = championSlotX;
               return (
                 <path
-                  d={`M ${x1} ${y1} H ${x2}`}
+                  d={`M ${finalNode.x + colW} ${finalNode.cy} H ${champX}`}
                   fill="none"
-                  stroke={st.champion ? 'rgba(251, 191, 36, 0.95)' : 'rgba(251, 191, 36, 0.35)'}
+                  stroke={st.champion ? 'rgba(251, 191, 36, 0.95)' : 'rgba(251, 191, 36, 0.4)'}
                   strokeWidth={3}
                   strokeDasharray={st.champion ? undefined : '6 6'}
                 />
               );
-            })()}
-          </svg>
+            })()
+          )}
+        </svg>
 
-          {/* Match Cards */}
-          {cols.map((col, c) =>
+        {/* Winners Match Nodes */}
+        {winnersCols.map((col, c) =>
+          col.matches.map((item, s) => {
+            const p = layout.pos.get(item.slotKey);
+            if (!p) return null;
+            return (
+              <MatchNodeCard
+                key={item.slotKey}
+                item={item}
+                pos={p}
+                colW={colW}
+                cardH={cardH}
+                index={index}
+                isFocused={Boolean(zoomTargetId && item.match?.id === zoomTargetId)}
+                buildReveal={buildReveal}
+                delayMs={c * 130 + s * 65}
+                accent="winners"
+              />
+            );
+          })
+        )}
+
+        {/* Losers Match Nodes */}
+        {isDouble &&
+          losersCols.map((col, c) =>
             col.matches.map((item, s) => {
-              const p = nodePositions.get(item.slotKey);
+              const p = layout.pos.get(item.slotKey);
               if (!p) return null;
-              const m = item.match;
-              const isFocused = Boolean(zoomTargetId && m?.id === zoomTargetId);
-              const isLive = m && m.dealt !== null && !m.result;
-              const winner = m?.winner;
-
               return (
-                <div
+                <MatchNodeCard
                   key={item.slotKey}
-                  className={`absolute flex flex-col justify-between overflow-hidden rounded-2xl bg-ink-850/95 p-2 transition-all duration-500 ${
-                    isFocused
-                      ? 'z-20 scale-105 ring-2 ring-amber-400 shadow-[0_0_40px_rgba(251,191,36,0.55)]'
-                      : isLive
-                        ? 'ring-2 ring-blood-500/75 shadow-[0_0_24px_rgba(239,68,68,0.28)]'
-                        : 'ring-1 ring-white/12'
-                  } ${buildReveal ? 'animate-pop-in' : ''}`}
-                  style={{
-                    left: p.x,
-                    top: p.y,
-                    width: colW,
-                    height: cardH,
-                    animationDelay: buildReveal ? `${c * 140 + s * 75}ms` : undefined
-                  }}
-                >
-                  {m ? (
-                    <>
-                      {[
-                        { uid: m.a, name: item.aName, deck: m.decks?.[m.a] },
-                        { uid: m.b, name: item.bName, deck: m.decks?.[m.b] }
-                      ].map((row, idx) => {
-                        const won = winner === row.uid;
-                        const lost = Boolean(winner && winner !== row.uid);
-                        return (
-                          <div
-                            key={row.uid}
-                            className={`flex items-center gap-2 rounded-xl px-2 py-1 ${
-                              idx === 0 ? 'border-b border-white/[0.06]' : ''
-                            } ${won ? 'bg-amber-400/15 text-amber-200' : lost ? 'opacity-45' : 'text-white'}`}
-                          >
-                            {row.deck ? (
-                              <LeaderArt deck={row.deck} index={index} className="w-6 shrink-0 rounded" />
-                            ) : (
-                              <span className="grid h-6 w-6 shrink-0 place-items-center rounded bg-white/5 text-[10px] font-black text-zinc-500">
-                                {idx === 0 ? 'A' : 'B'}
-                              </span>
-                            )}
-                            <span className="min-w-0 flex-1 truncate text-xs font-black">{row.name}</span>
-                            {won && <Trophy className="h-3.5 w-3.5 shrink-0 text-amber-300" />}
-                            {!winner && m.table && idx === 0 && (
-                              <span className="rounded bg-blood-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase text-blood-300">
-                                T{m.table}
-                              </span>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </>
-                  ) : item.isBye ? (
-                    <div className="flex h-full items-center justify-between px-3 text-xs font-black text-zinc-300">
-                      <span className="truncate">{item.aName}</span>
-                      <span className="rounded-md bg-white/5 px-2 py-0.5 text-[10px] uppercase tracking-wider text-zinc-500">
-                        BYE
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="flex h-full items-center justify-center text-xs font-bold uppercase tracking-widest text-zinc-600">
-                      TBD
-                    </div>
-                  )}
-                </div>
+                  item={item}
+                  pos={p}
+                  colW={colW}
+                  cardH={cardH}
+                  index={index}
+                  isFocused={Boolean(zoomTargetId && item.match?.id === zoomTargetId)}
+                  buildReveal={buildReveal}
+                  delayMs={240 + c * 130 + s * 65}
+                  accent="losers"
+                />
               );
             })
           )}
 
-          {/* Championship Trophy Node */}
-          <div
-            className="absolute flex flex-col items-center justify-center rounded-2xl bg-gradient-to-br from-amber-500/20 via-ink-850 to-ink-900 p-3 text-center ring-2 ring-amber-400/50 shadow-[0_0_35px_rgba(251,191,36,0.2)]"
-            style={{ left: championSlotX, top: championSlotY, width: 170, height: 92 }}
-          >
-            <Trophy className="h-7 w-7 text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.7)]" />
-            <p className="mt-1 w-full truncate text-xs font-black uppercase tracking-wider text-amber-200">
-              {st.champion ? st.rosterMap?.get(st.champion) || 'Champion' : 'Champion'}
-            </p>
-          </div>
+        {/* Grand Finals Node (Double Elim) */}
+        {isDouble && layout.grandPos && (
+          <MatchNodeCard
+            item={layout.grandPos.item}
+            pos={layout.grandPos}
+            colW={colW}
+            cardH={cardH}
+            index={index}
+            isFocused={Boolean(zoomTargetId && layout.grandPos.item.match?.id === zoomTargetId)}
+            buildReveal={buildReveal}
+            delayMs={500}
+            accent="grand"
+          />
+        )}
+
+        {/* Championship Trophy Node */}
+        <div
+          className="absolute flex flex-col items-center justify-center rounded-2xl bg-gradient-to-br from-amber-500/25 via-ink-850 to-ink-900 p-3 text-center ring-2 ring-amber-400/55 shadow-[0_0_35px_rgba(251,191,36,0.25)]"
+          style={{ left: champX, top: layout.champY, width: champW, height: 88 }}
+        >
+          <Trophy className="h-7 w-7 text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.75)]" />
+          <p className="mt-1 w-full truncate text-xs font-black uppercase tracking-wider text-amber-200">
+            {st.champion ? names.get(st.champion) || 'Champion' : 'Champion'}
+          </p>
         </div>
       </div>
-
-      {/* Double Elim Losers Bracket Strip (when active) */}
-      {losersMatches.length > 0 && (
-        <div className="mt-3 flex max-w-full items-center gap-2 overflow-x-auto rounded-2xl bg-ink-850/80 px-4 py-2 ring-1 ring-white/10">
-          <span className="shrink-0 text-[10px] font-black uppercase tracking-[0.2em] text-blood-400">
-            Losers Bracket
-          </span>
-          {losersMatches.map((m) => (
-            <div
-              key={m.id}
-              className="flex shrink-0 items-center gap-1.5 rounded-xl bg-ink-900 px-3 py-1 text-xs font-bold ring-1 ring-white/10"
-            >
-              <span className={m.winner === m.a ? 'text-amber-300' : m.winner ? 'text-zinc-500' : 'text-white'}>
-                {st.rosterMap?.get(m.a)}
-              </span>
-              <span className="text-[10px] text-zinc-500">vs</span>
-              <span className={m.winner === m.b ? 'text-amber-300' : m.winner ? 'text-zinc-500' : 'text-white'}>
-                {st.rosterMap?.get(m.b)}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
     </div>
   );
 }
@@ -331,14 +572,18 @@ function ActiveTablesGrid({ liveMatches, names, index, title }) {
           const deckB = m.decks?.[m.b];
           const cardA = deckA ? index.byId.get(deckA.leader) : null;
           const cardB = deckB ? index.byId.get(deckB.leader) : null;
+          const isLosers = m.bracket === 'Losers';
           return (
             <div
               key={m.id}
-              className="relative overflow-hidden rounded-3xl bg-ink-850 ring-1 ring-white/15 shadow-2xl animate-pop-in"
+              className={`relative overflow-hidden rounded-3xl bg-ink-850 shadow-2xl animate-pop-in ${
+                isLosers ? 'ring-2 ring-rose-500/45' : 'ring-1 ring-white/15'
+              }`}
             >
               <div className="flex items-center justify-between border-b border-white/10 bg-black/45 px-5 py-2.5">
-                <span className="text-sm font-black uppercase tracking-[0.2em] text-amber-300">
-                  {m.table ? `Table ${m.table}` : m.bracket || 'Match'}
+                <span className={`text-sm font-black uppercase tracking-[0.2em] ${isLosers ? 'text-rose-300' : 'text-amber-300'}`}>
+                  {m.table ? `Table ${m.table}` : 'Match'}
+                  {m.bracket ? ` · ${m.bracket}` : ''}
                 </span>
                 <span className="text-xs font-bold uppercase tracking-wider text-zinc-400">
                   {m.report ? 'Result reported · confirming…' : `Round ${m.round}`}
@@ -346,49 +591,32 @@ function ActiveTablesGrid({ liveMatches, names, index, title }) {
               </div>
 
               <div className="relative grid grid-cols-2">
-                {/* Side A */}
-                <div
-                  className="relative flex flex-col items-center gap-3 p-5 text-center"
-                  style={leaderGradient(cardA)}
-                >
-                  <div className="pointer-events-none absolute inset-0 bg-black/45" />
-                  <div className="relative z-10 flex flex-col items-center gap-2.5">
-                    <LeaderArt
-                      deck={deckA}
-                      index={index}
-                      className="w-28 sm:w-32 lg:w-36 rounded-2xl border-2 border-white/30 shadow-xl"
-                    />
-                    <p className="max-w-[14rem] truncate text-xl font-black text-white drop-shadow">
-                      {names.get(m.a)}
-                    </p>
-                    <p className="max-w-[14rem] truncate rounded-full bg-black/65 px-3 py-0.5 text-xs font-bold text-zinc-200 ring-1 ring-white/15">
-                      {deckA?.name ?? 'Deck'}
-                    </p>
+                {[
+                  { uid: m.a, deck: deckA, card: cardA },
+                  { uid: m.b, deck: deckB, card: cardB }
+                ].map((side) => (
+                  <div
+                    key={side.uid}
+                    className="relative flex flex-col items-center gap-3 p-5 text-center"
+                    style={leaderGradient(side.card)}
+                  >
+                    <div className="pointer-events-none absolute inset-0 bg-black/45" />
+                    <div className="relative z-10 flex flex-col items-center gap-2.5">
+                      <LeaderArt
+                        deck={side.deck}
+                        index={index}
+                        className="w-28 sm:w-32 lg:w-36 rounded-2xl border-2 border-white/30 shadow-xl"
+                      />
+                      <p className="max-w-[14rem] truncate text-xl font-black text-white drop-shadow">
+                        {names.get(side.uid)}
+                      </p>
+                      <p className="max-w-[14rem] truncate rounded-full bg-black/65 px-3 py-0.5 text-xs font-bold text-zinc-200 ring-1 ring-white/15">
+                        {side.deck?.name ?? 'Deck'}
+                      </p>
+                    </div>
                   </div>
-                </div>
+                ))}
 
-                {/* Side B */}
-                <div
-                  className="relative flex flex-col items-center gap-3 p-5 text-center"
-                  style={leaderGradient(cardB)}
-                >
-                  <div className="pointer-events-none absolute inset-0 bg-black/45" />
-                  <div className="relative z-10 flex flex-col items-center gap-2.5">
-                    <LeaderArt
-                      deck={deckB}
-                      index={index}
-                      className="w-28 sm:w-32 lg:w-36 rounded-2xl border-2 border-white/30 shadow-xl"
-                    />
-                    <p className="max-w-[14rem] truncate text-xl font-black text-white drop-shadow">
-                      {names.get(m.b)}
-                    </p>
-                    <p className="max-w-[14rem] truncate rounded-full bg-black/65 px-3 py-0.5 text-xs font-bold text-zinc-200 ring-1 ring-white/15">
-                      {deckB?.name ?? 'Deck'}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Center VS badge */}
                 <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center">
                   <span className="-rotate-12 rounded-2xl bg-black/85 px-3 py-1 text-2xl font-black italic text-white ring-2 ring-white/25 shadow-xl">
                     <span className="text-blood-500">V</span>S
@@ -405,16 +633,15 @@ function ActiveTablesGrid({ liveMatches, names, index, title }) {
 
 export default function TvBracketView({ game, st, names, index, allDecks, command }) {
   const isPool = game.settings?.decks === 'pool';
-  const stWithNames = useMemo(() => ({ ...st, rosterMap: names }), [st, names]);
-  const tree = useMemo(() => buildBracketTree(game, st, names), [game, st, names]);
+  const trees = useMemo(() => buildBracketTrees(game, st, names), [game, st, names]);
 
   // Choreography state:
-  // 'build' -> 'zoom' -> 'spotlight' -> 'zoomout' -> (next match or 'tables' / 'bracket')
+  // 'build' -> 'zoom' -> 'spotlight' -> 'zoomout' -> (next match or 'tables')
   const [phase, setPhase] = useState('build');
-  const [queue, setQueue] = useState([]);
+  const [queue, setQueue] = useState(() => st.live.map((m) => m.id));
   const [activeMatchId, setActiveMatchId] = useState(null);
   const [showBracketView, setShowBracketView] = useState(false);
-  const seenRevealedRef = useRef(new Set());
+  const seenRevealedRef = useRef(new Set(st.live.map((m) => m.id)));
   const lastCmdTsRef = useRef(0);
 
   // Enqueue any newly dealt live matches for the zoom-in reveal sequence
@@ -423,7 +650,10 @@ export default function TvBracketView({ game, st, names, index, allDecks, comman
     const fresh = st.live.filter((m) => !seenRevealedRef.current.has(m.id));
     if (fresh.length === 0) return;
     fresh.forEach((m) => seenRevealedRef.current.add(m.id));
-    setQueue((prev) => [...prev, ...fresh.map((m) => m.id)]);
+    const t = setTimeout(() => {
+      setQueue((prev) => [...prev, ...fresh.map((m) => m.id)]);
+    }, 0);
+    return () => clearTimeout(t);
   }, [liveIdsKey, st.live]);
 
   // Host remote commands: 'next' (skip current step) / 'replay' (re-run bracket intro)
@@ -432,7 +662,14 @@ export default function TvBracketView({ game, st, names, index, allDecks, comman
     lastCmdTsRef.current = command.ts;
     const t = setTimeout(() => {
       if (command.cmd === 'next') {
-        if (phase === 'spotlight' || phase === 'zoom') {
+        if (phase === 'build') {
+          if (queue.length > 0) {
+            setActiveMatchId(queue[0]);
+            setPhase('zoom');
+          } else {
+            setPhase('tables');
+          }
+        } else if (phase === 'spotlight' || phase === 'zoom') {
           setPhase('zoomout');
         } else {
           setShowBracketView((v) => !v);
@@ -447,7 +684,7 @@ export default function TvBracketView({ game, st, names, index, allDecks, comman
       }
     }, 0);
     return () => clearTimeout(t);
-  }, [command, phase, st.live]);
+  }, [command, phase, queue, st.live]);
 
   // Choreography state machine
   useEffect(() => {
@@ -501,7 +738,6 @@ export default function TvBracketView({ game, st, names, index, allDecks, comman
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden">
-      {/* Subtle view toggle pill when settled */}
       {phase === 'tables' && st.live.length > 0 && (
         <div className="absolute right-6 top-4 z-30 flex items-center gap-2">
           <button
@@ -524,8 +760,9 @@ export default function TvBracketView({ game, st, names, index, allDecks, comman
         />
       ) : (
         <BracketTreeCanvas
-          tree={tree}
-          st={stWithNames}
+          trees={trees}
+          st={st}
+          names={names}
           index={index}
           zoomTargetId={phase === 'zoom' || phase === 'spotlight' ? activeMatchId : null}
           buildReveal={phase === 'build'}
@@ -539,10 +776,14 @@ export default function TvBracketView({ game, st, names, index, allDecks, comman
           names={names}
           index={index}
           allDecks={allDecks}
-          label={spotlightMatch.table ? `Table ${spotlightMatch.table}` : spotlightMatch.bracket || `Round ${spotlightMatch.round}`}
+          label={
+            spotlightMatch.table
+              ? `Table ${spotlightMatch.table}${spotlightMatch.bracket ? ` · ${spotlightMatch.bracket}` : ''}`
+              : spotlightMatch.bracket || `Round ${spotlightMatch.round}`
+          }
           subtitle={isPool ? 'Deck Pool Leader Roll' : 'Locked-In Leaders'}
           spin={isPool}
-          autoAdvanceMs={3000}
+          autoAdvanceMs={2800}
           onDone={handleSpotlightDone}
         />
       )}

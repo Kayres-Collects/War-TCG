@@ -32,11 +32,11 @@ function pickDemoLeaders(cards = []) {
   return picked;
 }
 
-export function createDemoState({ mode = 'bracket', decksMode = 'pool', stage = 'running', cards = [] }) {
+export function createDemoState({ mode = 'bracket', decksMode = 'pool', doubleElim = false, stage = 'running', cards = [] }) {
   const leaders = pickDemoLeaders(cards);
   const playerCount = mode === 'movie' ? 2 : mode === 'life' ? 4 : mode === 'koth' ? 6 : 8;
   const code = 'DEMO88';
-  const seed = `demo-${mode}-${decksMode}`;
+  const seed = `demo-${mode}-${decksMode}-${doubleElim ? 'de' : 'se'}`;
 
   const players = DEMO_NAMES.slice(0, playerCount).map((name, i) => {
     const decksPerPlayer = mode === 'life' ? 3 : 2;
@@ -68,7 +68,7 @@ export function createDemoState({ mode = 'bracket', decksMode = 'pool', stage = 
     tables: mode === 'koth' || mode === 'movie' ? 1 : Math.max(1, Math.floor(playerCount / 2)),
     bestOf: 1,
     swissRounds: 3,
-    doubleElim: false,
+    doubleElim: mode === 'bracket' ? doubleElim : false,
     leaderElim: false,
     kothTarget: 3,
     longDraft: true,
@@ -135,15 +135,24 @@ export function createDemoState({ mode = 'bracket', decksMode = 'pool', stage = 
   if (mode === 'life') {
     game.lives = dealLives(roster, game.pool, seed).lives;
   }
+
+  // Create initial pairings AND deal the first wave of tables so live zoom-in & spin animations play!
   game.events = initialEvents(game);
+  if (mode === 'bracket' || mode === 'swiss') {
+    const dealEv = planEvents(game, deriveGame(game), 'deal');
+    if (dealEv.length) game.events = [...game.events, ...dealEv];
+  } else if (mode === 'koth') {
+    // KOTH initialEvents is empty until host starts Match 1; planEvents('round') creates [round, deal].
+    const kothEv = planEvents(game, deriveGame(game), 'round');
+    if (kothEv.length) game.events = [...game.events, ...kothEv];
+  }
 
   const results = {};
   const actions = [];
 
   if (stage === 'champion') {
-    // Finish enough rounds/matches to crown a champion
     let guard = 0;
-    while (guard++ < 15) {
+    while (guard++ < 25) {
       const st = deriveGame(game, results, actions);
       if (st.finished) break;
       if (st.live.length > 0) {
@@ -160,6 +169,11 @@ export function createDemoState({ mode = 'bracket', decksMode = 'pool', stage = 
           };
         }
       } else {
+        const dealEv = planEvents(game, st, 'deal');
+        if (dealEv.length) {
+          game.events = [...game.events, ...dealEv];
+          continue;
+        }
         const nextEv = planEvents(game, st, 'round');
         if (!nextEv.length) break;
         game.events = [...game.events, ...nextEv];
@@ -206,9 +220,17 @@ export function advanceDemoRound(payload, { upset = false } = {}) {
 
   const after = deriveGame(game, results, actions);
   if (!after.finished) {
-    const nextKind = after.live.length === 0 ? 'round' : 'seat';
-    const nextEv = planEvents(game, after, nextKind);
-    if (nextEv.length) {
+    // First try dealing any waiting matches in the current round; otherwise generate the next round & deal it.
+    let nextEv = planEvents(game, after, 'deal');
+    if (!nextEv.length) {
+      nextEv = planEvents(game, after, 'round');
+      if (nextEv.length) {
+        game.events = [...game.events, ...nextEv];
+        const afterRound = deriveGame(game, results, actions);
+        const dealEv = planEvents(game, afterRound, 'deal');
+        if (dealEv.length) game.events = [...game.events, ...dealEv];
+      }
+    } else {
       game.events = [...game.events, ...nextEv];
     }
   } else {

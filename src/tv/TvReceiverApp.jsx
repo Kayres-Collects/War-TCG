@@ -187,6 +187,7 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
 
   const [demoMode, setDemoMode] = useState('bracket');
   const [demoDecks, setDemoDecks] = useState('pool');
+  const [demoDoubleElim, setDemoDoubleElim] = useState(false);
   const [demoStage, setDemoStage] = useState('running');
   const [demoSeedNonce, setDemoSeedNonce] = useState(0);
   const [demoOverride, setDemoOverride] = useState(null);
@@ -210,8 +211,8 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
 
   const demoBasePayload = useMemo(() => {
     if (!isDemo || cards.length === 0) return null;
-    return createDemoState({ mode: demoMode, decksMode: demoDecks, stage: demoStage, cards });
-  }, [isDemo, demoMode, demoDecks, demoStage, cards]);
+    return createDemoState({ mode: demoMode, decksMode: demoDecks, doubleElim: demoDoubleElim, stage: demoStage, cards });
+  }, [isDemo, demoMode, demoDecks, demoDoubleElim, demoStage, cards]);
 
   const payload = isDemo ? demoOverride || demoBasePayload : livePayload;
 
@@ -233,10 +234,11 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
 
   const allDecks = useMemo(() => (st ? [...st.deckMap.values()] : []), [st]);
 
-  const switchDemo = (nextMode, nextDecks = demoDecks, nextStage = demoStage) => {
+  const switchDemo = (nextMode, nextDecks = demoDecks, nextStage = demoStage, nextDouble = demoDoubleElim) => {
     setDemoOverride(null);
     setDemoMode(nextMode);
     setDemoDecks(nextDecks);
+    setDemoDoubleElim(nextDouble);
     setDemoStage(nextStage);
     setDemoSeedNonce((n) => n + 1);
   };
@@ -247,7 +249,7 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
 
   const mode = game.settings?.mode;
   const info = modeInfo(mode);
-  const stageKey = isDemo ? `${demoMode}-${demoDecks}-${demoStage}-${demoSeedNonce}` : `${code}-${mode}`;
+  const stageKey = isDemo ? `${demoMode}-${demoDecks}-${demoDoubleElim ? 'de' : 'se'}-${demoStage}-${demoSeedNonce}` : `${code}-${mode}`;
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-ink-950 text-white select-none">
@@ -317,6 +319,20 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
                 {m.label}
               </button>
             ))}
+
+            {demoMode === 'bracket' && (
+              <button
+                type="button"
+                onClick={() => switchDemo('bracket', demoDecks, 'running', !demoDoubleElim)}
+                className={`rounded-lg px-2.5 py-1.5 text-[11px] font-black ring-1 transition ${
+                  demoDoubleElim
+                    ? 'bg-rose-500/25 text-rose-200 ring-rose-400/45 hover:bg-rose-500/35'
+                    : 'bg-ink-850 text-zinc-300 ring-white/10 hover:bg-ink-800 hover:text-white'
+                }`}
+              >
+                {demoDoubleElim ? 'Double Elim (Winners + Losers)' : 'Single Elim'}
+              </button>
+            )}
 
             {demoMode !== 'life' && (
               <button

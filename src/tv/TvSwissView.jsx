@@ -23,9 +23,9 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
 
   // Choreography: 'slide-in' -> 'zoom' -> 'spotlight' -> 'zoomout' -> next table -> 'live'
   const [phase, setPhase] = useState('slide-in');
-  const [queue, setQueue] = useState([]);
+  const [queue, setQueue] = useState(() => liveMatches.map((m) => m.id));
   const [activeMatchId, setActiveMatchId] = useState(null);
-  const seenRevealedRef = useRef(new Set());
+  const seenRevealedRef = useRef(new Set(liveMatches.map((m) => m.id)));
   const lastCmdTsRef = useRef(0);
 
   const liveIdsKey = liveMatches.map((m) => m.id).join(',');
@@ -33,7 +33,10 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
     const fresh = liveMatches.filter((m) => !seenRevealedRef.current.has(m.id));
     if (fresh.length === 0) return;
     fresh.forEach((m) => seenRevealedRef.current.add(m.id));
-    setQueue((prev) => [...prev, ...fresh.map((m) => m.id)]);
+    const t = setTimeout(() => {
+      setQueue((prev) => [...prev, ...fresh.map((m) => m.id)]);
+    }, 0);
+    return () => clearTimeout(t);
   }, [liveIdsKey, liveMatches]);
 
   // Host remote commands: 'next' advances to next table; 'replay' replays current round intro
