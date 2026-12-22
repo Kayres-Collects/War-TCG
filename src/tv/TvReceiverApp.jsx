@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Cast, CheckCircle2, Crown, Radio, Trophy, Users } from 'lucide-react';
+import { Cast, CheckCircle2, Crown, FlaskConical, Play, Radio, RotateCcw, SkipForward, Trophy, Users } from 'lucide-react';
 import { useCardDb } from '../hooks/useCardDb';
 import { buildCardIndex, leaderDisplay } from '../lib/inventory';
 import { deriveGame, describeSettings, modeInfo } from '../lib/play';
@@ -14,6 +14,7 @@ import TvSwissView from './TvSwissView';
 import TvKothView from './TvKothView';
 import TvLifeView from './TvLifeView';
 import TvMovieView from './TvMovieView';
+import { advanceDemoRound, confirmNextDemoSwissTable, createDemoState } from './tvDemoData';
 
 function TvStandby({ status, code, isCast }) {
   return (
@@ -169,24 +170,50 @@ function TvChampion({ st, names, mode }) {
   );
 }
 
+const DEMO_MODES = [
+  { id: 'bracket', label: 'Bracket (8p)' },
+  { id: 'swiss', label: 'Swiss (8p)' },
+  { id: 'koth', label: 'King of Hill (6p)' },
+  { id: 'life', label: 'Life Mode (4p)' },
+  { id: 'movie', label: 'Movie Night (2p)' }
+];
+
+const IS_TEST_BUILD = import.meta.env.MODE !== 'production';
+
 export default function TvReceiverApp({ code: initialCode, isCast = false }) {
+  const isDemo = IS_TEST_BUILD && !isCast && initialCode === 'DEMO';
   const { cards } = useCardDb();
   const index = useMemo(() => buildCardIndex(cards), [cards]);
-  const [payload, setPayload] = useState(null);
+
+  const [demoMode, setDemoMode] = useState('bracket');
+  const [demoDecks, setDemoDecks] = useState('pool');
+  const [demoStage, setDemoStage] = useState('running');
+  const [demoSeedNonce, setDemoSeedNonce] = useState(0);
+  const [demoOverride, setDemoOverride] = useState(null);
+
+  const [livePayload, setLivePayload] = useState(null);
   const [command, setCommand] = useState(null);
   const [status, setStatus] = useState(isCast ? 'Initializing Google Cast…' : 'Connecting to host…');
 
   useEffect(() => installGameSfx(), []);
 
   useEffect(() => {
+    if (isDemo) return;
     return connectTvReceiver({
       code: initialCode,
       isCast,
-      onState: (data) => setPayload(data),
+      onState: (data) => setLivePayload(data),
       onCommand: (cmd) => setCommand(cmd),
       onStatus: (msg) => setStatus(msg)
     });
-  }, [initialCode, isCast]);
+  }, [initialCode, isCast, isDemo]);
+
+  const demoBasePayload = useMemo(() => {
+    if (!isDemo || cards.length === 0) return null;
+    return createDemoState({ mode: demoMode, decksMode: demoDecks, stage: demoStage, cards });
+  }, [isDemo, demoMode, demoDecks, demoStage, cards]);
+
+  const payload = isDemo ? demoOverride || demoBasePayload : livePayload;
 
   const game = payload?.game ?? null;
   const code = payload?.code || initialCode || '';
@@ -206,12 +233,21 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
 
   const allDecks = useMemo(() => (st ? [...st.deckMap.values()] : []), [st]);
 
+  const switchDemo = (nextMode, nextDecks = demoDecks, nextStage = demoStage) => {
+    setDemoOverride(null);
+    setDemoMode(nextMode);
+    setDemoDecks(nextDecks);
+    setDemoStage(nextStage);
+    setDemoSeedNonce((n) => n + 1);
+  };
+
   if (!game) {
-    return <TvStandby status={status} code={code} isCast={isCast} />;
+    return <TvStandby status={isDemo ? 'Loading card database for simulator…' : status} code={code} isCast={isCast} />;
   }
 
   const mode = game.settings?.mode;
   const info = modeInfo(mode);
+  const stageKey = isDemo ? `${demoMode}-${demoDecks}-${demoStage}-${demoSeedNonce}` : `${code}-${mode}`;
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-ink-950 text-white select-none">
@@ -225,6 +261,11 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
           <span className="inline-flex items-center gap-1.5 text-xs font-black uppercase tracking-wider text-zinc-300">
             {info.emoji} {info.label}
           </span>
+          {isDemo && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-fuchsia-500/20 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-fuchsia-200 ring-1 ring-fuchsia-400/40">
+              <FlaskConical className="h-3 w-3" /> Simulator
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-4">
           <span className="rounded-lg bg-ink-850 px-3 py-1 font-mono text-xs font-black tracking-[0.2em] text-amber-300 ring-1 ring-white/10">
@@ -232,7 +273,7 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
           </span>
           <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-300">
             <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-            LIVE
+            {isDemo ? 'DEMO' : 'LIVE'}
           </span>
         </div>
       </header>
@@ -242,21 +283,112 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
         {game.status === 'lobby' ? (
           <TvLobby code={code} game={game} players={players} index={index} />
         ) : st?.finished ? (
-          <TvChampion st={st} names={names} mode={mode} />
+          <TvChampion key={stageKey} st={st} names={names} mode={mode} />
         ) : mode === 'bracket' ? (
-          <TvBracketView game={game} st={st} names={names} index={index} allDecks={allDecks} command={command} />
+          <TvBracketView key={stageKey} game={game} st={st} names={names} index={index} allDecks={allDecks} command={command} />
         ) : mode === 'swiss' ? (
-          <TvSwissView game={game} st={st} actions={actions} names={names} index={index} allDecks={allDecks} command={command} />
+          <TvSwissView key={stageKey} game={game} st={st} actions={actions} names={names} index={index} allDecks={allDecks} command={command} />
         ) : mode === 'koth' ? (
-          <TvKothView game={game} st={st} names={names} index={index} allDecks={allDecks} command={command} />
+          <TvKothView key={stageKey} game={game} st={st} names={names} index={index} allDecks={allDecks} command={command} />
         ) : mode === 'life' ? (
-          <TvLifeView game={game} st={st} names={names} index={index} allDecks={allDecks} command={command} />
+          <TvLifeView key={stageKey} game={game} st={st} names={names} index={index} allDecks={allDecks} command={command} />
         ) : mode === 'movie' ? (
-          <TvMovieView st={st} names={names} index={index} />
+          <TvMovieView key={stageKey} st={st} names={names} index={index} />
         ) : (
           <TvStandby status="This mode does not use TV Broadcast." code={code} isCast={isCast} />
         )}
       </main>
+
+      {/* Interactive Simulator Dock (ONLY visible on ?tv=DEMO) */}
+      {isDemo && (
+        <footer className="relative z-50 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 bg-black/90 px-4 py-2.5 backdrop-blur">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {DEMO_MODES.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => switchDemo(m.id, demoDecks, 'running')}
+                className={`rounded-lg px-2.5 py-1.5 text-[11px] font-black transition ${
+                  demoMode === m.id
+                    ? 'bg-blood-500 text-white shadow-sm'
+                    : 'bg-ink-850 text-zinc-300 ring-1 ring-white/10 hover:bg-ink-800 hover:text-white'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+
+            {demoMode !== 'life' && (
+              <button
+                type="button"
+                onClick={() => switchDemo(demoMode, demoDecks === 'pool' ? 'own' : 'pool', 'running')}
+                className="rounded-lg bg-sky-500/20 px-2.5 py-1.5 text-[11px] font-black text-sky-200 ring-1 ring-sky-400/35 hover:bg-sky-500/30"
+              >
+                {demoDecks === 'pool' ? 'Deck Pool (Spin)' : 'Own Decks (BYOD)'}
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => switchDemo(demoMode, demoDecks, demoStage === 'lobby' ? 'running' : 'lobby')}
+              className="inline-flex items-center gap-1 rounded-lg bg-ink-850 px-2.5 py-1.5 text-[11px] font-black text-zinc-200 ring-1 ring-white/10 hover:bg-ink-800"
+            >
+              <Play className="h-3 w-3 text-emerald-400" />
+              {demoStage === 'lobby' ? 'Start Game' : 'Show Lobby'}
+            </button>
+
+            {demoMode === 'swiss' && demoStage === 'running' && (
+              <button
+                type="button"
+                onClick={() => setDemoOverride((cur) => confirmNextDemoSwissTable(cur || demoBasePayload))}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-black text-emerald-200 ring-1 ring-emerald-400/40 hover:bg-emerald-500/30"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Confirm Table on Phones
+              </button>
+            )}
+
+            {demoStage === 'running' && (
+              <button
+                type="button"
+                onClick={() =>
+                  setDemoOverride((cur) => advanceDemoRound(cur || demoBasePayload, { upset: demoMode === 'koth' }))
+                }
+                className="inline-flex items-center gap-1 rounded-lg bg-amber-400/20 px-2.5 py-1.5 text-[11px] font-black text-amber-200 ring-1 ring-amber-400/40 hover:bg-amber-400/30"
+              >
+                <Trophy className="h-3.5 w-3.5" />
+                {demoMode === 'koth' ? 'Simulate Upset (Dethrone!)' : 'Finish Round → Next'}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => switchDemo(demoMode, demoDecks, 'champion')}
+              className="rounded-lg bg-ink-850 px-2.5 py-1.5 text-[11px] font-black text-amber-300 ring-1 ring-white/10 hover:bg-ink-800"
+            >
+              Champion
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCommand({ type: 'command', cmd: 'next', ts: Date.now() })}
+              className="inline-flex items-center gap-1 rounded-lg bg-ink-850 px-2.5 py-1.5 text-[11px] font-black text-zinc-200 ring-1 ring-white/10 hover:bg-ink-800"
+            >
+              <SkipForward className="h-3.5 w-3.5" /> Next
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchDemo(demoMode, demoDecks, 'running')}
+              className="inline-flex items-center gap-1 rounded-lg bg-ink-850 px-2.5 py-1.5 text-[11px] font-black text-zinc-200 ring-1 ring-white/10 hover:bg-ink-800"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Replay
+            </button>
+          </div>
+        </footer>
+      )}
     </div>
   );
 }

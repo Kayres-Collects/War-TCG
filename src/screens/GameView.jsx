@@ -147,7 +147,7 @@ function lobbyProblems(game, players) {
   return { problems, warnings };
 }
 
-function Lobby({ code, game, players, me, myName, isHost, index, accountMovies, wheelLoaded, activeBounties = [], canCast = false, castActive = false, onOpenCast, onPickDecks, onOpenWheel }) {
+function Lobby({ code, game, players, me, myName, isHost, index, accountMovies, wheelLoaded, activeBounties = [], onPickDecks, onOpenWheel }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [frozenMap, setFrozenMap] = useState({});
@@ -355,21 +355,6 @@ function Lobby({ code, game, players, me, myName, isHost, index, accountMovies, 
         </ul>
       )}
       <ErrorNote>{error}</ErrorNote>
-
-      {isHost && canCast && onOpenCast && (
-        <button
-          type="button"
-          onClick={onOpenCast}
-          className={`flex w-full items-center justify-center gap-2 rounded-2xl py-3 text-sm font-black ring-1 transition active:scale-[0.98] ${
-            castActive
-              ? 'bg-emerald-500/15 text-emerald-200 ring-emerald-500/40 hover:bg-emerald-500/25'
-              : 'bg-sky-500/15 text-sky-200 ring-sky-400/35 hover:bg-sky-500/25'
-          }`}
-        >
-          <Cast className="h-4 w-4" />
-          {castActive ? 'TV Broadcast Connected · Controls' : 'Cast to TV (Optional)'}
-        </button>
-      )}
 
       {isHost ? (
         <button
@@ -1037,9 +1022,6 @@ export default function GameView({ code, onClose }) {
             accountMovies={accountMovies}
             wheelLoaded={wheelLoaded}
             activeBounties={activeBounties}
-            canCast={canCast}
-            castActive={castActive}
-            onOpenCast={() => setSheet({ type: 'cast' })}
             onPickDecks={() => setSheet({ type: 'decks' })}
             onOpenWheel={() => setSheet({ type: 'wheel' })}
           />

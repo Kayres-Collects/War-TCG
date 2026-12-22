@@ -142,6 +142,17 @@ export default function TvCastSheet({
             Open TV Screen (2nd Monitor / Preview)
             <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
           </button>
+
+          {import.meta.env.MODE !== 'production' && (
+            <button
+              type="button"
+              onClick={() => window.open(tvPreviewUrl('DEMO'), 'wartcg-tv-demo', 'noopener')}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-fuchsia-500/15 py-2.5 text-xs font-black text-fuchsia-200 ring-1 ring-fuchsia-400/35 transition hover:bg-fuchsia-500/25 active:scale-[0.98]"
+            >
+              Try 8-Player TV Simulator (Demo)
+              <ExternalLink className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
 
         {/* Google Cast App ID Setup */}
