@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Crown, Flame, Swords, Trophy } from 'lucide-react';
+import { ArrowDownRight, Crown, Flame, Skull, Swords, Trophy } from 'lucide-react';
+import { playSfx } from '../lib/sfx';
 import { LeaderArt } from '../components/play/fx';
 import { leaderGradient } from '../play/fxUtils';
 import TvMatchSpotlight from './TvMatchSpotlight';
@@ -29,7 +30,6 @@ function buildBracketTrees(game, st, names) {
   const bracketSize = nextPow2(rosterCount);
   const totalWinnersCols = Math.max(1, Math.round(Math.log2(bracketSize)));
 
-  // Group real matches by bracket type per round
   const winnersRounds = [];
   const losersRounds = [];
   let grandFinalMatch = null;
@@ -55,7 +55,6 @@ function buildBracketTrees(game, st, names) {
     }
   }
 
-  // Winners columns
   const winnersCols = [];
   for (let c = 0; c < totalWinnersCols; c++) {
     const slotCount = Math.max(1, bracketSize / Math.pow(2, c + 1));
@@ -81,8 +80,6 @@ function buildBracketTrees(game, st, names) {
     });
   }
 
-  // Losers columns (only in Double Elim):
-  // Standard double elim has roughly (totalWinnersCols * 2 - 2) or at least 2 columns leading up to Losers Final -> Grand Finals
   const losersCols = [];
   if (isDouble) {
     const baseLoserSlots = Math.max(1, bracketSize / 4);
@@ -115,27 +112,51 @@ function buildBracketTrees(game, st, names) {
   return { isDouble, winnersCols, losersCols, grandFinalMatch, bracketSize };
 }
 
-function MatchNodeCard({ item, pos, colW, cardH, index, isFocused, buildReveal, delayMs, accent = 'winners', hideLeaders = false }) {
+function MatchNodeCard({
+  item,
+  pos,
+  colW,
+  cardH,
+  index,
+  isFocused,
+  buildReveal,
+  delayMs,
+  accent = 'winners',
+  hideLeaders = false,
+  isJustDone = false,
+  isDouble = false,
+  arrivingUids = null,
+  advanceConnected = true
+}) {
   const m = item.match;
   const isLive = m && m.dealt !== null && !m.result;
   const winner = m?.winner;
   const isLosers = accent === 'losers';
   const isGrand = accent === 'grand';
 
+  const hasArriving = Boolean(m && arrivingUids && (arrivingUids.has(m.a) || arrivingUids.has(m.b)));
+  const arrivedGlow = hasArriving && advanceConnected;
+
   return (
     <div
       className={`absolute flex flex-col justify-between overflow-hidden rounded-2xl bg-ink-850/95 p-1.5 transition-all duration-500 ${
         isFocused
           ? 'z-30 scale-110 ring-4 ring-amber-400 shadow-[0_0_50px_rgba(251,191,36,0.65)]'
-          : isLive
+          : arrivedGlow
             ? isLosers
-              ? 'ring-2 ring-rose-500/80 shadow-[0_0_24px_rgba(244,63,94,0.3)]'
-              : 'ring-2 ring-blood-500/80 shadow-[0_0_24px_rgba(239,68,68,0.28)]'
-            : isGrand
-              ? 'ring-2 ring-amber-400/55 shadow-[0_0_30px_rgba(251,191,36,0.2)]'
-              : isLosers
-                ? 'ring-1 ring-rose-400/25'
-                : 'ring-1 ring-white/12'
+              ? 'z-20 ring-2 ring-rose-400 shadow-[0_0_32px_rgba(244,63,94,0.55)]'
+              : 'z-20 ring-2 ring-amber-400 shadow-[0_0_32px_rgba(251,191,36,0.55)]'
+            : isJustDone
+              ? 'z-20 ring-2 ring-amber-400/75 shadow-[0_0_24px_rgba(251,191,36,0.3)]'
+              : isLive
+                ? isLosers
+                  ? 'ring-2 ring-rose-500/80 shadow-[0_0_24px_rgba(244,63,94,0.3)]'
+                  : 'ring-2 ring-blood-500/80 shadow-[0_0_24px_rgba(239,68,68,0.28)]'
+                : isGrand
+                  ? 'ring-2 ring-amber-400/55 shadow-[0_0_30px_rgba(251,191,36,0.2)]'
+                  : isLosers
+                    ? 'ring-1 ring-rose-400/25'
+                    : 'ring-1 ring-white/12'
       } ${buildReveal ? 'animate-pop-in' : ''}`}
       style={{
         left: pos.x,
@@ -153,30 +174,81 @@ function MatchNodeCard({ item, pos, colW, cardH, index, isFocused, buildReveal, 
           ].map((row, idx) => {
             const won = winner === row.uid;
             const lost = Boolean(winner && winner !== row.uid);
+            const rowArriving = Boolean(arrivingUids?.has(row.uid));
+            const pendingArrival = rowArriving && !advanceConnected;
+            const justArrived = rowArriving && advanceConnected;
+            const dropsToLosers = lost && isJustDone && isDouble && accent === 'winners';
+
             return (
               <div
                 key={row.uid}
-                className={`flex items-center gap-2 rounded-xl px-2 py-0.5 ${
+                className={`flex items-center gap-2 rounded-xl px-2 py-0.5 transition-all duration-300 ${
                   idx === 0 ? 'border-b border-white/[0.06]' : ''
-                } ${won ? 'bg-amber-400/15 text-amber-200' : lost ? 'opacity-40' : 'text-white'}`}
+                } ${
+                  won
+                    ? isJustDone
+                      ? 'bg-amber-400/25 text-amber-200 ring-1 ring-amber-400/50'
+                      : 'bg-amber-400/15 text-amber-200'
+                    : lost
+                      ? isJustDone
+                        ? 'bg-rose-500/15 text-rose-300/75 line-through'
+                        : 'opacity-40 line-through'
+                      : justArrived
+                        ? isLosers
+                          ? 'bg-rose-500/20 text-rose-100 animate-pop-in'
+                          : 'bg-amber-400/20 text-amber-100 animate-pop-in'
+                        : 'text-white'
+                }`}
               >
-                {row.deck && !hideLeaders ? (
-                  <LeaderArt deck={row.deck} index={index} className="w-5 shrink-0 rounded" />
+                {pendingArrival ? (
+                  <>
+                    <span className="grid h-5 w-5 shrink-0 place-items-center rounded bg-white/5 text-[9px] font-black text-zinc-600 animate-pulse">
+                      ·
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-[11px] font-bold tracking-widest text-zinc-600 animate-pulse">
+                      ···
+                    </span>
+                  </>
                 ) : (
-                  <span className="grid h-5 w-5 shrink-0 place-items-center rounded bg-white/5 text-[9px] font-black text-zinc-500">
-                    {hideLeaders ? '?' : idx === 0 ? 'A' : 'B'}
-                  </span>
-                )}
-                <span className="min-w-0 flex-1 truncate text-xs font-black">{row.name}</span>
-                {won && <Trophy className="h-3 w-3 shrink-0 text-amber-300" />}
-                {!winner && m.table && idx === 0 && (
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase ${
-                      isLosers ? 'bg-rose-500/25 text-rose-200' : 'bg-blood-500/20 text-blood-300'
-                    }`}
-                  >
-                    T{m.table}
-                  </span>
+                  <>
+                    {row.deck && !hideLeaders ? (
+                      <LeaderArt deck={row.deck} index={index} className="w-5 shrink-0 rounded" />
+                    ) : (
+                      <span className="grid h-5 w-5 shrink-0 place-items-center rounded bg-white/5 text-[9px] font-black text-zinc-500">
+                        {hideLeaders ? '?' : idx === 0 ? 'A' : 'B'}
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-xs font-black">{row.name}</span>
+                    {won && (
+                      <span className={`inline-flex shrink-0 items-center gap-0.5 ${isJustDone ? 'animate-pop-in' : ''}`}>
+                        <Trophy className="h-3 w-3 text-amber-300" />
+                        {isJustDone && (
+                          <span className="rounded bg-amber-400 px-1 py-0.5 text-[8px] font-black uppercase text-ink-950">
+                            WIN
+                          </span>
+                        )}
+                      </span>
+                    )}
+                    {dropsToLosers && (
+                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-rose-500/30 px-1 py-0.5 text-[8px] font-black uppercase text-rose-200 ring-1 ring-rose-400/50">
+                        <ArrowDownRight className="h-2.5 w-2.5" /> Losers
+                      </span>
+                    )}
+                    {lost && isJustDone && !dropsToLosers && (
+                      <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-zinc-800 px-1 py-0.5 text-[8px] font-black uppercase text-zinc-400">
+                        <Skull className="h-2.5 w-2.5" /> Out
+                      </span>
+                    )}
+                    {!winner && m.table && idx === 0 && !justArrived && (
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[9px] font-black uppercase ${
+                          isLosers ? 'bg-rose-500/25 text-rose-200' : 'bg-blood-500/20 text-blood-300'
+                        }`}
+                      >
+                        T{m.table}
+                      </span>
+                    )}
+                  </>
                 )}
               </div>
             );
@@ -198,22 +270,34 @@ function MatchNodeCard({ item, pos, colW, cardH, index, isFocused, buildReveal, 
   );
 }
 
-function BracketTreeCanvas({ trees, st, names, index, zoomTargetId, buildReveal, hideLeaderIds }) {
+function BracketTreeCanvas({
+  trees,
+  st,
+  names,
+  index,
+  zoomTargetId,
+  buildReveal,
+  hideLeaderIds,
+  justDoneIds,
+  arrivingUids,
+  advanceConnected,
+  advanceKey
+}) {
   const { isDouble, winnersCols, losersCols, grandFinalMatch } = trees;
   const containerRef = useRef(null);
   const [fitScale, setFitScale] = useState(1);
 
-  const colW = isDouble ? 236 : 272;
-  const colGap = isDouble ? 50 : 62;
-  const cardH = isDouble ? 68 : 84;
+  const colW = isDouble ? 244 : 276;
+  const colGap = isDouble ? 52 : 64;
+  const cardH = isDouble ? 70 : 84;
   const rowGap = isDouble ? 14 : 22;
 
   const wFirstCount = winnersCols[0]?.matches.length || 1;
-  const wBandH = Math.max(isDouble ? 240 : 340, wFirstCount * (cardH + rowGap) + 20);
-  const sectionGap = isDouble ? 56 : 0;
+  const wBandH = Math.max(isDouble ? 245 : 340, wFirstCount * (cardH + rowGap) + 20);
+  const sectionGap = isDouble ? 58 : 0;
 
   const lMaxCount = isDouble ? Math.max(1, ...losersCols.map((c) => c.matches.length)) : 0;
-  const lBandH = isDouble ? Math.max(160, lMaxCount * (cardH + rowGap) + 20) : 0;
+  const lBandH = isDouble ? Math.max(165, lMaxCount * (cardH + rowGap) + 20) : 0;
 
   const mainCols = Math.max(winnersCols.length, losersCols.length);
   const grandColX = mainCols * (colW + colGap);
@@ -223,7 +307,6 @@ function BracketTreeCanvas({ trees, st, names, index, zoomTargetId, buildReveal,
   const headerH = 34;
   const totalH = headerH + wBandH + (isDouble ? sectionGap + headerH + lBandH : 0) + 16;
 
-  // Auto-fit entire SVG bracket cleanly inside TV viewport
   useEffect(() => {
     const updateScale = () => {
       const el = containerRef.current;
@@ -237,7 +320,6 @@ function BracketTreeCanvas({ trees, st, names, index, zoomTargetId, buildReveal,
     return () => window.removeEventListener('resize', updateScale);
   }, [totalW, totalH]);
 
-  // Compute exact node coordinates for Winners, Losers, and Grand Finals
   const layout = useMemo(() => {
     const pos = new Map();
     const wTop = headerH;
@@ -280,7 +362,42 @@ function BracketTreeCanvas({ trees, st, names, index, zoomTargetId, buildReveal,
     return { pos, wTop, lTop, grandPos, champY };
   }, [winnersCols, losersCols, isDouble, grandFinalMatch, names, headerH, wBandH, lBandH, sectionGap, colW, colGap, cardH, grandColX]);
 
-  // Camera zoom transform: base fitScale normally, or smooth zoom straight into focused match node!
+  // Compute Double-Elim drop-down flights: losers from justDone Winners matches -> their new Losers Bracket match slot!
+  const loserDrops = useMemo(() => {
+    if (!isDouble || !justDoneIds || justDoneIds.size === 0) return [];
+    const drops = [];
+    for (const col of winnersCols) {
+      for (const item of col.matches) {
+        const m = item.match;
+        if (!m || !justDoneIds.has(m.id) || !m.loser) continue;
+        const from = layout.pos.get(item.slotKey);
+        if (!from) continue;
+
+        // Find the newest Losers match containing this dropped player
+        let targetPos = null;
+        for (let lc = losersCols.length - 1; lc >= 0 && !targetPos; lc--) {
+          for (const lItem of losersCols[lc].matches) {
+            const lm = lItem.match;
+            if (lm && !lm.result && (lm.a === m.loser || lm.b === m.loser)) {
+              targetPos = layout.pos.get(lItem.slotKey);
+              break;
+            }
+          }
+        }
+        if (targetPos) {
+          drops.push({
+            key: `drop-${m.id}-${m.loser}`,
+            uid: m.loser,
+            name: names.get(m.loser) ?? 'Player',
+            from,
+            to: targetPos
+          });
+        }
+      }
+    }
+    return drops;
+  }, [isDouble, justDoneIds, winnersCols, losersCols, layout.pos, names]);
+
   let cameraTransform = `scale(${fitScale})`;
   if (zoomTargetId) {
     for (const p of layout.pos.values()) {
@@ -295,10 +412,7 @@ function BracketTreeCanvas({ trees, st, names, index, zoomTargetId, buildReveal,
   }
 
   return (
-    <div
-      ref={containerRef}
-      className="relative flex h-full w-full items-center justify-center overflow-hidden"
-    >
+    <div ref={containerRef} className="relative flex h-full w-full items-center justify-center overflow-hidden">
       <div
         className="relative origin-center transition-transform duration-700 ease-in-out will-change-transform"
         style={{ width: totalW, height: totalH, transform: cameraTransform }}
@@ -349,7 +463,7 @@ function BracketTreeCanvas({ trees, st, names, index, zoomTargetId, buildReveal,
           </>
         )}
 
-        {/* SVG Connecting Bracket Lines for Winners + Losers + Crawl-Out to Grand Finals */}
+        {/* SVG Connecting Bracket Lines + Animated Winner Fill-In + Loser Drop Arcs */}
         <svg width={totalW} height={totalH} className="pointer-events-none absolute inset-0 overflow-visible">
           {/* Winners Bracket Lines */}
           {winnersCols.map((col, c) => {
@@ -364,17 +478,34 @@ function BracketTreeCanvas({ trees, st, names, index, zoomTargetId, buildReveal,
               const x2 = to.x;
               const y2 = to.cy;
               const midX = x1 + colGap / 2;
+              const d = `M ${x1} ${y1} H ${midX} V ${y2} H ${x2}`;
               const done = Boolean(item.match?.winner);
+              const justDone = Boolean(item.match && justDoneIds?.has(item.match.id));
+
               return (
-                <path
-                  key={`wl-${item.slotKey}`}
-                  d={`M ${x1} ${y1} H ${midX} V ${y2} H ${x2}`}
-                  fill="none"
-                  stroke={done ? 'rgba(251, 191, 36, 0.8)' : 'rgba(255, 255, 255, 0.18)'}
-                  strokeWidth={done ? 3 : 2}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
+                <g key={`wl-${item.slotKey}`}>
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke={done && !justDone ? 'rgba(251, 191, 36, 0.8)' : 'rgba(255, 255, 255, 0.16)'}
+                    strokeWidth={done && !justDone ? 3 : 2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  {justDone && (
+                    <path
+                      key={`wl-anim-${advanceKey}-${item.slotKey}`}
+                      d={d}
+                      pathLength={100}
+                      fill="none"
+                      stroke="#fbbf24"
+                      strokeWidth={4}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      className="animate-bracket-line drop-shadow-[0_0_8px_rgba(251,191,36,0.95)]"
+                    />
+                  )}
+                </g>
               );
             });
           })}
@@ -394,63 +525,99 @@ function BracketTreeCanvas({ trees, st, names, index, zoomTargetId, buildReveal,
                 const x2 = to.x;
                 const y2 = to.cy;
                 const midX = x1 + colGap / 2;
+                const d = `M ${x1} ${y1} H ${midX} V ${y2} H ${x2}`;
                 const done = Boolean(item.match?.winner);
+                const justDone = Boolean(item.match && justDoneIds?.has(item.match.id));
                 return (
-                  <path
-                    key={`ll-${item.slotKey}`}
-                    d={`M ${x1} ${y1} H ${midX} V ${y2} H ${x2}`}
-                    fill="none"
-                    stroke={done ? 'rgba(244, 63, 94, 0.85)' : 'rgba(244, 63, 94, 0.28)'}
-                    strokeWidth={done ? 3 : 2}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
+                  <g key={`ll-${item.slotKey}`}>
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke={done && !justDone ? 'rgba(244, 63, 94, 0.85)' : 'rgba(244, 63, 94, 0.25)'}
+                      strokeWidth={done && !justDone ? 3 : 2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    {justDone && (
+                      <path
+                        key={`ll-anim-${advanceKey}-${item.slotKey}`}
+                        d={d}
+                        pathLength={100}
+                        fill="none"
+                        stroke="#fb7185"
+                        strokeWidth={4}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        className="animate-bracket-line drop-shadow-[0_0_8px_rgba(244,63,94,0.95)]"
+                      />
+                    )}
+                  </g>
                 );
               });
             })}
 
+          {/* Animated Double-Elim Drop-Down Arcs (Winners Loser -> Losers Bracket Slot) */}
+          {loserDrops.map((drop) => {
+            const x1 = drop.from.cx;
+            const y1 = drop.from.y + cardH;
+            const x2 = drop.to.cx;
+            const y2 = drop.to.y;
+            const midY = (y1 + y2) / 2;
+            const d = `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
+            return (
+              <path
+                key={`drop-path-${advanceKey}-${drop.key}`}
+                d={d}
+                pathLength={100}
+                fill="none"
+                stroke="rgba(251, 113, 133, 0.85)"
+                strokeWidth={3}
+                strokeLinecap="round"
+                className="animate-bracket-line drop-shadow-[0_0_10px_rgba(244,63,94,0.9)]"
+              />
+            );
+          })}
+
           {/* Final Connectors -> Grand Finals -> Champion */}
           {isDouble && layout.grandPos ? (
-            <>
-              {(() => {
-                const wFinal = layout.pos.get(winnersCols[winnersCols.length - 1]?.matches[0]?.slotKey);
-                const lFinal = layout.pos.get(losersCols[losersCols.length - 1]?.matches[0]?.slotKey);
-                const gf = layout.grandPos;
-                const midX = gf.x - colGap / 2;
-                return (
-                  <>
-                    {wFinal && (
-                      <path
-                        d={`M ${wFinal.x + colW} ${wFinal.cy} H ${midX} V ${gf.cy - 12} H ${gf.x}`}
-                        fill="none"
-                        stroke="rgba(251, 191, 36, 0.75)"
-                        strokeWidth={3}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    )}
-                    {lFinal && (
-                      <path
-                        d={`M ${lFinal.x + colW} ${lFinal.cy} H ${midX} V ${gf.cy + 12} H ${gf.x}`}
-                        fill="none"
-                        stroke="rgba(244, 63, 94, 0.85)"
-                        strokeWidth={3}
-                        strokeDasharray={lFinal.item.match?.winner ? undefined : '6 5'}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    )}
+            (() => {
+              const wFinal = layout.pos.get(winnersCols[winnersCols.length - 1]?.matches[0]?.slotKey);
+              const lFinal = layout.pos.get(losersCols[losersCols.length - 1]?.matches[0]?.slotKey);
+              const gf = layout.grandPos;
+              const midX = gf.x - colGap / 2;
+              return (
+                <>
+                  {wFinal && (
                     <path
-                      d={`M ${gf.x + colW} ${gf.cy} H ${champX}`}
+                      d={`M ${wFinal.x + colW} ${wFinal.cy} H ${midX} V ${gf.cy - 12} H ${gf.x}`}
                       fill="none"
-                      stroke={st.champion ? 'rgba(251, 191, 36, 0.95)' : 'rgba(251, 191, 36, 0.4)'}
+                      stroke="rgba(251, 191, 36, 0.75)"
                       strokeWidth={3}
-                      strokeDasharray={st.champion ? undefined : '6 6'}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
                     />
-                  </>
-                );
-              })()}
-            </>
+                  )}
+                  {lFinal && (
+                    <path
+                      d={`M ${lFinal.x + colW} ${lFinal.cy} H ${midX} V ${gf.cy + 12} H ${gf.x}`}
+                      fill="none"
+                      stroke="rgba(244, 63, 94, 0.85)"
+                      strokeWidth={3}
+                      strokeDasharray={lFinal.item.match?.winner ? undefined : '6 5'}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
+                  <path
+                    d={`M ${gf.x + colW} ${gf.cy} H ${champX}`}
+                    fill="none"
+                    stroke={st.champion ? 'rgba(251, 191, 36, 0.95)' : 'rgba(251, 191, 36, 0.4)'}
+                    strokeWidth={3}
+                    strokeDasharray={st.champion ? undefined : '6 6'}
+                  />
+                </>
+              );
+            })()
           ) : (
             (() => {
               const lastCol = winnersCols[winnersCols.length - 1];
@@ -486,7 +653,11 @@ function BracketTreeCanvas({ trees, st, names, index, zoomTargetId, buildReveal,
                 buildReveal={buildReveal}
                 delayMs={c * 130 + s * 65}
                 accent="winners"
+                isDouble={isDouble}
                 hideLeaders={Boolean(hideLeaderIds && item.match && hideLeaderIds.has(item.match.id))}
+                isJustDone={Boolean(item.match && justDoneIds?.has(item.match.id))}
+                arrivingUids={arrivingUids}
+                advanceConnected={advanceConnected}
               />
             );
           })
@@ -510,7 +681,11 @@ function BracketTreeCanvas({ trees, st, names, index, zoomTargetId, buildReveal,
                   buildReveal={buildReveal}
                   delayMs={240 + c * 130 + s * 65}
                   accent="losers"
+                  isDouble={isDouble}
                   hideLeaders={Boolean(hideLeaderIds && item.match && hideLeaderIds.has(item.match.id))}
+                  isJustDone={Boolean(item.match && justDoneIds?.has(item.match.id))}
+                  arrivingUids={arrivingUids}
+                  advanceConnected={advanceConnected}
                 />
               );
             })
@@ -528,9 +703,30 @@ function BracketTreeCanvas({ trees, st, names, index, zoomTargetId, buildReveal,
             buildReveal={buildReveal}
             delayMs={500}
             accent="grand"
+            isDouble={isDouble}
             hideLeaders={Boolean(hideLeaderIds && layout.grandPos.item.match && hideLeaderIds.has(layout.grandPos.item.match.id))}
+            isJustDone={Boolean(layout.grandPos.item.match && justDoneIds?.has(layout.grandPos.item.match.id))}
+            arrivingUids={arrivingUids}
+            advanceConnected={advanceConnected}
           />
         )}
+
+        {/* Flying Loser Drop Pills (Double Elim) */}
+        {loserDrops.map((drop) => (
+          <div
+            key={`pill-${advanceKey}-${drop.key}`}
+            className="pointer-events-none absolute z-40 inline-flex items-center gap-1 rounded-full bg-rose-600/95 px-3 py-1 text-xs font-black text-white shadow-[0_0_24px_rgba(244,63,94,0.9)] ring-2 ring-rose-300/70 animate-loser-drop"
+            style={{
+              left: drop.from.cx - 64,
+              top: drop.from.cy - 14,
+              '--drop-dx': `${drop.to.cx - drop.from.cx}px`,
+              '--drop-dy': `${drop.to.cy - drop.from.cy}px`
+            }}
+          >
+            <ArrowDownRight className="h-3.5 w-3.5 shrink-0" />
+            <span className="max-w-[7rem] truncate">{drop.name}</span>
+          </div>
+        ))}
 
         {/* Championship Trophy Node */}
         <div
@@ -638,14 +834,51 @@ export default function TvBracketView({ game, st, names, index, allDecks, comman
   const isPool = game.settings?.decks === 'pool';
   const trees = useMemo(() => buildBracketTrees(game, st, names), [game, st, names]);
 
-  // Choreography state:
-  // 'build' -> 'zoom' -> 'spotlight' -> 'zoomout' -> (next match or 'tables')
+  // Choreography phases:
+  // 'build' -> 'zoom' -> 'spotlight' -> 'zoomout' -> ... -> 'tables'
+  // When matches finish & next round arrives: 'advance' (win/loss + line fill + loser drop + name fill-in) -> 'zoom'
   const [phase, setPhase] = useState('build');
   const [queue, setQueue] = useState(() => st.live.map((m) => m.id));
   const [activeMatchId, setActiveMatchId] = useState(null);
   const [showBracketView, setShowBracketView] = useState(false);
+
+  // Advancement animation state
+  const [justDoneIds, setJustDoneIds] = useState(null);
+  const [arrivingUids, setArrivingUids] = useState(null);
+  const [advanceConnected, setAdvanceConnected] = useState(true);
+  const [advanceKey, setAdvanceKey] = useState(0);
+
   const seenRevealedRef = useRef(new Set(st.live.map((m) => m.id)));
+  const seenDoneRef = useRef(new Set(st.matches.filter((m) => m.winner).map((m) => m.id)));
   const lastCmdTsRef = useRef(0);
+
+  // Detect newly completed matches -> trigger the bracket win/loss + line-fill + loser-drop animation!
+  const doneIdsKey = st.matches
+    .filter((m) => m.winner)
+    .map((m) => m.id)
+    .join(',');
+  useEffect(() => {
+    const newlyDone = st.matches.filter((m) => m.winner && !seenDoneRef.current.has(m.id));
+    if (newlyDone.length === 0) return;
+    newlyDone.forEach((m) => seenDoneRef.current.add(m.id));
+
+    const doneSet = new Set(newlyDone.map((m) => m.id));
+    const movingUids = new Set();
+    for (const m of newlyDone) {
+      if (m.winner) movingUids.add(m.winner);
+      if (m.loser && game.settings?.doubleElim) movingUids.add(m.loser);
+    }
+
+    const t = setTimeout(() => {
+      setJustDoneIds(doneSet);
+      setArrivingUids(movingUids);
+      setAdvanceConnected(false);
+      setAdvanceKey((k) => k + 1);
+      setActiveMatchId(null);
+      setPhase('advance');
+    }, 0);
+    return () => clearTimeout(t);
+  }, [doneIdsKey, st.matches, game.settings?.doubleElim]);
 
   // Enqueue any newly dealt live matches for the zoom-in reveal sequence
   const liveIdsKey = st.live.map((m) => m.id).join(',');
@@ -665,7 +898,10 @@ export default function TvBracketView({ game, st, names, index, allDecks, comman
     lastCmdTsRef.current = command.ts;
     const t = setTimeout(() => {
       if (command.cmd === 'next') {
-        if (phase === 'build' || phase === 'round-preview') {
+        if (phase === 'build' || phase === 'round-preview' || phase === 'advance') {
+          setJustDoneIds(null);
+          setArrivingUids(null);
+          setAdvanceConnected(true);
           if (queue.length > 0) {
             setActiveMatchId(queue[0]);
             setPhase('zoom');
@@ -681,6 +917,9 @@ export default function TvBracketView({ game, st, names, index, allDecks, comman
         seenRevealedRef.current.clear();
         const ids = st.live.map((m) => m.id);
         ids.forEach((id) => seenRevealedRef.current.add(id));
+        setJustDoneIds(null);
+        setArrivingUids(null);
+        setAdvanceConnected(true);
         setActiveMatchId(null);
         setQueue(ids);
         setPhase('build');
@@ -691,6 +930,29 @@ export default function TvBracketView({ game, st, names, index, allDecks, comman
 
   // Choreography state machine
   useEffect(() => {
+    if (phase === 'advance') {
+      const sfxLine = setTimeout(() => playSfx('whoosh'), 450);
+      const connect = setTimeout(() => {
+        setAdvanceConnected(true);
+        playSfx('lockIn');
+      }, 1550);
+      const done = setTimeout(() => {
+        setJustDoneIds(null);
+        setArrivingUids(null);
+        if (queue.length > 0) {
+          setActiveMatchId(queue[0]);
+          setPhase('zoom');
+        } else {
+          setPhase('tables');
+        }
+      }, 3600);
+      return () => {
+        clearTimeout(sfxLine);
+        clearTimeout(connect);
+        clearTimeout(done);
+      };
+    }
+
     if (phase === 'build' || phase === 'round-preview') {
       const t = setTimeout(
         () => {
@@ -750,6 +1012,15 @@ export default function TvBracketView({ game, st, names, index, allDecks, comman
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden">
+      {phase === 'advance' && (
+        <div className="pointer-events-none absolute inset-x-0 top-4 z-30 flex justify-center">
+          <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/50 bg-black/85 px-5 py-1.5 text-xs font-black uppercase tracking-[0.22em] text-amber-300 shadow-[0_0_25px_rgba(251,191,36,0.3)] backdrop-blur animate-pop-in">
+            <Trophy className="h-3.5 w-3.5" />
+            {advanceConnected ? 'Bracket Updated · Next Round Ready' : 'Advancing Winners…'}
+          </div>
+        </div>
+      )}
+
       {phase === 'tables' && st.live.length > 0 && (
         <div className="absolute right-6 top-4 z-30 flex items-center gap-2">
           <button
@@ -779,6 +1050,10 @@ export default function TvBracketView({ game, st, names, index, allDecks, comman
           zoomTargetId={phase === 'zoom' || phase === 'spotlight' ? activeMatchId : null}
           buildReveal={phase === 'build'}
           hideLeaderIds={hideLeaderIds}
+          justDoneIds={justDoneIds}
+          arrivingUids={arrivingUids}
+          advanceConnected={advanceConnected}
+          advanceKey={advanceKey}
         />
       )}
 

@@ -203,6 +203,16 @@
   33% { clip-path: polygon(52% 0, 55% 8%, 50% 16%, 54% 25%, 49% 33%, 53% 42%, 48% 50%, 52% 58%, 47% 67%, 51% 75%, 46% 83%, 50% 92%, 45% 100%, 100% 100%, 100% 0); }
   66% { clip-path: polygon(56% 0, 52% 8%, 54% 16%, 51% 25%, 55% 33%, 51% 42%, 54% 50%, 50% 58%, 53% 67%, 49% 75%, 52% 83%, 48% 92%, 51% 100%, 100% 100%, 100% 0); }
 }
+@keyframes bracketLineDraw {
+  from { stroke-dashoffset: 100; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes loserDropFlight {
+  0% { opacity: 0; transform: translate3d(0, 0, 0) scale(0.85); }
+  14% { opacity: 1; transform: translate3d(0, 0, 0) scale(1.08); }
+  84% { opacity: 1; transform: translate3d(var(--drop-dx), var(--drop-dy), 0) scale(1.08); }
+  100% { opacity: 0; transform: translate3d(var(--drop-dx), var(--drop-dy), 0) scale(0.92); }
+}
 @keyframes pulseRed {
   0%, 100% { color: #f87171; text-shadow: 0 0 10px #dc2626; }
   50% { color: #dc2626; text-shadow: 0 0 30px #dc2626; }
@@ -245,6 +255,12 @@
 @utility animate-slam { animation: slamIn 0.45s cubic-bezier(0.2, 1.4, 0.4, 1) both; }
 @utility animate-jagged { animation: jaggedFlicker 0.45s step-end infinite; }
 @utility animate-jagged-v { animation: jaggedFlickerV 0.45s step-end infinite; }
+@utility animate-bracket-line {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: bracketLineDraw 1.05s cubic-bezier(0.22, 1, 0.36, 1) 0.45s forwards;
+}
+@utility animate-loser-drop { animation: loserDropFlight 1.25s cubic-bezier(0.22, 1, 0.36, 1) 0.45s both; }
 @utility text-glow-red { animation: pulseRed 1s infinite; }
 @utility animate-tear-left { animation: tearLeft 1.2s cubic-bezier(0.5, 0, 0.5, 1) forwards; }
 @utility animate-tear-right { animation: tearRight 1.2s cubic-bezier(0.5, 0, 0.5, 1) forwards; }
