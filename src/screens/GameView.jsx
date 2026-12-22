@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Timestamp, doc, getDoc, onSnapshot, query, where } from 'firebase/firestore';
-import { AlertTriangle, Check, ChevronLeft, ClipboardList, Copy, Crown, Hourglass, Layers, Lock, LogOut, Settings2, Share2, Skull, Snowflake, Swords, Trash2, Trophy, UserMinus, Users, X } from 'lucide-react';
+import { AlertTriangle, Cast, Check, ChevronLeft, ClipboardList, Copy, Crown, Hourglass, Layers, Lock, LogOut, Settings2, Share2, Skull, Snowflake, Swords, Trash2, Trophy, UserMinus, Users, X } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { useAuth } from '../auth/context';
 import { useCardDb } from '../hooks/useCardDb';
@@ -9,10 +9,11 @@ import { useGame } from '../hooks/useGame';
 import { useMovieWheel } from '../hooks/useMovieWheel';
 import { buildCardIndex, leaderDisplay } from '../lib/inventory';
 import { dealLives, deriveGame, describeSettings, hostAction, modeInfo, myStage, planEvents } from '../lib/play';
-import { deleteGame, dropPlayer, endGame, gameLink, hostEvents, joinGame, kickPlayer, leaveGame, reopenGame, startGame } from '../lib/games';
+import { deleteGame, dropPlayer, endGame, gameLink, hostEvents, joinGame, kickPlayer, leaveGame, reopenGame, sendAction, startGame } from '../lib/games';
 import { syncLgsMatchLog } from '../lib/lgsLog';
 import { baseLeaderId } from '../lib/matchStats';
 import { installGameSfx } from '../lib/sfx';
+import { createTvBroadcaster, isCastableMode, serializeTvPayload } from '../lib/tvCast';
 import { hasSeen, markSeen } from '../play/seen';
 import CardImage from '../components/CardImage';
 import QrCode from '../components/QrCode';
@@ -20,6 +21,7 @@ import Sheet from '../components/Sheet';
 import DeckChoiceSheet from '../components/play/DeckChoiceSheet';
 import MatchSheet from '../components/play/MatchSheet';
 import MatchStage from '../components/play/MatchStage';
+import TvCastSheet from '../components/play/TvCastSheet';
 import VsReveal from '../components/play/VsReveal';
 import { BracketBoard, CasualBoard, KothBoard, LifeBoard, MatchList, MovieBoard } from '../components/play/Boards';
 import { BountyOverlay, ChampionScreen, DethronedOverlay, LifeDraft, ResultSplash, TearOverlay } from '../components/play/Overlays';
@@ -145,7 +147,7 @@ function lobbyProblems(game, players) {
   return { problems, warnings };
 }
 
-function Lobby({ code, game, players, me, myName, isHost, index, accountMovies, wheelLoaded, activeBounties = [], onPickDecks, onOpenWheel }) {
+function Lobby({ code, game, players, me, myName, isHost, index, accountMovies, wheelLoaded, activeBounties = [], canCast = false, castActive = false, onOpenCast, onPickDecks, onOpenWheel }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [frozenMap, setFrozenMap] = useState({});
@@ -353,6 +355,21 @@ function Lobby({ code, game, players, me, myName, isHost, index, accountMovies, 
         </ul>
       )}
       <ErrorNote>{error}</ErrorNote>
+
+      {isHost && canCast && onOpenCast && (
+        <button
+          type="button"
+          onClick={onOpenCast}
+          className={`flex w-full items-center justify-center gap-2 rounded-2xl py-3 text-sm font-black ring-1 transition active:scale-[0.98] ${
+            castActive
+              ? 'bg-emerald-500/15 text-emerald-200 ring-emerald-500/40 hover:bg-emerald-500/25'
+              : 'bg-sky-500/15 text-sky-200 ring-sky-400/35 hover:bg-sky-500/25'
+          }`}
+        >
+          <Cast className="h-4 w-4" />
+          {castActive ? 'TV Broadcast Connected · Controls' : 'Cast to TV (Optional)'}
+        </button>
+      )}
 
       {isHost ? (
         <button
@@ -589,7 +606,22 @@ function Running({ code, game, results, actions, payouts, me, isHost, index, act
     overlay = {
       key: `vs:${m.id}`,
       el: (done) => (
-        <VsReveal match={m} names={names} me={me} index={index} allDecks={allDecks} label={st.tables > 1 ? `Table ${m.table}` : m.bracket} kingUid={st.koth?.king} spin={(s.decks === 'pool' || s.mode === 'life') && !(s.mode === 'movie' && s.movieChoose)} onDone={done} />
+        <VsReveal
+          match={m}
+          names={names}
+          me={me}
+          index={index}
+          allDecks={allDecks}
+          label={st.tables > 1 ? `Table ${m.table}` : m.bracket}
+          kingUid={st.koth?.king}
+          spin={(s.decks === 'pool' || s.mode === 'life') && !(s.mode === 'movie' && s.movieChoose)}
+          onDone={() => {
+            if (s.mode === 'swiss') {
+              sendAction(code, me, 'lock', m.round, { tvReady: true, matchId: m.id }).catch(() => {});
+            }
+            done();
+          }}
+        />
       )
     };
   }
@@ -868,9 +900,33 @@ export default function GameView({ code, onClose }) {
   const index = useMemo(() => buildCardIndex(cards), [cards]);
   const [sheet, setSheet] = useState(null);
   const [activeBounties, setActiveBounties] = useState([]);
+  const [castState, setCastState] = useState({ connected: false, deviceName: '' });
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const broadcasterRef = useRef(null);
   const isLgsGame = game?.settings?.mode === 'lgs';
+  const canCast = Boolean(game && game.host === me && isCastableMode(game.settings?.mode));
 
   useEffect(() => installGameSfx(), []);
+
+  useEffect(() => {
+    if (!canCast) return;
+    const b = createTvBroadcaster(code, {
+      onCastStateChange: setCastState,
+      onPreviewCountChange: setPreviewOpen
+    });
+    broadcasterRef.current = b;
+    return () => {
+      b.destroy();
+      broadcasterRef.current = null;
+      setCastState({ connected: false, deviceName: '' });
+      setPreviewOpen(false);
+    };
+  }, [canCast, code]);
+
+  useEffect(() => {
+    if (!canCast || !game || !broadcasterRef.current) return;
+    broadcasterRef.current.publish(serializeTvPayload({ code, game, players, results, actions }));
+  }, [canCast, code, game, players, results, actions]);
 
   useEffect(() => {
     if (!isLgsGame) return;
@@ -936,9 +992,26 @@ export default function GameView({ code, onClose }) {
     }
   };
 
+  const castActive = castState.connected || previewOpen;
   const right = (
     <div className="flex items-center gap-1.5">
       <MuteButton />
+      {canCast && (
+        <button
+          type="button"
+          onClick={() => setSheet({ type: 'cast' })}
+          aria-label="Cast to TV"
+          title={castActive ? 'TV Broadcast Connected' : 'Cast to TV'}
+          className={`relative rounded-full p-2 ring-1 active:scale-90 transition ${
+            castActive
+              ? 'bg-emerald-500/20 text-emerald-300 ring-emerald-400/45'
+              : 'bg-ink-800 text-sky-300 ring-white/10 hover:text-white'
+          }`}
+        >
+          <Cast className="h-5 w-5" />
+          {castActive && <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-emerald-400" />}
+        </button>
+      )}
       {isHost && (
         <button type="button" onClick={() => setSheet({ type: 'host' })} aria-label="Host controls" className="rounded-full bg-ink-800 p-2 text-zinc-300 ring-1 ring-white/10 active:scale-90">
           <Settings2 className="h-5 w-5" />
@@ -964,6 +1037,9 @@ export default function GameView({ code, onClose }) {
             accountMovies={accountMovies}
             wheelLoaded={wheelLoaded}
             activeBounties={activeBounties}
+            canCast={canCast}
+            castActive={castActive}
+            onOpenCast={() => setSheet({ type: 'cast' })}
             onPickDecks={() => setSheet({ type: 'decks' })}
             onOpenWheel={() => setSheet({ type: 'wheel' })}
           />
@@ -1017,6 +1093,17 @@ export default function GameView({ code, onClose }) {
       )}
       {sheet?.type === 'match' && <LiveMatchSheet code={code} game={game} results={results} actions={actions} matchId={sheet.id} me={me} isHost={isHost} index={index} onClose={() => setSheet(null)} />}
       {sheet?.type === 'host' && <HostMenu code={code} game={game} me={me} onClose={() => setSheet(null)} onDeleted={onClose} />}
+      {sheet?.type === 'cast' && canCast && (
+        <TvCastSheet
+          code={code}
+          castState={castState}
+          previewOpen={previewOpen}
+          onStartCast={(appId) => broadcasterRef.current?.startCast(appId)}
+          onStopCast={() => broadcasterRef.current?.stopCast()}
+          onSendCommand={(cmd) => broadcasterRef.current?.sendCommand(cmd)}
+          onClose={() => setSheet(null)}
+        />
+      )}
     </Shell>
   );
 }
