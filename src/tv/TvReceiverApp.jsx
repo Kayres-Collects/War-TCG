@@ -386,16 +386,35 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
               </button>
             )}
 
-            {demoStage === 'running' && (
+            {demoStage === 'running' && demoMode === 'koth' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setDemoOverride((cur) => advanceDemoRound(cur || demoBasePayload, { upset: false }))}
+                  className="inline-flex items-center gap-1 rounded-lg bg-amber-400/20 px-2.5 py-1.5 text-[11px] font-black text-amber-200 ring-1 ring-amber-400/40 hover:bg-amber-400/30"
+                >
+                  <Crown className="h-3.5 w-3.5" />
+                  King Defends
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDemoOverride((cur) => advanceDemoRound(cur || demoBasePayload, { upset: true }))}
+                  className="inline-flex items-center gap-1 rounded-lg bg-rose-500/20 px-2.5 py-1.5 text-[11px] font-black text-rose-200 ring-1 ring-rose-400/40 hover:bg-rose-500/30"
+                >
+                  <Trophy className="h-3.5 w-3.5" />
+                  Upset (Dethrone!)
+                </button>
+              </>
+            )}
+
+            {demoStage === 'running' && demoMode !== 'koth' && (
               <button
                 type="button"
-                onClick={() =>
-                  setDemoOverride((cur) => advanceDemoRound(cur || demoBasePayload, { upset: demoMode === 'koth' }))
-                }
+                onClick={() => setDemoOverride((cur) => advanceDemoRound(cur || demoBasePayload, { upset: false }))}
                 className="inline-flex items-center gap-1 rounded-lg bg-amber-400/20 px-2.5 py-1.5 text-[11px] font-black text-amber-200 ring-1 ring-amber-400/40 hover:bg-amber-400/30"
               >
                 <Trophy className="h-3.5 w-3.5" />
-                {demoMode === 'koth' ? 'Simulate Upset (Dethrone!)' : 'Finish Round → Next'}
+                Finish Round → Next
               </button>
             )}
 
