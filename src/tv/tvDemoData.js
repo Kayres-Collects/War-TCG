@@ -292,7 +292,20 @@ export function getDemoPendingLifeStep(payload) {
   return { quick: false, stepIdx: idx, uid: step.uid, name: player?.name ?? 'Player', lifeNum };
 }
 
-// Simulate players tapping Confirm on their phones:
+// Returns the current Swiss round number if waiting for the host to start leader lock-ins on TV, else null.
+export function getDemoPendingSwissStart(payload) {
+  if (!payload?.game || payload.game.status !== 'running' || payload.game.settings?.mode !== 'swiss') return null;
+  const st = deriveGame(payload.game, payload.results ?? {}, payload.actions ?? []);
+  const round = st.current?.n ?? 0;
+  if (!round || st.live.length === 0) return null;
+  const started = (payload.actions ?? []).some(
+    (a) => a.type === 'lock' && a.data?.tvSwissStart && Number(a.data?.round ?? a.round) === round
+  );
+  return started ? null : round;
+}
+
+// Simulate players/host tapping Confirm/Start on their phones:
+// - In Swiss Mode after table shuffle locks in, host taps Start Round first.
 // - In Life Mode during Long Draft, confirms the current player's rolled life deck.
 // - In Life Mode during Quick Draft, confirms the next player has grabbed all their decks.
 // - Otherwise, confirms both competitors on the first unconfirmed live match.
@@ -300,6 +313,19 @@ export function confirmNextDemoSwissTable(payload) {
   if (!payload?.game || payload.game.status !== 'running') return payload;
   const actions = [...(payload.actions ?? [])];
   const now = Date.now();
+
+  const pendingSwissRound = getDemoPendingSwissStart(payload);
+  if (pendingSwissRound) {
+    actions.push({
+      id: `demo-swiss-start-${pendingSwissRound}-${now}`,
+      uid: payload.game.host,
+      type: 'lock',
+      round: pendingSwissRound,
+      data: { tvSwissStart: true, round: pendingSwissRound },
+      at: now
+    });
+    return { ...payload, actions, ts: now };
+  }
 
   const pendingLife = getDemoPendingLifeStep(payload);
   if (pendingLife) {

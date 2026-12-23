@@ -14,7 +14,7 @@ import TvSwissView from './TvSwissView';
 import TvKothView from './TvKothView';
 import TvLifeView from './TvLifeView';
 import TvMovieView from './TvMovieView';
-import { advanceDemoRound, confirmNextDemoSwissTable, createDemoState, getDemoPendingLifeStep } from './tvDemoData';
+import { advanceDemoRound, confirmNextDemoSwissTable, createDemoState, getDemoPendingLifeStep, getDemoPendingSwissStart } from './tvDemoData';
 
 function TvStandby({ status, code, isCast }) {
   return (
@@ -401,7 +401,9 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
             </button>
 
             {demoStage === 'running' && (() => {
-              const pendingLife = demoMode === 'life' ? getDemoPendingLifeStep(demoOverride || demoBasePayload) : null;
+              const curPayload = demoOverride || demoBasePayload;
+              const pendingSwissRound = demoMode === 'swiss' ? getDemoPendingSwissStart(curPayload) : null;
+              const pendingLife = demoMode === 'life' ? getDemoPendingLifeStep(curPayload) : null;
               return (
                 <button
                   type="button"
@@ -409,11 +411,13 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
                   className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-black text-emerald-200 ring-1 ring-emerald-400/40 hover:bg-emerald-500/30"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  {pendingLife
-                    ? pendingLife.quick
-                      ? `Confirm Decks (${pendingLife.name} · ${pendingLife.readyCount}/${pendingLife.totalCount})`
-                      : `Confirm Life #${pendingLife.lifeNum} (${pendingLife.name})`
-                    : 'Confirm Match on Phones'}
+                  {pendingSwissRound
+                    ? `Start Round ${pendingSwissRound} (Host)`
+                    : pendingLife
+                      ? pendingLife.quick
+                        ? `Confirm Decks (${pendingLife.name} · ${pendingLife.readyCount}/${pendingLife.totalCount})`
+                        : `Confirm Life #${pendingLife.lifeNum} (${pendingLife.name})`
+                      : 'Confirm Match on Phones'}
                 </button>
               );
             })()}

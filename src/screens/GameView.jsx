@@ -840,6 +840,22 @@ function Running({ code, game, results, actions, payouts, me, isHost, index, act
     sendAction(code, me, 'lock', 0, all ? { tvLifeAllReady: true, all: true } : { tvLifeAllReady: true }).catch(() => {});
   };
 
+  // When host is casting Swiss Mode, let the host trigger the start of leader lock-ins once players have found their tables
+  const currentSwissRound = st.current?.n ?? 0;
+  const tvSwissStartPending =
+    isHost &&
+    s.mode === 'swiss' &&
+    game.status === 'running' &&
+    tvCastActive &&
+    currentSwissRound > 0 &&
+    st.live.length > 0 &&
+    !actions.some(
+      (a) => a.type === 'lock' && a.data?.tvSwissStart && Number(a.data?.round ?? a.round) === currentSwissRound
+    );
+  const startTvSwissRound = () => {
+    sendAction(code, me, 'lock', currentSwissRound, { tvSwissStart: true, round: currentSwissRound }).catch(() => {});
+  };
+
   const liveCount = st.live.length;
   return (
     <>
@@ -847,6 +863,24 @@ function Running({ code, game, results, actions, payouts, me, isHost, index, act
         <p className="flex items-center gap-1.5 px-1 text-xs font-bold text-emerald-400">
           <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" /> Live · {liveCount} {liveCount === 1 ? 'table' : 'tables'} playing
         </p>
+      )}
+      {tvSwissStartPending && (
+        <div className="flex items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-sky-500/20 via-ink-850 to-emerald-500/20 p-3.5 ring-2 ring-sky-400/70 shadow-lg animate-pop-in">
+          <div className="min-w-0">
+            <p className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-sky-300">
+              <Cast className="h-3.5 w-3.5" /> TV Broadcast · Swiss Round {currentSwissRound}
+            </p>
+            <p className="mt-0.5 text-sm font-black text-white">Tables are locked on TV</p>
+            <p className="text-[11px] text-zinc-400">Tap Start when players are seated to begin leader lock-ins.</p>
+          </div>
+          <button
+            type="button"
+            onClick={startTvSwissRound}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2.5 text-xs font-black uppercase tracking-wide text-ink-950 shadow-md active:scale-95 transition"
+          >
+            <Check className="h-4 w-4 stroke-[3]" /> Start Round {currentSwissRound}
+          </button>
+        </div>
       )}
       {tvLifePending && tvLifePending.uid === me && (
         <div className="flex items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-rose-500/20 via-ink-850 to-emerald-500/20 p-3.5 ring-2 ring-amber-400/70 shadow-lg animate-pop-in">

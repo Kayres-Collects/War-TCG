@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Compass, Shuffle, Swords, Trophy } from 'lucide-react';
+import { CheckCircle2, Compass, Loader2, Shuffle, Swords, Trophy } from 'lucide-react';
 import { playSfx } from '../lib/sfx';
 import { LeaderArt } from '../components/play/fx';
 import { leaderGradient } from '../play/fxUtils';
@@ -10,6 +10,7 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
   const isPool = game.settings?.decks === 'pool';
   const currentMatches = useMemo(() => st.current?.matches ?? [], [st.current?.matches]);
   const liveMatches = st.live;
+  const currentRound = st.current?.n ?? 1;
 
   // Map matchId -> Set of uids who confirmed on their phone (via lock action with tvReady: true)
   const confirmedByMatch = useMemo(() => {
@@ -23,7 +24,14 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
     return map;
   }, [actions]);
 
-  // Choreography: 'shuffle' (animated table draw) -> 'zoom' -> 'spotlight' -> 'zoomout' -> next table -> 'live'
+  // Whether the host has tapped "Start Round" for this Swiss round (via lock action with tvSwissStart: true)
+  const hostStartedRound = useMemo(() => {
+    return actions.some(
+      (a) => a.type === 'lock' && a.data?.tvSwissStart && Number(a.data?.round ?? a.round) === currentRound
+    );
+  }, [actions, currentRound]);
+
+  // Choreography: 'shuffle' (animated table draw) -> 'ready-wait' (hold until host starts) -> 'zoom' -> 'spotlight' -> 'zoomout' -> next table -> 'live'
   const [phase, setPhase] = useState('shuffle');
   const [queue, setQueue] = useState(() => liveMatches.map((m) => m.id));
   const [activeMatchId, setActiveMatchId] = useState(null);
@@ -58,7 +66,7 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
     return () => clearTimeout(t);
   }, [liveIdsKey, liveMatches]);
 
-  // Host remote commands: 'next' advances to next table; 'replay' replays current round shuffle + intros
+  // Host remote commands: 'next' advances; 'replay' replays current round shuffle
   useEffect(() => {
     if (!command || command.ts === lastCmdTsRef.current) return;
     lastCmdTsRef.current = command.ts;
@@ -66,6 +74,8 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
       if (command.cmd === 'next') {
         if (phase === 'shuffle') {
           setLockedTables(displayMatches.length);
+          setPhase('ready-wait');
+        } else if (phase === 'ready-wait') {
           if (queue.length > 0) {
             setActiveMatchId(queue[0]);
             setPhase('zoom');
@@ -118,15 +128,11 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
         );
       }
 
-      const doneMs = baseLockMs + (tableCount - 1) * perTableMs + 950;
+      // After all tables lock in, hold on 'ready-wait' so names stay on screen until the host starts the round
+      const doneMs = baseLockMs + (tableCount - 1) * perTableMs + 350;
       timers.push(
         setTimeout(() => {
-          if (queue.length > 0) {
-            setActiveMatchId(queue[0]);
-            setPhase('zoom');
-          } else {
-            setPhase('live');
-          }
+          setPhase('ready-wait');
         }, doneMs)
       );
 
@@ -166,6 +172,21 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
     }
   }, [phase, queue, displayMatches.length]);
 
+  // Advance out of 'ready-wait' once the host starts the round
+  useEffect(() => {
+    if (phase !== 'ready-wait' || !hostStartedRound) return;
+    const t = setTimeout(() => {
+      playSfx('whoosh');
+      if (queue.length > 0) {
+        setActiveMatchId(queue[0]);
+        setPhase('zoom');
+      } else {
+        setPhase('live');
+      }
+    }, 250);
+    return () => clearTimeout(t);
+  }, [phase, hostStartedRound, queue]);
+
   const handleSpotlightDone = useCallback(() => {
     setPhase('zoomout');
   }, []);
@@ -189,7 +210,7 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
           <div className="flex items-center gap-3">
             <Compass className="h-6 w-6 shrink-0 text-sky-400" />
             <h2 className="truncate text-2xl font-black uppercase italic tracking-[0.14em] text-white">
-              Swiss · Round {st.current?.n ?? 1}
+              Swiss · Round {currentRound}
               {st.totalRounds ? ` of ${st.totalRounds}` : ''}
             </h2>
           </div>
@@ -207,6 +228,11 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
               <span className="inline-flex items-center gap-2 rounded-full bg-sky-500/20 px-4 py-1.5 text-xs font-black uppercase tracking-[0.22em] text-sky-200 ring-2 ring-sky-400/50 animate-pulse">
                 <Shuffle className="h-4 w-4 text-sky-300" />
                 Shuffling Tables…
+              </span>
+            ) : phase === 'ready-wait' ? (
+              <span className="inline-flex items-center gap-2 rounded-full bg-black/55 px-4 py-1.5 text-xs font-black uppercase tracking-wider text-zinc-200 ring-1 ring-amber-400/45 backdrop-blur">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
+                Tables Locked · Waiting for host to start…
               </span>
             ) : phase === 'shuffle' ? (
               <span className="inline-flex items-center gap-2 rounded-full bg-emerald-500/20 px-4 py-1.5 text-xs font-black uppercase tracking-[0.22em] text-emerald-200 ring-2 ring-emerald-400/50 animate-pop-in">
@@ -240,7 +266,11 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
             const cardB = deckB ? index.byId.get(deckB.leader) : null;
             const readySet = confirmedByMatch.get(m.id);
             const bothReady = Boolean(readySet?.has(m.a) && readySet?.has(m.b));
-            const revealLeaders = phase === 'live' || Boolean(m.result) || bothReady || (phase !== 'shuffle' && !queue.includes(m.id));
+            const revealLeaders =
+              phase === 'live' ||
+              Boolean(m.result) ||
+              bothReady ||
+              (phase !== 'shuffle' && phase !== 'ready-wait' && !queue.includes(m.id));
 
             // While this table is still shuffling, cycle through round competitors' names
             const nPool = Math.max(1, roundUids.length);
@@ -270,7 +300,7 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
                     <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-sky-300 animate-pulse">
                       <Shuffle className="h-3 w-3" /> Drawing…
                     </span>
-                  ) : phase === 'shuffle' ? (
+                  ) : phase === 'shuffle' || phase === 'ready-wait' ? (
                     <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-amber-300">
                       <CheckCircle2 className="h-3 w-3" /> Paired!
                     </span>
