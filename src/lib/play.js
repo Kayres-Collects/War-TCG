@@ -645,20 +645,25 @@ export function initialEvents(game) {
   return planEvents(g, deriveGame(g), 'round');
 }
 
-// Life Mode: the pool is shuffled and dealt round-robin, one leader at a time (also drives the draft animation).
+// Life Mode: the pool is shuffled and dealt evenly round-robin, one leader at a time (also drives the draft animation).
+// Any leftover decks that cannot be evenly distributed across all players are randomly left out (`bench`).
 export function dealLives(roster, pool, seed) {
   const rand = seededRandom(`${seed}|lives`);
   const order = seededShuffle(
     pool.map((d) => d.key),
     rand
   );
+  const perPlayer = roster.length ? Math.floor(order.length / roster.length) : 0;
+  const usableCount = perPlayer * roster.length;
+  const dealtOrder = order.slice(0, usableCount);
+  const bench = order.slice(usableCount);
   const lives = Object.fromEntries(roster.map((p) => [p.uid, []]));
-  const draft = order.map((key, i) => {
+  const draft = dealtOrder.map((key, i) => {
     const uid = roster[i % roster.length].uid;
     lives[uid].push(key);
     return { uid, key, life: Math.floor(i / roster.length) + 1 };
   });
-  return { lives, draft };
+  return { lives, draft, bench };
 }
 
 // What this player should be looking at right now.

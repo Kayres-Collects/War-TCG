@@ -142,6 +142,11 @@ function lobbyProblems(game, players) {
   }
   if (pool && poolSize < 2) problems.push('The deck pool needs at least 2 decks.');
   if (s.mode === 'life' && poolSize < players.length) problems.push(`Life Mode needs at least one leader per player (${poolSize}/${players.length}).`);
+  if (s.mode === 'life' && players.length >= 2 && poolSize >= players.length && poolSize % players.length !== 0) {
+    const each = Math.floor(poolSize / players.length);
+    const leftOut = poolSize % players.length;
+    warnings.push(`${poolSize} decks for ${players.length} players — everyone gets ${each} ${each === 1 ? 'life' : 'lives'} and ${leftOut} random ${leftOut === 1 ? 'deck' : 'decks'} will be left out.`);
+  }
   if (pool && s.mode !== 'life' && poolSize >= 2 && poolSize < Math.min(players.length, s.tables * 2))
     warnings.push(`Only ${poolSize} decks in the pool. Some tables will share a leader.`);
   return { problems, warnings };
