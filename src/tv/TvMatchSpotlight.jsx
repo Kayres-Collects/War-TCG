@@ -112,6 +112,11 @@ export default function TvMatchSpotlight({
   const aIsKing = Boolean(kingUid && match?.a === kingUid);
   const bIsKing = Boolean(kingUid && match?.b === kingUid);
 
+  const poolRef = useRef(pool);
+  useEffect(() => {
+    poolRef.current = pool;
+  }, [pool]);
+
   useEffect(() => {
     if (!spin) {
       playSfx('lockIn');
@@ -121,8 +126,9 @@ export default function TvMatchSpotlight({
     playSfx('whoosh');
     const iv = setInterval(() => {
       playSfx('tick');
-      if (pool.length > 0) {
-        setRoll([pool[Math.floor(Math.random() * pool.length)], pool[Math.floor(Math.random() * pool.length)]]);
+      const curPool = poolRef.current;
+      if (curPool.length > 0) {
+        setRoll([curPool[Math.floor(Math.random() * curPool.length)], curPool[Math.floor(Math.random() * curPool.length)]]);
       }
     }, 80);
     const lock = setTimeout(() => {
@@ -136,7 +142,7 @@ export default function TvMatchSpotlight({
       clearTimeout(lock);
       clearTimeout(boom);
     };
-  }, [pool, spin]);
+  }, [spin]);
 
   const bothConfirmed = Boolean(confirmStatus?.aReady && confirmStatus?.bReady);
   useEffect(() => {

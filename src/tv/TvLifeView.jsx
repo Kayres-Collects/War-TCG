@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Heart, Skull, Smartphone, Swords } from 'lucide-react';
+import { CheckCircle2, Heart, Loader2, Skull, Swords } from 'lucide-react';
 import { dealLives } from '../lib/play';
 import { playSfx } from '../lib/sfx';
-import { LeaderArt, MatchClock } from '../components/play/fx';
+import { LeaderArt } from '../components/play/fx';
 import { leaderGradient } from '../play/fxUtils';
 import { getMatchConfirmStatus } from '../lib/tvCast';
 import TvMatchSpotlight from './TvMatchSpotlight';
+import TvMatchTimer from './TvMatchTimer';
 
 export default function TvLifeView({ game, st, actions = [], names, index, allDecks, command }) {
   const roster = useMemo(() => game.roster ?? [], [game.roster]);
@@ -131,6 +132,16 @@ export default function TvLifeView({ game, st, actions = [], names, index, allDe
     return () => clearTimeout(t);
   }, [command, phase, rolling, currentStep, stepIdx, draftSteps.length, st.deckMap, isLongDraft]);
 
+  // Keep latest deck lookup refs so incoming phone-confirm actions never re-trigger the draft-roll spin effect
+  const allDecksRef = useRef(allDecks);
+  const deckMapRef = useRef(st.deckMap);
+  useEffect(() => {
+    allDecksRef.current = allDecks;
+    deckMapRef.current = st.deckMap;
+  }, [allDecks, st.deckMap]);
+
+  const currentStepKey = currentStep?.key ?? null;
+
   // Life draft choreography: slide-in -> zoom player -> decelerating roll (~2.1s) -> lock & WAIT for player phone confirm -> zoom out -> next player
   useEffect(() => {
     if (phase === 'slide-in') {
@@ -154,7 +165,7 @@ export default function TvLifeView({ game, st, actions = [], names, index, allDe
       return () => clearTimeout(t);
     }
 
-    if (phase === 'draft-roll' && currentStep) {
+    if (phase === 'draft-roll' && currentStepKey) {
       playSfx('whoosh');
       const totalTicks = 18;
       let tickNum = 0;
@@ -164,15 +175,16 @@ export default function TvLifeView({ game, st, actions = [], names, index, allDe
       const stepRoll = () => {
         if (cancelled) return;
         if (tickNum >= totalTicks) {
-          setRollDeck(st.deckMap.get(currentStep.key) ?? null);
+          setRollDeck(deckMapRef.current.get(currentStepKey) ?? null);
           setRolling(false);
           setRevealedCount((c) => Math.max(c, stepIdx + 1));
           playSfx('lockIn');
           return;
         }
         playSfx('tick');
-        if (allDecks.length > 0) {
-          setRollDeck(allDecks[Math.floor(Math.random() * allDecks.length)]);
+        const pool = allDecksRef.current;
+        if (pool.length > 0) {
+          setRollDeck(pool[Math.floor(Math.random() * pool.length)]);
         }
         tickNum++;
         const progress = tickNum / totalTicks;
@@ -199,15 +211,17 @@ export default function TvLifeView({ game, st, actions = [], names, index, allDe
       }, 500);
       return () => clearTimeout(t);
     }
+  }, [phase, roster.length, draftSteps.length, currentStepKey, stepIdx]);
 
-    if (phase === 'live' && matchQueue.length > 0) {
-      const t = setTimeout(() => {
-        setActiveMatchId(matchQueue[0]);
-        setPhase('match-spotlight');
-      }, 0);
-      return () => clearTimeout(t);
-    }
-  }, [phase, roster.length, draftSteps.length, currentStep, stepIdx, allDecks, st.deckMap, matchQueue]);
+  // Launch queued live match spotlights once we're on the Ironman board
+  useEffect(() => {
+    if (phase !== 'live' || matchQueue.length === 0) return;
+    const t = setTimeout(() => {
+      setActiveMatchId(matchQueue[0]);
+      setPhase('match-spotlight');
+    }, 0);
+    return () => clearTimeout(t);
+  }, [phase, matchQueue]);
 
   // Long Draft: once the rolled life locks in, hold until that player confirms on their phone
   useEffect(() => {
@@ -273,36 +287,33 @@ export default function TvLifeView({ game, st, actions = [], names, index, allDe
         <div className="flex justify-center">
           {isQuickDraft ? (
             <span
-              className={`inline-flex items-center gap-2 rounded-full px-5 py-1.5 text-xs font-black uppercase tracking-[0.18em] ring-2 ${
+              className={`inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-black uppercase tracking-wider ring-1 backdrop-blur transition-all ${
                 allQuickConfirmed
-                  ? 'bg-emerald-500/25 text-emerald-200 ring-emerald-400/70 animate-pop-in'
-                  : 'bg-amber-400/20 text-amber-200 ring-amber-400/55 animate-pulse'
+                  ? 'bg-emerald-500/25 text-emerald-200 ring-emerald-400/50 animate-pop-in'
+                  : 'bg-black/55 text-zinc-300 ring-white/15'
               }`}
             >
               {allQuickConfirmed ? (
                 <>
                   <CheckCircle2 className="h-4 w-4 text-emerald-300" />
-                  All Players Ready!
+                  All confirmed on phone
                 </>
               ) : (
                 <>
-                  <Smartphone className="h-4 w-4 text-amber-300" />
-                  Grab Your Decks · {confirmedQuickUids.size}/{roster.length} Ready
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
+                  Waiting for phone confirm… ({confirmedQuickUids.size}/{roster.length})
                 </>
               )}
             </span>
-          ) : !isDrafting && st.live.length > 0 ? (() => {
-            const times = st.live.map((m) => m.dealtAt).filter(Boolean);
-            const earliest = times.length ? Math.min(...times) : null;
-            return earliest ? (
-              <MatchClock
-                dealtAt={earliest}
-                minutes={game.settings?.matchMinutes}
-                overtime={game.settings?.overtimeMinutes}
-                alarm
-              />
-            ) : null;
-          })() : null}
+          ) : phase === 'live' && matchQueue.length === 0 && st.live.length > 0 ? (
+            <TvMatchTimer
+              key={liveIdsKey}
+              liveMatches={st.live}
+              actions={actions}
+              minutes={game.settings?.matchMinutes}
+              overtime={game.settings?.overtimeMinutes}
+            />
+          ) : null}
         </div>
         <div className="flex justify-end">
           {isDrafting && !isQuickDraft && draftSteps.length > 0 && (
@@ -373,12 +384,12 @@ export default function TvLifeView({ game, st, actions = [], names, index, allDe
                 <p className="truncate text-xl font-black text-white">{p.name}</p>
                 {isQuickDraft ? (
                   isQuickReady ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-black uppercase tracking-wider text-emerald-300 ring-1 ring-emerald-400/50 animate-pop-in">
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Decks Ready
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/25 px-3 py-1 text-[11px] font-black uppercase tracking-wider text-emerald-200 ring-1 ring-emerald-400/50 animate-pop-in">
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-300" /> Confirmed on phone
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 px-2.5 py-0.5 text-[11px] font-black uppercase tracking-wider text-amber-300 ring-1 ring-amber-400/40 animate-pulse">
-                      <Smartphone className="h-3.5 w-3.5" /> Confirm on Phone
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-black/55 px-3 py-1 text-[11px] font-black uppercase tracking-wider text-zinc-300 ring-1 ring-white/15">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" /> Waiting for phone confirm…
                     </span>
                   )
                 ) : isOut ? (
@@ -461,16 +472,21 @@ export default function TvLifeView({ game, st, actions = [], names, index, allDe
                 <span className="text-xs font-black uppercase tracking-[0.25em] text-zinc-300/80">
                   Shuffling Decks…
                 </span>
-              ) : stepConfirmed ? (
-                <span className="inline-flex items-center gap-2 rounded-full bg-emerald-500/25 px-5 py-2 text-xs font-black uppercase tracking-wider text-emerald-200 ring-2 ring-emerald-400/70 shadow-[0_0_25px_rgba(52,211,153,0.45)] animate-pop-in">
-                  <CheckCircle2 className="h-4 w-4 text-emerald-300" />
-                  {names.get(currentStep.uid)} Confirmed!
-                </span>
               ) : (
-                <span className="inline-flex items-center gap-2 rounded-full bg-amber-400/20 px-5 py-2 text-xs font-black uppercase tracking-wider text-amber-200 ring-2 ring-amber-400/60 animate-pulse">
-                  <Smartphone className="h-4 w-4 text-amber-300" />
-                  Waiting for {names.get(currentStep.uid)} to grab deck &amp; confirm on phone…
-                </span>
+                <div
+                  className={`inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-black uppercase tracking-wider ring-1 backdrop-blur transition-all ${
+                    stepConfirmed
+                      ? 'bg-emerald-500/25 text-emerald-200 ring-emerald-400/50 animate-pop-in'
+                      : 'bg-black/55 text-zinc-300 ring-white/15'
+                  }`}
+                >
+                  {stepConfirmed ? (
+                    <CheckCircle2 className="h-4 w-4 text-emerald-300" />
+                  ) : (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" />
+                  )}
+                  {stepConfirmed ? 'Confirmed on phone' : 'Waiting for phone confirm…'}
+                </div>
               )}
             </div>
           </div>

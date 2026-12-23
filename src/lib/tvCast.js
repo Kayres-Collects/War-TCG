@@ -27,6 +27,27 @@ export function getMatchConfirmStatus(actions, match) {
   return { aReady, bReady };
 }
 
+// Returns the timestamp (ms) when the TV match timer should start counting down:
+// prefers the latest phone-confirm timestamp across the active live matches so the clock
+// never ticks down during intro animations or lock-in phases; falls back to fallbackStartMs
+// (when the TV entered the live table screen) or earliest dealtAt.
+export function getTvTimerStart(liveMatches, actions, fallbackStartMs = null) {
+  const matches = (liveMatches || []).filter(Boolean);
+  if (!matches.length) return null;
+  const ids = new Set(matches.map((m) => m.id));
+  let latestConfirm = 0;
+  for (const a of actions || []) {
+    if (a.type === 'lock' && a.data?.tvReady && ids.has(a.data?.matchId)) {
+      const ts = typeof a.at === 'number' ? a.at : typeof a.at?.toMillis === 'function' ? a.at.toMillis() : 0;
+      if (ts > latestConfirm) latestConfirm = ts;
+    }
+  }
+  if (latestConfirm > 0) return latestConfirm;
+  if (fallbackStartMs) return fallbackStartMs;
+  const dealtTimes = matches.map((m) => m.dealtAt).filter(Boolean);
+  return dealtTimes.length ? Math.min(...dealtTimes) : null;
+}
+
 export function getSavedCastAppId() {
   try {
     const saved = localStorage.getItem(CAST_APP_ID_KEY);

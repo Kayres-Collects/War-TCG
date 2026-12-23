@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Film, Sparkles, Trophy } from 'lucide-react';
 import { getMatchConfirmStatus } from '../lib/tvCast';
-import { LeaderArt, MatchClock } from '../components/play/fx';
+import { LeaderArt } from '../components/play/fx';
 import { leaderGradient } from '../play/fxUtils';
 import TvMatchSpotlight from './TvMatchSpotlight';
+import TvMatchTimer from './TvMatchTimer';
 
 export default function TvMovieView({ game, st, actions = [], names, index, allDecks = [], command }) {
   const movie = st.movie;
@@ -60,12 +61,13 @@ export default function TvMovieView({ game, st, actions = [], names, index, allD
           </h2>
         </div>
         <div className="flex justify-center">
-          {match?.dealtAt && !match.result && !showSpotlight && (
-            <MatchClock
-              dealtAt={match.dealtAt}
+          {match && !match.result && !showSpotlight && (
+            <TvMatchTimer
+              key={match.id}
+              liveMatches={[match]}
+              actions={actions}
               minutes={game?.settings?.matchMinutes}
               overtime={game?.settings?.overtimeMinutes}
-              alarm
             />
           )}
         </div>

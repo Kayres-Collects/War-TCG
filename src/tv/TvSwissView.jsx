@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Compass, Shuffle, Swords, Trophy } from 'lucide-react';
 import { playSfx } from '../lib/sfx';
-import { LeaderArt, MatchClock } from '../components/play/fx';
+import { LeaderArt } from '../components/play/fx';
 import { leaderGradient } from '../play/fxUtils';
 import TvMatchSpotlight from './TvMatchSpotlight';
+import TvMatchTimer from './TvMatchTimer';
 
 export default function TvSwissView({ game, st, actions = [], names, index, allDecks, command }) {
   const isPool = game.settings?.decks === 'pool';
@@ -178,11 +179,6 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
       }
     : null;
 
-  const earliestDealtAt = useMemo(() => {
-    const times = liveMatches.map((m) => m.dealtAt).filter(Boolean);
-    return times.length ? Math.min(...times) : null;
-  }, [liveMatches]);
-
   const isShufflingBoard = phase === 'shuffle' && lockedTables < displayMatches.length;
 
   return (
@@ -199,12 +195,13 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
           </div>
 
           <div className="flex justify-center">
-            {phase === 'live' && earliestDealtAt ? (
-              <MatchClock
-                dealtAt={earliestDealtAt}
+            {phase === 'live' && liveMatches.length > 0 ? (
+              <TvMatchTimer
+                key={liveIdsKey}
+                liveMatches={liveMatches}
+                actions={actions}
                 minutes={game.settings?.matchMinutes}
                 overtime={game.settings?.overtimeMinutes}
-                alarm
               />
             ) : isShufflingBoard ? (
               <span className="inline-flex items-center gap-2 rounded-full bg-sky-500/20 px-4 py-1.5 text-xs font-black uppercase tracking-[0.22em] text-sky-200 ring-2 ring-sky-400/50 animate-pulse">

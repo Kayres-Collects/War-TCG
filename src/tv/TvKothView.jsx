@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Crown, Flame, Swords, Trophy } from 'lucide-react';
 import { playSfx } from '../lib/sfx';
 import { getMatchConfirmStatus } from '../lib/tvCast';
-import { FitText, LeaderArt, MatchClock } from '../components/play/fx';
+import { FitText, LeaderArt } from '../components/play/fx';
 import { leaderGradient } from '../play/fxUtils';
 import TvMatchSpotlight from './TvMatchSpotlight';
+import TvMatchTimer from './TvMatchTimer';
 
 const BOLT_FRAMES = [
   {
@@ -454,12 +455,13 @@ export default function TvKothView({ game, st, actions = [], names, index, allDe
               </h2>
             </div>
             <div className="flex justify-center">
-              {liveMatch?.dealtAt && (
-                <MatchClock
-                  dealtAt={liveMatch.dealtAt}
+              {liveMatch && (
+                <TvMatchTimer
+                  key={liveMatch.id}
+                  liveMatches={[liveMatch]}
+                  actions={actions}
                   minutes={game.settings?.matchMinutes}
                   overtime={game.settings?.overtimeMinutes}
-                  alarm
                 />
               )}
             </div>

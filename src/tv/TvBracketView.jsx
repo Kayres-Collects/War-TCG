@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownRight, Crown, Flame, RotateCcw, Skull, Swords, Trophy } from 'lucide-react';
 import { playSfx } from '../lib/sfx';
-import { FitText, LeaderArt, MatchClock } from '../components/play/fx';
+import { FitText, LeaderArt } from '../components/play/fx';
 import { leaderGradient } from '../play/fxUtils';
 import { getMatchConfirmStatus } from '../lib/tvCast';
 import TvMatchSpotlight from './TvMatchSpotlight';
+import TvMatchTimer from './TvMatchTimer';
 
 function nextPow2(n) {
   let p = 2;
@@ -862,7 +863,7 @@ function BracketTreeCanvas({
   );
 }
 
-function ActiveTablesGrid({ liveMatches, names, index, title, matchMinutes, overtimeMinutes }) {
+function ActiveTablesGrid({ liveMatches, actions, names, index, title, matchMinutes, overtimeMinutes }) {
   const cols =
     liveMatches.length <= 1
       ? 'grid-cols-1 max-w-4xl'
@@ -872,8 +873,7 @@ function ActiveTablesGrid({ liveMatches, names, index, title, matchMinutes, over
           ? 'grid-cols-2 max-w-7xl'
           : 'grid-cols-2 xl:grid-cols-3 max-w-[96rem]';
 
-  const dealtTimes = liveMatches.map((m) => m.dealtAt).filter(Boolean);
-  const earliestDealtAt = dealtTimes.length ? Math.min(...dealtTimes) : null;
+  const timerKey = liveMatches.map((m) => m.id).join(',');
 
   return (
     <div className="flex h-full w-full flex-col items-center px-6 py-4">
@@ -888,9 +888,13 @@ function ActiveTablesGrid({ liveMatches, names, index, title, matchMinutes, over
           </span>
         </div>
         <div className="flex justify-center">
-          {earliestDealtAt && (
-            <MatchClock dealtAt={earliestDealtAt} minutes={matchMinutes} overtime={overtimeMinutes} alarm />
-          )}
+          <TvMatchTimer
+            key={timerKey}
+            liveMatches={liveMatches}
+            actions={actions}
+            minutes={matchMinutes}
+            overtime={overtimeMinutes}
+          />
         </div>
         <div />
       </div>
@@ -1274,6 +1278,7 @@ export default function TvBracketView({ game, st, actions = [], names, index, al
       {showingTables ? (
         <ActiveTablesGrid
           liveMatches={st.live}
+          actions={actions}
           names={names}
           index={index}
           title={st.current?.label || `Round ${st.current?.n ?? 1} · Active Tables`}
