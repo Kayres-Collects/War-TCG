@@ -347,7 +347,8 @@ function BracketTreeCanvas({
   arrivingUids,
   advanceConnected,
   advanceKey,
-  championLeaders = []
+  championLeaders = [],
+  championRevealed = true
 }) {
   const { isDouble, winnersCols, losersCols, grandFinalMatch } = trees;
   const containerRef = useRef(null);
@@ -368,9 +369,10 @@ function BracketTreeCanvas({
   const mainCols = Math.max(winnersCols.length, losersCols.length);
   const grandColX = mainCols * (colW + colGap);
   const champX = isDouble ? grandColX + colW + colGap : mainCols * (colW + colGap);
-  const hasChampLeaders = Boolean(st.champion && championLeaders.length > 0);
-  const champW = hasChampLeaders && championLeaders.length > 1 ? 244 : st.champion ? 196 : 160;
-  const champH = hasChampLeaders ? 172 : 88;
+  const showChampion = Boolean(st.champion && championRevealed);
+  const hasChampLeaders = Boolean(showChampion && championLeaders.length > 0);
+  const champW = st.champion && championLeaders.length > 1 ? 244 : st.champion ? 196 : 160;
+  const champH = st.champion && championLeaders.length > 0 ? 172 : 88;
   const totalW = champX + champW + 16;
   const headerH = 34;
   const totalH = headerH + wBandH + (isDouble ? sectionGap + headerH + lBandH : 0) + 16;
@@ -811,9 +813,11 @@ function BracketTreeCanvas({
         {/* Championship Trophy Node */}
         <div
           className={`absolute flex flex-col items-center justify-center rounded-2xl bg-gradient-to-br from-amber-500/30 via-ink-850 to-ink-900 p-3 text-center transition-all duration-700 ${
-            st.champion
-              ? 'ring-2 ring-amber-400 shadow-[0_0_50px_rgba(251,191,36,0.45)]'
-              : 'ring-2 ring-amber-400/50 shadow-[0_0_30px_rgba(251,191,36,0.2)]'
+            zoomTargetId === '__CHAMPION__'
+              ? 'z-30 ring-4 ring-amber-400 shadow-[0_0_65px_rgba(251,191,36,0.75)]'
+              : showChampion
+                ? 'ring-2 ring-amber-400 shadow-[0_0_50px_rgba(251,191,36,0.45)]'
+                : 'ring-2 ring-amber-400/50 shadow-[0_0_30px_rgba(251,191,36,0.2)]'
           }`}
           style={{ left: champX, top: layout.champY, width: champW, height: champH }}
         >
@@ -823,26 +827,34 @@ function BracketTreeCanvas({
               Champion
             </span>
           </div>
-          <p className="mt-1 w-full truncate text-sm font-black text-white drop-shadow">
-            {st.champion ? names.get(st.champion) || 'Champion' : 'TBD'}
-          </p>
-          {hasChampLeaders && (
-            <div className="mt-2 flex items-center justify-center gap-1.5">
-              {championLeaders.slice(0, 4).map((deck, idx) => (
-                <LeaderArt
-                  key={`${deck.key || deck.leader}-${idx}`}
-                  deck={deck}
-                  index={index}
-                  className={`${
-                    championLeaders.length === 1
-                      ? 'w-16'
-                      : championLeaders.length === 2
-                        ? 'w-14'
-                        : 'w-11'
-                  } rounded-lg border-2 border-amber-300/65 shadow-lg`}
-                />
-              ))}
+          {showChampion ? (
+            <div className="mt-1 flex w-full flex-col items-center animate-pop-in">
+              <p className="w-full truncate text-sm font-black text-white drop-shadow">
+                {names.get(st.champion) || 'Champion'}
+              </p>
+              {hasChampLeaders && (
+                <div className="mt-2 flex items-center justify-center gap-1.5">
+                  {championLeaders.slice(0, 4).map((deck, idx) => (
+                    <LeaderArt
+                      key={`${deck.key || deck.leader}-${idx}`}
+                      deck={deck}
+                      index={index}
+                      className={`${
+                        championLeaders.length === 1
+                          ? 'w-16'
+                          : championLeaders.length === 2
+                            ? 'w-14'
+                            : 'w-11'
+                      } rounded-lg border-2 border-amber-300/65 shadow-lg`}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
+          ) : (
+            <p className="mt-1.5 text-xs font-black uppercase tracking-[0.25em] text-zinc-500">
+              {zoomTargetId === '__CHAMPION__' ? 'Crowning…' : 'TBD'}
+            </p>
           )}
         </div>
       </div>
@@ -965,9 +977,9 @@ export default function TvBracketView({ game, st, actions = [], names, index, al
 
   // Choreography phases:
   // 'build' -> 'zoom' -> 'spotlight' -> 'zoomout' -> ... -> 'tables'
-  // When matches finish: 'advance' -> ('champion-splash' if finished, else 'zoom'/'tables')
-  // Finale: 'champion-splash' -> 'champion-zoomout' -> 'champion-bracket'
-  const [phase, setPhase] = useState(() => (st.finished && st.champion ? 'champion-splash' : 'build'));
+  // When matches finish: 'advance' -> ('champion-zoomin' if finished, else 'zoom'/'tables')
+  // Finale: 'champion-pre' -> 'champion-zoomin' -> 'champion-splash' -> 'champion-reveal' -> 'champion-bracket'
+  const [phase, setPhase] = useState(() => (st.finished && st.champion ? 'champion-pre' : 'build'));
   const [queue, setQueue] = useState(() => (st.finished ? [] : st.live.map((m) => m.id)));
   const [activeMatchId, setActiveMatchId] = useState(null);
   const [showBracketView, setShowBracketView] = useState(false);
@@ -1011,12 +1023,21 @@ export default function TvBracketView({ game, st, actions = [], names, index, al
     return () => clearTimeout(t);
   }, [doneIdsKey, st.matches, game.settings?.doubleElim]);
 
-  // If tournament finishes without going through 'advance' (e.g. reopened/direct end), trigger Champion finale
+  // If tournament finishes without going through 'advance' (e.g. direct end), start Champion finale from full bracket
   useEffect(() => {
     if (!st.finished || !st.champion || champCelebratedRef.current) return;
-    if (phase === 'advance' || phase === 'champion-splash' || phase === 'champion-zoomout' || phase === 'champion-bracket') return;
+    if (
+      phase === 'advance' ||
+      phase === 'champion-pre' ||
+      phase === 'champion-zoomin' ||
+      phase === 'champion-splash' ||
+      phase === 'champion-reveal' ||
+      phase === 'champion-bracket'
+    ) {
+      return;
+    }
     champCelebratedRef.current = true;
-    const t = setTimeout(() => setPhase('champion-splash'), 0);
+    const t = setTimeout(() => setPhase('champion-pre'), 0);
     return () => clearTimeout(t);
   }, [st.finished, st.champion, phase]);
 
@@ -1038,15 +1059,19 @@ export default function TvBracketView({ game, st, actions = [], names, index, al
     lastCmdTsRef.current = command.ts;
     const t = setTimeout(() => {
       if (command.cmd === 'next') {
-        if (phase === 'champion-splash') {
-          setPhase('champion-zoomout');
+        if (phase === 'champion-pre' || phase === 'champion-zoomin') {
+          setPhase('champion-splash');
+        } else if (phase === 'champion-splash') {
+          setPhase('champion-reveal');
+        } else if (phase === 'champion-reveal') {
+          setPhase('champion-bracket');
         } else if (phase === 'build' || phase === 'round-preview' || phase === 'advance') {
           setJustDoneIds(null);
           setArrivingUids(null);
           setAdvanceConnected(true);
           if (st.finished && st.champion) {
             champCelebratedRef.current = true;
-            setPhase('champion-splash');
+            setPhase('champion-zoomin');
           } else if (queue.length > 0) {
             setActiveMatchId(queue[0]);
             setPhase('zoom');
@@ -1060,7 +1085,7 @@ export default function TvBracketView({ game, st, actions = [], names, index, al
         }
       } else if (command.cmd === 'replay') {
         if (st.finished && st.champion) {
-          setPhase('champion-splash');
+          setPhase('champion-pre');
           return;
         }
         seenRevealedRef.current.clear();
@@ -1079,20 +1104,33 @@ export default function TvBracketView({ game, st, actions = [], names, index, al
 
   // Choreography state machine
   useEffect(() => {
+    if (phase === 'champion-pre') {
+      // Briefly show the full bracket before zooming into the Champion node
+      const t = setTimeout(() => setPhase('champion-zoomin'), 650);
+      return () => clearTimeout(t);
+    }
+
+    if (phase === 'champion-zoomin') {
+      playSfx('whoosh');
+      const t = setTimeout(() => setPhase('champion-splash'), 900);
+      return () => clearTimeout(t);
+    }
+
     if (phase === 'champion-splash') {
       playSfx('champion');
       const cheer = setTimeout(() => playSfx('cheer'), 500);
-      const zoomOut = setTimeout(() => setPhase('champion-zoomout'), 4200);
+      const closeSplash = setTimeout(() => setPhase('champion-reveal'), 4000);
       return () => {
         clearTimeout(cheer);
-        clearTimeout(zoomOut);
+        clearTimeout(closeSplash);
       };
     }
 
-    if (phase === 'champion-zoomout') {
-      // Briefly mount zoomed in on the Champion slot, then smoothly zoom out to the full finished bracket!
-      const t = setTimeout(() => setPhase('champion-bracket'), 140);
-      return () => clearTimeout(t);
+    if (phase === 'champion-reveal') {
+      // Splash closed while still zoomed in -> Champion node pops in with name & leaders, then zooms out!
+      playSfx('lockIn');
+      const zoomOut = setTimeout(() => setPhase('champion-bracket'), 1400);
+      return () => clearTimeout(zoomOut);
     }
 
     if (phase === 'advance') {
@@ -1106,7 +1144,7 @@ export default function TvBracketView({ game, st, actions = [], names, index, al
         setArrivingUids(null);
         if (st.finished && st.champion) {
           champCelebratedRef.current = true;
-          setPhase('champion-splash');
+          setPhase('champion-zoomin');
         } else if (queue.length > 0) {
           setActiveMatchId(queue[0]);
           setPhase('zoom');
@@ -1178,11 +1216,12 @@ export default function TvBracketView({ game, st, actions = [], names, index, al
   const spotlightMatch = activeMatchId ? st.byId.get(activeMatchId) : null;
   const showingTables = phase === 'tables' && st.live.length > 0 && !showBracketView;
   const zoomTarget =
-    phase === 'champion-zoomout'
+    phase === 'champion-zoomin' || phase === 'champion-splash' || phase === 'champion-reveal'
       ? '__CHAMPION__'
       : phase === 'zoom' || phase === 'spotlight'
         ? activeMatchId
         : null;
+  const championRevealed = phase === 'champion-reveal' || phase === 'champion-bracket';
 
   return (
     <div className="relative flex h-full w-full flex-col overflow-hidden">
@@ -1199,7 +1238,7 @@ export default function TvBracketView({ game, st, actions = [], names, index, al
         <div className="absolute right-6 top-4 z-30 flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setPhase('champion-splash')}
+            onClick={() => setPhase('champion-pre')}
             className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/20 px-4 py-1.5 text-xs font-black uppercase tracking-wider text-amber-200 ring-1 ring-amber-400/45 backdrop-blur hover:bg-amber-400/30"
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -1242,6 +1281,7 @@ export default function TvBracketView({ game, st, actions = [], names, index, al
           advanceConnected={advanceConnected}
           advanceKey={advanceKey}
           championLeaders={championLeaders}
+          championRevealed={championRevealed}
         />
       )}
 
