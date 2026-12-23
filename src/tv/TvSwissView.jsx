@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Compass, Swords, Trophy } from 'lucide-react';
-import { LeaderArt } from '../components/play/fx';
+import { CheckCircle2, Compass, Shuffle, Swords, Trophy } from 'lucide-react';
+import { playSfx } from '../lib/sfx';
+import { LeaderArt, MatchClock } from '../components/play/fx';
 import { leaderGradient } from '../play/fxUtils';
 import TvMatchSpotlight from './TvMatchSpotlight';
 
@@ -21,12 +22,29 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
     return map;
   }, [actions]);
 
-  // Choreography: 'slide-in' -> 'zoom' -> 'spotlight' -> 'zoomout' -> next table -> 'live'
-  const [phase, setPhase] = useState('slide-in');
+  // Choreography: 'shuffle' (animated table draw) -> 'zoom' -> 'spotlight' -> 'zoomout' -> next table -> 'live'
+  const [phase, setPhase] = useState('shuffle');
   const [queue, setQueue] = useState(() => liveMatches.map((m) => m.id));
   const [activeMatchId, setActiveMatchId] = useState(null);
+  const [shuffleTick, setShuffleTick] = useState(0);
+  const [lockedTables, setLockedTables] = useState(0);
   const seenRevealedRef = useRef(new Set(liveMatches.map((m) => m.id)));
   const lastCmdTsRef = useRef(0);
+
+  const displayMatches = liveMatches.length > 0 ? liveMatches : currentMatches;
+
+  // Pool of player UIDs in the current round for the table-draw shuffle animation
+  const roundUids = useMemo(() => {
+    const set = new Set();
+    for (const m of displayMatches) {
+      if (m.a) set.add(m.a);
+      if (m.b) set.add(m.b);
+    }
+    if (set.size < 2) {
+      for (const p of game.roster ?? []) set.add(p.uid);
+    }
+    return [...set];
+  }, [displayMatches, game.roster]);
 
   const liveIdsKey = liveMatches.map((m) => m.id).join(',');
   useEffect(() => {
@@ -39,13 +57,21 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
     return () => clearTimeout(t);
   }, [liveIdsKey, liveMatches]);
 
-  // Host remote commands: 'next' advances to next table; 'replay' replays current round intro
+  // Host remote commands: 'next' advances to next table; 'replay' replays current round shuffle + intros
   useEffect(() => {
     if (!command || command.ts === lastCmdTsRef.current) return;
     lastCmdTsRef.current = command.ts;
     const t = setTimeout(() => {
       if (command.cmd === 'next') {
-        if (phase === 'spotlight' || phase === 'zoom') {
+        if (phase === 'shuffle') {
+          setLockedTables(displayMatches.length);
+          if (queue.length > 0) {
+            setActiveMatchId(queue[0]);
+            setPhase('zoom');
+          } else {
+            setPhase('live');
+          }
+        } else if (phase === 'spotlight' || phase === 'zoom') {
           setPhase('zoomout');
         }
       } else if (command.cmd === 'replay') {
@@ -53,25 +79,60 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
         const ids = liveMatches.map((m) => m.id);
         ids.forEach((id) => seenRevealedRef.current.add(id));
         setActiveMatchId(null);
+        setLockedTables(0);
         setQueue(ids);
-        setPhase('slide-in');
+        setPhase('shuffle');
       }
     }, 0);
     return () => clearTimeout(t);
-  }, [command, phase, liveMatches]);
+  }, [command, phase, liveMatches, displayMatches.length, queue]);
 
   useEffect(() => {
-    if (phase === 'slide-in') {
-      const delay = Math.min(2000, 900 + currentMatches.length * 180);
-      const t = setTimeout(() => {
-        if (queue.length > 0) {
-          setActiveMatchId(queue[0]);
-          setPhase('zoom');
-        } else {
-          setPhase('live');
-        }
-      }, delay);
-      return () => clearTimeout(t);
+    if (phase === 'shuffle') {
+      const tableCount = displayMatches.length;
+      if (tableCount === 0) {
+        const t = setTimeout(() => setPhase('live'), 0);
+        return () => clearTimeout(t);
+      }
+
+      playSfx('whoosh');
+      const timers = [];
+      const iv = setInterval(() => {
+        setShuffleTick((n) => n + 1);
+        playSfx('tick');
+      }, 90);
+
+      // Lock each table sequentially after an initial 950ms full-board scramble
+      const baseLockMs = 950;
+      const perTableMs = 420;
+      for (let i = 0; i < tableCount; i++) {
+        timers.push(
+          setTimeout(() => {
+            setLockedTables(i + 1);
+            playSfx('lockIn');
+            if (i === tableCount - 1) {
+              clearInterval(iv);
+            }
+          }, baseLockMs + i * perTableMs)
+        );
+      }
+
+      const doneMs = baseLockMs + (tableCount - 1) * perTableMs + 950;
+      timers.push(
+        setTimeout(() => {
+          if (queue.length > 0) {
+            setActiveMatchId(queue[0]);
+            setPhase('zoom');
+          } else {
+            setPhase('live');
+          }
+        }, doneMs)
+      );
+
+      return () => {
+        clearInterval(iv);
+        timers.forEach(clearTimeout);
+      };
     }
 
     if (phase === 'zoom') {
@@ -96,12 +157,13 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
 
     if (phase === 'live' && queue.length > 0) {
       const t = setTimeout(() => {
-        setActiveMatchId(queue[0]);
-        setPhase('slide-in');
+        setActiveMatchId(null);
+        setLockedTables(0);
+        setPhase('shuffle');
       }, 0);
       return () => clearTimeout(t);
     }
-  }, [phase, queue, currentMatches.length]);
+  }, [phase, queue, displayMatches.length]);
 
   const handleSpotlightDone = useCallback(() => {
     setPhase('zoomout');
@@ -116,25 +178,54 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
       }
     : null;
 
-  const displayMatches = liveMatches.length > 0 ? liveMatches : currentMatches;
+  const earliestDealtAt = useMemo(() => {
+    const times = liveMatches.map((m) => m.dealtAt).filter(Boolean);
+    return times.length ? Math.min(...times) : null;
+  }, [liveMatches]);
+
+  const isShufflingBoard = phase === 'shuffle' && lockedTables < displayMatches.length;
 
   return (
     <div className="relative flex h-full w-full gap-6 overflow-hidden px-6 py-5">
       {/* Main Tables Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="mb-4 flex items-center justify-between gap-3">
+        <div className="mb-4 grid grid-cols-3 items-center gap-3">
           <div className="flex items-center gap-3">
-            <Compass className="h-6 w-6 text-sky-400" />
-            <h2 className="text-2xl font-black uppercase italic tracking-[0.14em] text-white">
+            <Compass className="h-6 w-6 shrink-0 text-sky-400" />
+            <h2 className="truncate text-2xl font-black uppercase italic tracking-[0.14em] text-white">
               Swiss · Round {st.current?.n ?? 1}
               {st.totalRounds ? ` of ${st.totalRounds}` : ''}
             </h2>
           </div>
-          {st.current?.byes?.length > 0 && (
-            <span className="rounded-full bg-amber-400/15 px-3.5 py-1 text-xs font-black uppercase tracking-wider text-amber-300 ring-1 ring-amber-400/35">
-              Bye: {st.current.byes.map((u) => names.get(u)).join(', ')}
-            </span>
-          )}
+
+          <div className="flex justify-center">
+            {phase === 'live' && earliestDealtAt ? (
+              <MatchClock
+                dealtAt={earliestDealtAt}
+                minutes={game.settings?.matchMinutes}
+                overtime={game.settings?.overtimeMinutes}
+                alarm
+              />
+            ) : isShufflingBoard ? (
+              <span className="inline-flex items-center gap-2 rounded-full bg-sky-500/20 px-4 py-1.5 text-xs font-black uppercase tracking-[0.22em] text-sky-200 ring-2 ring-sky-400/50 animate-pulse">
+                <Shuffle className="h-4 w-4 text-sky-300" />
+                Shuffling Tables…
+              </span>
+            ) : phase === 'shuffle' ? (
+              <span className="inline-flex items-center gap-2 rounded-full bg-emerald-500/20 px-4 py-1.5 text-xs font-black uppercase tracking-[0.22em] text-emerald-200 ring-2 ring-emerald-400/50 animate-pop-in">
+                <CheckCircle2 className="h-4 w-4 text-emerald-300" />
+                Tables Locked!
+              </span>
+            ) : null}
+          </div>
+
+          <div className="flex justify-end">
+            {st.current?.byes?.length > 0 && (
+              <span className="rounded-full bg-amber-400/15 px-3.5 py-1 text-xs font-black uppercase tracking-wider text-amber-300 ring-1 ring-amber-400/35">
+                Bye: {st.current.byes.map((u) => names.get(u)).join(', ')}
+              </span>
+            )}
+          </div>
         </div>
 
         <div
@@ -144,31 +235,49 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
         >
           {displayMatches.map((m, idx) => {
             const focused = (phase === 'zoom' || phase === 'spotlight') && activeMatchId === m.id;
+            const tableShuffling = phase === 'shuffle' && idx >= lockedTables;
+            const justLocked = phase === 'shuffle' && idx === lockedTables - 1;
             const deckA = m.decks?.[m.a];
             const deckB = m.decks?.[m.b];
             const cardA = deckA ? index.byId.get(deckA.leader) : null;
             const cardB = deckB ? index.byId.get(deckB.leader) : null;
             const readySet = confirmedByMatch.get(m.id);
             const bothReady = Boolean(readySet?.has(m.a) && readySet?.has(m.b));
-            const revealLeaders = phase === 'live' || Boolean(m.result) || bothReady || (phase !== 'slide-in' && !queue.includes(m.id));
+            const revealLeaders = phase === 'live' || Boolean(m.result) || bothReady || (phase !== 'shuffle' && !queue.includes(m.id));
+
+            // While this table is still shuffling, cycle through round competitors' names
+            const nPool = Math.max(1, roundUids.length);
+            const shownAUid = tableShuffling ? roundUids[(shuffleTick + idx * 3) % nPool] : m.a;
+            const shownBUid = tableShuffling ? roundUids[(shuffleTick * 2 + idx * 5 + 1) % nPool] : m.b;
 
             return (
               <div
                 key={m.id}
-                className={`relative overflow-hidden rounded-3xl bg-ink-850 transition-all duration-700 ${
+                className={`relative overflow-hidden rounded-3xl bg-ink-850 transition-all duration-500 ${
                   focused
                     ? 'z-30 scale-110 ring-4 ring-amber-400 shadow-[0_0_60px_rgba(251,191,36,0.55)]'
                     : activeMatchId && (phase === 'zoom' || phase === 'spotlight')
                       ? 'scale-95 opacity-30'
-                      : 'ring-1 ring-white/15 shadow-xl'
-                } ${phase === 'slide-in' ? 'animate-pop-in' : ''}`}
-                style={{ animationDelay: phase === 'slide-in' ? `${idx * 140}ms` : undefined }}
+                      : tableShuffling
+                        ? 'ring-2 ring-sky-400/55 shadow-[0_0_30px_rgba(56,189,248,0.22)]'
+                        : justLocked
+                          ? 'scale-[1.03] ring-2 ring-amber-400 shadow-[0_0_40px_rgba(251,191,36,0.45)]'
+                          : 'ring-1 ring-white/15 shadow-xl'
+                }`}
               >
                 <div className="flex items-center justify-between border-b border-white/10 bg-black/50 px-4 py-2">
                   <span className="flex items-center gap-1.5 text-sm font-black uppercase tracking-[0.2em] text-sky-300">
                     <Swords className="h-3.5 w-3.5" /> Table {m.table ?? idx + 1}
                   </span>
-                  {m.result ? (
+                  {tableShuffling ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-sky-300 animate-pulse">
+                      <Shuffle className="h-3 w-3" /> Drawing…
+                    </span>
+                  ) : phase === 'shuffle' ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-amber-300">
+                      <CheckCircle2 className="h-3 w-3" /> Paired!
+                    </span>
+                  ) : m.result ? (
                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-black uppercase text-emerald-300">
                       <Trophy className="h-3 w-3" /> {names.get(m.winner)} won
                     </span>
@@ -185,11 +294,11 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
 
                 <div className="relative grid grid-cols-2">
                   {[
-                    { uid: m.a, deck: deckA, card: cardA },
-                    { uid: m.b, deck: deckB, card: cardB }
+                    { key: 'a', uid: shownAUid, deck: deckA, card: cardA },
+                    { key: 'b', uid: shownBUid, deck: deckB, card: cardB }
                   ].map((side) => (
                     <div
-                      key={side.uid}
+                      key={side.key}
                       className="relative flex flex-col items-center gap-2.5 p-4 text-center transition-all"
                       style={revealLeaders && side.card ? leaderGradient(side.card) : { backgroundColor: '#17171d' }}
                     >
@@ -202,11 +311,25 @@ export default function TvSwissView({ game, st, actions = [], names, index, allD
                             className="w-24 lg:w-28 rounded-xl border-2 border-white/25 shadow-lg"
                           />
                         ) : (
-                          <div className="grid aspect-[63/88] w-24 lg:w-28 place-items-center rounded-xl border-2 border-dashed border-white/15 bg-black/40 text-2xl font-black text-zinc-600">
+                          <div
+                            className={`grid aspect-[63/88] w-24 lg:w-28 place-items-center rounded-xl border-2 border-dashed bg-black/40 text-2xl font-black transition-all ${
+                              tableShuffling
+                                ? 'border-sky-400/50 text-sky-300/70 animate-pulse'
+                                : 'border-white/15 text-zinc-600'
+                            }`}
+                          >
                             ?
                           </div>
                         )}
-                        <p className="max-w-[12rem] truncate text-lg font-black text-white drop-shadow">
+                        <p
+                          className={`max-w-[12rem] truncate text-lg font-black drop-shadow transition-colors ${
+                            tableShuffling
+                              ? 'text-sky-200'
+                              : justLocked
+                                ? 'text-amber-200 animate-pop-in'
+                                : 'text-white'
+                          }`}
+                        >
                           {names.get(side.uid)}
                         </p>
                         {revealLeaders && side.deck && (

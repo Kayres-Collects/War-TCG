@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Heart, Skull, Swords } from 'lucide-react';
+import { CheckCircle2, Heart, Skull, Smartphone, Swords } from 'lucide-react';
 import { dealLives } from '../lib/play';
 import { playSfx } from '../lib/sfx';
-import { LeaderArt } from '../components/play/fx';
+import { LeaderArt, MatchClock } from '../components/play/fx';
 import { leaderGradient } from '../play/fxUtils';
 import { getMatchConfirmStatus } from '../lib/tvCast';
 import TvMatchSpotlight from './TvMatchSpotlight';
@@ -16,13 +16,20 @@ export default function TvLifeView({ game, st, actions = [], names, index, allDe
 
   // If the game already has completed rounds when TV connects, skip the initial life draft.
   const hasPlayed = st.rounds.length > 0;
+  const isLongDraft = Boolean(game.settings?.longDraft);
 
-  // Phases: 'slide-in' -> 'draft-zoom' -> 'draft-roll' -> 'draft-zoomout' -> ... -> 'live' | 'match-spotlight'
-  const [phase, setPhase] = useState(hasPlayed || draftSteps.length === 0 ? 'live' : 'slide-in');
+  // Phases:
+  // - Long Draft ON:  'slide-in' -> 'draft-zoom' -> 'draft-roll' -> 'draft-zoomout' -> ... -> 'live' | 'match-spotlight'
+  // - Long Draft OFF: 'quick-draft' (all decks pop in immediately; wait until all players confirm on phone) -> 'live' | 'match-spotlight'
+  const initialPhase =
+    hasPlayed || draftSteps.length === 0 ? 'live' : isLongDraft ? 'slide-in' : 'quick-draft';
+  const [phase, setPhase] = useState(initialPhase);
   const [stepIdx, setStepIdx] = useState(0);
   const [rolling, setRolling] = useState(false);
   const [rollDeck, setRollDeck] = useState(null);
-  const [revealedCount, setRevealedCount] = useState(hasPlayed ? draftSteps.length : 0);
+  const [revealedCount, setRevealedCount] = useState(
+    hasPlayed || !isLongDraft ? draftSteps.length : 0
+  );
 
   // Match spotlight queue after draft finishes
   const [matchQueue, setMatchQueue] = useState([]);
@@ -31,6 +38,35 @@ export default function TvLifeView({ game, st, actions = [], names, index, allDe
   const lastCmdTsRef = useRef(0);
 
   const currentStep = draftSteps[stepIdx] ?? null;
+
+  // Track which life-draft steps have been confirmed on the player's phone (Long Draft: tvLifeReady, Quick Draft: tvLifeAllReady)
+  const confirmedLifeSteps = useMemo(() => {
+    const set = new Set();
+    for (const a of actions) {
+      if (a.type === 'lock' && a.data?.tvLifeReady && typeof a.data?.stepIdx === 'number') {
+        set.add(a.data.stepIdx);
+      }
+    }
+    return set;
+  }, [actions]);
+
+  const confirmedQuickUids = useMemo(() => {
+    const set = new Set();
+    for (const a of actions) {
+      if (a.type === 'lock' && a.data?.tvLifeAllReady) {
+        if (a.data.all) {
+          for (const p of roster) set.add(p.uid);
+        } else if (a.uid) {
+          set.add(a.uid);
+        }
+      }
+    }
+    return set;
+  }, [actions, roster]);
+
+  const stepConfirmed = currentStep != null && confirmedLifeSteps.has(stepIdx);
+  const allQuickConfirmed =
+    roster.length > 0 && roster.every((p) => confirmedQuickUids.has(p.uid));
 
   // Track newly dealt matches for spotlight once in live mode
   const liveIdsKey = st.live.map((m) => m.id).join(',');
@@ -47,26 +83,55 @@ export default function TvLifeView({ game, st, actions = [], names, index, allDe
     lastCmdTsRef.current = command.ts;
     const t = setTimeout(() => {
       if (command.cmd === 'next') {
-        if (phase === 'slide-in' || phase === 'draft-zoom' || phase === 'draft-roll' || phase === 'draft-zoomout') {
-          setRevealedCount(draftSteps.length);
-          setRolling(false);
+        if (phase === 'quick-draft') {
           setPhase('live');
+        } else if (phase === 'slide-in') {
+          if (draftSteps.length > 0) {
+            setStepIdx(0);
+            setPhase('draft-zoom');
+          } else {
+            setPhase('live');
+          }
+        } else if (phase === 'draft-zoom') {
+          setRolling(true);
+          setPhase('draft-roll');
+        } else if (phase === 'draft-roll') {
+          if (rolling && currentStep) {
+            setRollDeck(st.deckMap.get(currentStep.key) ?? null);
+            setRolling(false);
+            setRevealedCount((c) => Math.max(c, stepIdx + 1));
+            playSfx('lockIn');
+          } else {
+            setPhase('draft-zoomout');
+          }
+        } else if (phase === 'draft-zoomout') {
+          if (stepIdx < draftSteps.length - 1) {
+            setStepIdx((i) => i + 1);
+            setPhase('draft-zoom');
+          } else {
+            setPhase('live');
+          }
         } else if (phase === 'match-spotlight') {
           setActiveMatchId(null);
           setMatchQueue((q) => q.slice(1));
           setPhase('live');
         }
       } else if (command.cmd === 'replay' && draftSteps.length > 0) {
-        setStepIdx(0);
-        setRevealedCount(0);
-        setRolling(false);
-        setPhase('slide-in');
+        if (isLongDraft) {
+          setStepIdx(0);
+          setRevealedCount(0);
+          setRolling(false);
+          setPhase('slide-in');
+        } else {
+          setRevealedCount(draftSteps.length);
+          setPhase('quick-draft');
+        }
       }
     }, 0);
     return () => clearTimeout(t);
-  }, [command, phase, draftSteps.length]);
+  }, [command, phase, rolling, currentStep, stepIdx, draftSteps.length, st.deckMap, isLongDraft]);
 
-  // Life draft choreography: slide-in -> zoom player -> roll life -> lock -> zoom out -> next player
+  // Life draft choreography: slide-in -> zoom player -> decelerating roll (~2.1s) -> lock & WAIT for player phone confirm -> zoom out -> next player
   useEffect(() => {
     if (phase === 'slide-in') {
       const delay = Math.min(1800, 750 + roster.length * 140);
@@ -85,32 +150,41 @@ export default function TvLifeView({ game, st, actions = [], names, index, allDe
       const t = setTimeout(() => {
         setRolling(true);
         setPhase('draft-roll');
-      }, 550);
+      }, 650);
       return () => clearTimeout(t);
     }
 
     if (phase === 'draft-roll' && currentStep) {
       playSfx('whoosh');
-      const iv = setInterval(() => {
+      const totalTicks = 18;
+      let tickNum = 0;
+      let timer = null;
+      let cancelled = false;
+
+      const stepRoll = () => {
+        if (cancelled) return;
+        if (tickNum >= totalTicks) {
+          setRollDeck(st.deckMap.get(currentStep.key) ?? null);
+          setRolling(false);
+          setRevealedCount((c) => Math.max(c, stepIdx + 1));
+          playSfx('lockIn');
+          return;
+        }
         playSfx('tick');
         if (allDecks.length > 0) {
           setRollDeck(allDecks[Math.floor(Math.random() * allDecks.length)]);
         }
-      }, 75);
-      const lock = setTimeout(() => {
-        clearInterval(iv);
-        setRollDeck(st.deckMap.get(currentStep.key) ?? null);
-        setRolling(false);
-        setRevealedCount((c) => Math.max(c, stepIdx + 1));
-        playSfx('lockIn');
-      }, 1050);
-      const zoomOut = setTimeout(() => {
-        setPhase('draft-zoomout');
-      }, 1900);
+        tickNum++;
+        const progress = tickNum / totalTicks;
+        // Decelerates smoothly from ~70ms to ~215ms (~2.1s total shuffle)
+        const nextDelay = Math.round(70 + progress * progress * 145);
+        timer = setTimeout(stepRoll, nextDelay);
+      };
+
+      timer = setTimeout(stepRoll, 70);
       return () => {
-        clearInterval(iv);
-        clearTimeout(lock);
-        clearTimeout(zoomOut);
+        cancelled = true;
+        if (timer) clearTimeout(timer);
       };
     }
 
@@ -122,7 +196,7 @@ export default function TvLifeView({ game, st, actions = [], names, index, allDe
         } else {
           setPhase('live');
         }
-      }, 450);
+      }, 500);
       return () => clearTimeout(t);
     }
 
@@ -134,6 +208,26 @@ export default function TvLifeView({ game, st, actions = [], names, index, allDe
       return () => clearTimeout(t);
     }
   }, [phase, roster.length, draftSteps.length, currentStep, stepIdx, allDecks, st.deckMap, matchQueue]);
+
+  // Long Draft: once the rolled life locks in, hold until that player confirms on their phone
+  useEffect(() => {
+    if (phase !== 'draft-roll' || rolling || !stepConfirmed) return;
+    playSfx('winner');
+    const t = setTimeout(() => {
+      setPhase('draft-zoomout');
+    }, 650);
+    return () => clearTimeout(t);
+  }, [phase, rolling, stepConfirmed]);
+
+  // Quick Draft (Long Draft OFF): hold on the overall player board until everyone confirms they have their decks
+  useEffect(() => {
+    if (phase !== 'quick-draft' || !allQuickConfirmed) return;
+    playSfx('winner');
+    const t = setTimeout(() => {
+      setPhase('live');
+    }, 750);
+    return () => clearTimeout(t);
+  }, [phase, allQuickConfirmed]);
 
   const handleMatchSpotlightDone = useCallback(() => {
     setActiveMatchId(null);
@@ -162,23 +256,61 @@ export default function TvLifeView({ game, st, actions = [], names, index, allDe
 
   const focusedUid = phase === 'draft-zoom' || phase === 'draft-roll' ? currentStep?.uid ?? null : null;
   const spotlightMatch = activeMatchId ? st.byId.get(activeMatchId) : null;
-  const isDrafting = phase === 'slide-in' || phase === 'draft-zoom' || phase === 'draft-roll' || phase === 'draft-zoomout';
+  const isQuickDraft = phase === 'quick-draft';
+  const isDrafting =
+    isQuickDraft || phase === 'slide-in' || phase === 'draft-zoom' || phase === 'draft-roll' || phase === 'draft-zoomout';
 
   return (
     <div className="relative flex h-full w-full flex-col gap-5 overflow-hidden px-6 py-5">
       {/* Header */}
-      <div className="flex items-center justify-between gap-3">
+      <div className="grid grid-cols-3 items-center gap-3">
         <div className="flex items-center gap-3">
-          <Heart className="h-6 w-6 fill-rose-500 text-rose-500" />
-          <h2 className="text-2xl font-black uppercase italic tracking-[0.15em] text-white">
-            Life Mode {isDrafting ? '· Rolling Lives' : '· Ironman Board'}
+          <Heart className="h-6 w-6 shrink-0 fill-rose-500 text-rose-500" />
+          <h2 className="truncate text-2xl font-black uppercase italic tracking-[0.15em] text-white">
+            Life Mode {isQuickDraft ? '· Quick Draft' : isDrafting ? '· Rolling Lives' : '· Ironman Board'}
           </h2>
         </div>
-        {isDrafting && draftSteps.length > 0 && (
-          <span className="rounded-full bg-rose-500/20 px-4 py-1 text-xs font-black uppercase tracking-wider text-rose-200 ring-1 ring-rose-400/40">
-            Life {Math.min(revealedCount + (phase === 'draft-roll' ? 1 : 0), draftSteps.length)} of {draftSteps.length}
-          </span>
-        )}
+        <div className="flex justify-center">
+          {isQuickDraft ? (
+            <span
+              className={`inline-flex items-center gap-2 rounded-full px-5 py-1.5 text-xs font-black uppercase tracking-[0.18em] ring-2 ${
+                allQuickConfirmed
+                  ? 'bg-emerald-500/25 text-emerald-200 ring-emerald-400/70 animate-pop-in'
+                  : 'bg-amber-400/20 text-amber-200 ring-amber-400/55 animate-pulse'
+              }`}
+            >
+              {allQuickConfirmed ? (
+                <>
+                  <CheckCircle2 className="h-4 w-4 text-emerald-300" />
+                  All Players Ready!
+                </>
+              ) : (
+                <>
+                  <Smartphone className="h-4 w-4 text-amber-300" />
+                  Grab Your Decks · {confirmedQuickUids.size}/{roster.length} Ready
+                </>
+              )}
+            </span>
+          ) : !isDrafting && st.live.length > 0 ? (() => {
+            const times = st.live.map((m) => m.dealtAt).filter(Boolean);
+            const earliest = times.length ? Math.min(...times) : null;
+            return earliest ? (
+              <MatchClock
+                dealtAt={earliest}
+                minutes={game.settings?.matchMinutes}
+                overtime={game.settings?.overtimeMinutes}
+                alarm
+              />
+            ) : null;
+          })() : null}
+        </div>
+        <div className="flex justify-end">
+          {isDrafting && !isQuickDraft && draftSteps.length > 0 && (
+            <span className="rounded-full bg-rose-500/20 px-4 py-1 text-xs font-black uppercase tracking-wider text-rose-200 ring-1 ring-rose-400/40">
+              Life {Math.min(revealedCount + (phase === 'draft-roll' ? 1 : 0), draftSteps.length)} of {draftSteps.length}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Active Matches Strip (in Live Mode) */}
@@ -219,6 +351,7 @@ export default function TvLifeView({ game, st, actions = [], names, index, allDe
           const keys = livesByPlayer.get(p.uid) ?? [];
           const isFocused = focusedUid === p.uid;
           const isOut = !isDrafting && keys.length === 0;
+          const isQuickReady = isQuickDraft && confirmedQuickUids.has(p.uid);
 
           return (
             <div
@@ -228,15 +361,27 @@ export default function TvLifeView({ game, st, actions = [], names, index, allDe
                   ? 'z-30 scale-105 ring-4 ring-rose-400 shadow-[0_0_60px_rgba(244,63,94,0.5)]'
                   : focusedUid
                     ? 'scale-95 opacity-35 ring-1 ring-white/10'
-                    : isOut
-                      ? 'opacity-45 ring-1 ring-white/5 grayscale'
-                      : 'ring-1 ring-white/15'
-              } ${phase === 'slide-in' ? 'animate-pop-in' : ''}`}
-              style={{ animationDelay: phase === 'slide-in' ? `${i * 120}ms` : undefined }}
+                    : isQuickReady
+                      ? 'ring-2 ring-emerald-400/75 shadow-[0_0_35px_rgba(52,211,153,0.28)]'
+                      : isOut
+                        ? 'opacity-45 ring-1 ring-white/5 grayscale'
+                        : 'ring-1 ring-white/15'
+              } ${phase === 'slide-in' || isQuickDraft ? 'animate-pop-in' : ''}`}
+              style={{ animationDelay: phase === 'slide-in' || isQuickDraft ? `${i * 100}ms` : undefined }}
             >
               <div className="flex items-center justify-between gap-2">
                 <p className="truncate text-xl font-black text-white">{p.name}</p>
-                {isOut ? (
+                {isQuickDraft ? (
+                  isQuickReady ? (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-black uppercase tracking-wider text-emerald-300 ring-1 ring-emerald-400/50 animate-pop-in">
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Decks Ready
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-400/15 px-2.5 py-0.5 text-[11px] font-black uppercase tracking-wider text-amber-300 ring-1 ring-amber-400/40 animate-pulse">
+                      <Smartphone className="h-3.5 w-3.5" /> Confirm on Phone
+                    </span>
+                  )
+                ) : isOut ? (
                   <span className="inline-flex items-center gap-1 rounded-full bg-zinc-800 px-2.5 py-0.5 text-[10px] font-black uppercase text-zinc-400">
                     <Skull className="h-3 w-3" /> Eliminated
                   </span>
@@ -312,6 +457,21 @@ export default function TvLifeView({ game, st, actions = [], names, index, allDe
               <p className="rounded-full bg-black/75 px-5 py-1.5 text-base font-black text-white ring-1 ring-white/20">
                 {rollDeck?.name ?? 'Rolling…'}
               </p>
+              {rolling ? (
+                <span className="text-xs font-black uppercase tracking-[0.25em] text-zinc-300/80">
+                  Shuffling Decks…
+                </span>
+              ) : stepConfirmed ? (
+                <span className="inline-flex items-center gap-2 rounded-full bg-emerald-500/25 px-5 py-2 text-xs font-black uppercase tracking-wider text-emerald-200 ring-2 ring-emerald-400/70 shadow-[0_0_25px_rgba(52,211,153,0.45)] animate-pop-in">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-300" />
+                  {names.get(currentStep.uid)} Confirmed!
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-2 rounded-full bg-amber-400/20 px-5 py-2 text-xs font-black uppercase tracking-wider text-amber-200 ring-2 ring-amber-400/60 animate-pulse">
+                  <Smartphone className="h-4 w-4 text-amber-300" />
+                  Waiting for {names.get(currentStep.uid)} to grab deck &amp; confirm on phone…
+                </span>
+              )}
             </div>
           </div>
         </div>

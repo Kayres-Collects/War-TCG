@@ -32,7 +32,7 @@ function pickDemoLeaders(cards = []) {
   return picked;
 }
 
-export function createDemoState({ mode = 'bracket', decksMode = 'pool', doubleElim = false, tables = null, stage = 'running', cards = [] }) {
+export function createDemoState({ mode = 'bracket', decksMode = 'pool', doubleElim = false, tables = null, longDraft = true, stage = 'running', cards = [] }) {
   const leaders = pickDemoLeaders(cards);
   const playerCount = mode === 'movie' ? 2 : mode === 'life' ? 4 : mode === 'koth' ? 6 : 8;
   const code = 'DEMO88';
@@ -72,7 +72,7 @@ export function createDemoState({ mode = 'bracket', decksMode = 'pool', doubleEl
     doubleElim: mode === 'bracket' ? doubleElim : false,
     leaderElim: false,
     kothTarget: 3,
-    longDraft: true,
+    longDraft,
     movieChoose: false,
     loserSpins: false,
     matchMinutes: 35,
@@ -219,7 +219,22 @@ export function advanceDemoRound(payload, { upset = false } = {}) {
     });
   }
 
-  const after = deriveGame(game, results, actions);
+  let after = deriveGame(game, results, actions);
+  if (game.settings?.mode === 'movie' && after.movie?.current?.spinner && !after.movie.current.movie) {
+    const curRow = after.movie.current;
+    const spinnerPlayer = (game.roster ?? []).find((p) => p.uid === curRow.spinner);
+    const used = new Set((after.movie.rows ?? []).map((r) => r.movie).filter(Boolean));
+    const pick = (spinnerPlayer?.movies ?? []).find((title) => !used.has(title)) || `Movie #${curRow.round}`;
+    actions.push({
+      id: `demo-movie-lock-${curRow.round}-${Date.now()}`,
+      uid: curRow.spinner,
+      type: 'lock',
+      round: curRow.round,
+      data: { movie: pick },
+      at: Date.now() + 100
+    });
+    after = deriveGame(game, results, actions);
+  }
   if (!after.finished) {
     // First try dealing any waiting matches in the current round; otherwise generate the next round & deal it.
     let nextEv = planEvents(game, after, 'deal');
@@ -242,10 +257,74 @@ export function advanceDemoRound(payload, { upset = false } = {}) {
   return { ...payload, game, results, actions, ts: Date.now() };
 }
 
-// Simulate both competitors on the first unconfirmed live Swiss table tapping "Let's go" on their phones.
+// Returns the next unconfirmed Life Mode draft step (Long Draft) or player (Quick Draft) for the TV simulator dock.
+export function getDemoPendingLifeStep(payload) {
+  if (!payload?.game || payload.game.status !== 'running' || payload.game.settings?.mode !== 'life') return null;
+  const roster = payload.game.roster ?? [];
+  if (!roster.length) return null;
+
+  if (!payload.game.settings?.longDraft) {
+    const confirmed = new Set();
+    for (const a of payload.actions ?? []) {
+      if (a.type === 'lock' && a.data?.tvLifeAllReady) {
+        if (a.data.all) roster.forEach((p) => confirmed.add(p.uid));
+        else if (a.uid) confirmed.add(a.uid);
+      }
+    }
+    const nextPlayer = roster.find((p) => !confirmed.has(p.uid));
+    if (!nextPlayer) return null;
+    return { quick: true, uid: nextPlayer.uid, name: nextPlayer.name, readyCount: confirmed.size, totalCount: roster.length };
+  }
+
+  const { draft } = dealLives(roster, payload.game.pool ?? [], payload.game.seed ?? 1);
+  if (!draft.length) return null;
+  const confirmed = new Set();
+  for (const a of payload.actions ?? []) {
+    if (a.type === 'lock' && a.data?.tvLifeReady && typeof a.data?.stepIdx === 'number') {
+      confirmed.add(a.data.stepIdx);
+    }
+  }
+  const idx = draft.findIndex((_, i) => !confirmed.has(i));
+  if (idx === -1) return null;
+  const step = draft[idx];
+  const player = roster.find((p) => p.uid === step.uid);
+  const lifeNum = Math.floor(idx / Math.max(1, roster.length)) + 1;
+  return { quick: false, stepIdx: idx, uid: step.uid, name: player?.name ?? 'Player', lifeNum };
+}
+
+// Simulate players tapping Confirm on their phones:
+// - In Life Mode during Long Draft, confirms the current player's rolled life deck.
+// - In Life Mode during Quick Draft, confirms the next player has grabbed all their decks.
+// - Otherwise, confirms both competitors on the first unconfirmed live match.
 export function confirmNextDemoSwissTable(payload) {
   if (!payload?.game || payload.game.status !== 'running') return payload;
   const actions = [...(payload.actions ?? [])];
+  const now = Date.now();
+
+  const pendingLife = getDemoPendingLifeStep(payload);
+  if (pendingLife) {
+    if (pendingLife.quick) {
+      actions.push({
+        id: `demo-life-quick-${pendingLife.uid}-${now}`,
+        uid: pendingLife.uid,
+        type: 'lock',
+        round: 0,
+        data: { tvLifeAllReady: true },
+        at: now
+      });
+    } else {
+      actions.push({
+        id: `demo-life-${pendingLife.stepIdx}-${now}`,
+        uid: pendingLife.uid,
+        type: 'lock',
+        round: 0,
+        data: { tvLifeReady: true, stepIdx: pendingLife.stepIdx },
+        at: now
+      });
+    }
+    return { ...payload, actions, ts: now };
+  }
+
   const st = deriveGame(payload.game, payload.results ?? {}, actions);
 
   const confirmedByMatch = new Map();
@@ -262,7 +341,6 @@ export function confirmNextDemoSwissTable(payload) {
   });
   if (!nextMatch) return payload;
 
-  const now = Date.now();
   actions.push(
     { id: `demo-a-${now}`, uid: nextMatch.a, type: 'lock', round: nextMatch.round, data: { tvReady: true, matchId: nextMatch.id }, at: now },
     { id: `demo-b-${now}`, uid: nextMatch.b, type: 'lock', round: nextMatch.round, data: { tvReady: true, matchId: nextMatch.id }, at: now + 1 }

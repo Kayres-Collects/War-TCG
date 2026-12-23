@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownRight, Crown, Flame, RotateCcw, Skull, Swords, Trophy } from 'lucide-react';
 import { playSfx } from '../lib/sfx';
-import { FitText, LeaderArt } from '../components/play/fx';
+import { FitText, LeaderArt, MatchClock } from '../components/play/fx';
 import { leaderGradient } from '../play/fxUtils';
 import { getMatchConfirmStatus } from '../lib/tvCast';
 import TvMatchSpotlight from './TvMatchSpotlight';
@@ -862,7 +862,7 @@ function BracketTreeCanvas({
   );
 }
 
-function ActiveTablesGrid({ liveMatches, names, index, title }) {
+function ActiveTablesGrid({ liveMatches, names, index, title, matchMinutes, overtimeMinutes }) {
   const cols =
     liveMatches.length <= 1
       ? 'grid-cols-1 max-w-4xl'
@@ -872,19 +872,30 @@ function ActiveTablesGrid({ liveMatches, names, index, title }) {
           ? 'grid-cols-2 max-w-7xl'
           : 'grid-cols-2 xl:grid-cols-3 max-w-[96rem]';
 
+  const dealtTimes = liveMatches.map((m) => m.dealtAt).filter(Boolean);
+  const earliestDealtAt = dealtTimes.length ? Math.min(...dealtTimes) : null;
+
   return (
-    <div className="flex h-full w-full flex-col items-center justify-center px-6 py-4">
-      <div className="mb-5 flex items-center gap-3">
-        <Swords className="h-6 w-6 text-blood-400" />
-        <h2 className="text-2xl font-black uppercase italic tracking-[0.15em] text-white">
-          {title || 'Live Tables'}
-        </h2>
-        <span className="rounded-full bg-blood-500/20 px-3 py-0.5 text-xs font-black uppercase tracking-wider text-blood-300 ring-1 ring-blood-500/40">
-          {liveMatches.length} {liveMatches.length === 1 ? 'Match' : 'Matches'} Live
-        </span>
+    <div className="flex h-full w-full flex-col items-center px-6 py-4">
+      <div className="mb-4 grid w-full grid-cols-3 items-center gap-3">
+        <div className="flex items-center gap-3">
+          <Swords className="h-6 w-6 shrink-0 text-blood-400" />
+          <h2 className="truncate text-2xl font-black uppercase italic tracking-[0.15em] text-white">
+            {title || 'Live Tables'}
+          </h2>
+          <span className="shrink-0 rounded-full bg-blood-500/20 px-3 py-0.5 text-xs font-black uppercase tracking-wider text-blood-300 ring-1 ring-blood-500/40">
+            {liveMatches.length} {liveMatches.length === 1 ? 'Match' : 'Matches'} Live
+          </span>
+        </div>
+        <div className="flex justify-center">
+          {earliestDealtAt && (
+            <MatchClock dealtAt={earliestDealtAt} minutes={matchMinutes} overtime={overtimeMinutes} alarm />
+          )}
+        </div>
+        <div />
       </div>
 
-      <div className={`grid w-full gap-5 ${cols}`}>
+      <div className={`my-auto grid w-full gap-5 ${cols}`}>
         {liveMatches.map((m) => {
           const deckA = m.decks?.[m.a];
           const deckB = m.decks?.[m.b];
@@ -1266,6 +1277,8 @@ export default function TvBracketView({ game, st, actions = [], names, index, al
           names={names}
           index={index}
           title={st.current?.label || `Round ${st.current?.n ?? 1} · Active Tables`}
+          matchMinutes={game.settings?.matchMinutes}
+          overtimeMinutes={game.settings?.overtimeMinutes}
         />
       ) : (
         <BracketTreeCanvas

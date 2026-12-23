@@ -1,12 +1,49 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Film, Sparkles, Trophy } from 'lucide-react';
-import { LeaderArt } from '../components/play/fx';
+import { getMatchConfirmStatus } from '../lib/tvCast';
+import { LeaderArt, MatchClock } from '../components/play/fx';
 import { leaderGradient } from '../play/fxUtils';
+import TvMatchSpotlight from './TvMatchSpotlight';
 
-export default function TvMovieView({ st, names, index }) {
+export default function TvMovieView({ game, st, actions = [], names, index, allDecks = [], command }) {
   const movie = st.movie;
   const current = movie?.current ?? null;
   const match = current?.match ?? st.live[0] ?? null;
   const lockedMovies = (movie?.rows ?? []).filter((r) => r.movie);
+
+  const isPool = game?.settings?.decks === 'pool' && !game?.settings?.movieChoose;
+  const matchReady = Boolean(match && !match.result && match.decks?.[match.a] && match.decks?.[match.b]);
+
+  const [showSpotlight, setShowSpotlight] = useState(matchReady);
+  const seenMatchIdRef = useRef(matchReady ? match.id : null);
+  const lastCmdTsRef = useRef(0);
+
+  // Trigger Deck Pool spin / Leader lock-in spotlight before every newly dealt round (including after a movie finishes)
+  useEffect(() => {
+    if (!matchReady || !match) return;
+    if (seenMatchIdRef.current === match.id) return;
+    seenMatchIdRef.current = match.id;
+    const t = setTimeout(() => setShowSpotlight(true), 0);
+    return () => clearTimeout(t);
+  }, [matchReady, match]);
+
+  // Host remote commands
+  useEffect(() => {
+    if (!command || command.ts === lastCmdTsRef.current) return;
+    lastCmdTsRef.current = command.ts;
+    const t = setTimeout(() => {
+      if (command.cmd === 'next') {
+        setShowSpotlight(false);
+      } else if (command.cmd === 'replay' && matchReady) {
+        setShowSpotlight(true);
+      }
+    }, 0);
+    return () => clearTimeout(t);
+  }, [command, matchReady]);
+
+  const handleSpotlightDone = useCallback(() => {
+    setShowSpotlight(false);
+  }, []);
 
   const deckA = match?.decks?.[match.a];
   const deckB = match?.decks?.[match.b];
@@ -14,19 +51,31 @@ export default function TvMovieView({ st, names, index }) {
   const cardB = deckB ? index.byId.get(deckB.leader) : null;
 
   return (
-    <div className="flex h-full w-full flex-col gap-5 overflow-hidden px-6 py-5">
-      <div className="flex items-center justify-between gap-3">
+    <div className="relative flex h-full w-full flex-col gap-5 overflow-hidden px-6 py-5">
+      <div className="grid grid-cols-3 items-center gap-3">
         <div className="flex items-center gap-3">
-          <Film className="h-6 w-6 text-pink-400" />
-          <h2 className="text-2xl font-black uppercase italic tracking-[0.15em] text-white">
+          <Film className="h-6 w-6 shrink-0 text-pink-400" />
+          <h2 className="truncate text-2xl font-black uppercase italic tracking-[0.15em] text-white">
             Movie Night · Game {current?.round ?? 1}
           </h2>
         </div>
-        {lockedMovies.length > 0 && (
-          <span className="rounded-full bg-pink-500/20 px-4 py-1 text-xs font-black uppercase tracking-wider text-pink-200 ring-1 ring-pink-400/40">
-            {lockedMovies.length} {lockedMovies.length === 1 ? 'Movie' : 'Movies'} Locked
-          </span>
-        )}
+        <div className="flex justify-center">
+          {match?.dealtAt && !match.result && !showSpotlight && (
+            <MatchClock
+              dealtAt={match.dealtAt}
+              minutes={game?.settings?.matchMinutes}
+              overtime={game?.settings?.overtimeMinutes}
+              alarm
+            />
+          )}
+        </div>
+        <div className="flex justify-end">
+          {lockedMovies.length > 0 && (
+            <span className="rounded-full bg-pink-500/20 px-4 py-1 text-xs font-black uppercase tracking-wider text-pink-200 ring-1 ring-pink-400/40">
+              {lockedMovies.length} {lockedMovies.length === 1 ? 'Movie' : 'Movies'} Locked
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Main 1v1 Matchup */}
@@ -111,6 +160,23 @@ export default function TvMovieView({ st, names, index }) {
           </div>
         )}
       </div>
+
+      {/* Pre-round Deck Pool Spin / Leader Lock-In Spotlight (waits for both phones to confirm) */}
+      {showSpotlight && matchReady && match && (
+        <TvMatchSpotlight
+          key={match.id}
+          match={match}
+          names={names}
+          index={index}
+          allDecks={allDecks}
+          label={`Movie Night · Game ${match.round ?? current?.round ?? 1}`}
+          subtitle={isPool ? 'Deck Pool Leader Roll · Confirm on Phone' : 'Locked-In Leaders · Confirm on Phone'}
+          spin={isPool}
+          waitForConfirm
+          confirmStatus={getMatchConfirmStatus(actions, match)}
+          onDone={handleSpotlightDone}
+        />
+      )}
     </div>
   );
 }

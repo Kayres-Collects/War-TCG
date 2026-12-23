@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Crown, Flame, Swords, Trophy } from 'lucide-react';
 import { playSfx } from '../lib/sfx';
 import { getMatchConfirmStatus } from '../lib/tvCast';
-import { FitText, LeaderArt } from '../components/play/fx';
+import { FitText, LeaderArt, MatchClock } from '../components/play/fx';
 import { leaderGradient } from '../play/fxUtils';
 import TvMatchSpotlight from './TvMatchSpotlight';
 
@@ -362,7 +362,7 @@ export default function TvKothView({ game, st, actions = [], names, index, allDe
                       locked || isRoundWinner
                         ? 'z-20 scale-105 bg-gradient-to-br from-amber-500/35 to-amber-600/15 ring-4 ring-amber-400 shadow-[0_0_55px_rgba(251,191,36,0.8)]'
                         : isRoundLoser
-                          ? 'z-10 bg-blood-500/20 ring-2 ring-blood-500/75 shadow-[0_0_30px_rgba(239,68,68,0.45)] animate-shake'
+                          ? 'z-10 bg-blood-500/20 ring-2 ring-blood-500/75 shadow-[0_0_30px_rgba(239,68,68,0.45)] animate-shake-once'
                           : active
                             ? 'bg-amber-400/15 ring-2 ring-amber-300/75 shadow-[0_0_30px_rgba(251,191,36,0.35)]'
                             : dimmed
@@ -446,16 +446,28 @@ export default function TvKothView({ game, st, actions = [], names, index, allDe
       {/* Live Throne Match Board */}
       {phase === 'live' && (
         <div className="flex flex-1 flex-col gap-5">
-          <div className="flex items-center justify-between">
+          <div className="grid grid-cols-3 items-center gap-3">
             <div className="flex items-center gap-3">
-              <Crown className="h-6 w-6 text-amber-300" />
-              <h2 className="text-2xl font-black uppercase italic tracking-[0.15em] text-white">
+              <Crown className="h-6 w-6 shrink-0 text-amber-300" />
+              <h2 className="truncate text-2xl font-black uppercase italic tracking-[0.15em] text-white">
                 King of the Hill · First to {target}
               </h2>
             </div>
-            <span className="rounded-full bg-amber-400/15 px-4 py-1 text-xs font-black uppercase tracking-wider text-amber-300 ring-1 ring-amber-400/40">
-              Match #{st.matches.length}
-            </span>
+            <div className="flex justify-center">
+              {liveMatch?.dealtAt && (
+                <MatchClock
+                  dealtAt={liveMatch.dealtAt}
+                  minutes={game.settings?.matchMinutes}
+                  overtime={game.settings?.overtimeMinutes}
+                  alarm
+                />
+              )}
+            </div>
+            <div className="flex justify-end">
+              <span className="rounded-full bg-amber-400/15 px-4 py-1 text-xs font-black uppercase tracking-wider text-amber-300 ring-1 ring-amber-400/40">
+                Match #{st.matches.length}
+              </span>
+            </div>
           </div>
 
           {liveMatch ? (

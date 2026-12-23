@@ -14,7 +14,7 @@ import TvSwissView from './TvSwissView';
 import TvKothView from './TvKothView';
 import TvLifeView from './TvLifeView';
 import TvMovieView from './TvMovieView';
-import { advanceDemoRound, confirmNextDemoSwissTable, createDemoState } from './tvDemoData';
+import { advanceDemoRound, confirmNextDemoSwissTable, createDemoState, getDemoPendingLifeStep } from './tvDemoData';
 
 function TvStandby({ status, code, isCast }) {
   return (
@@ -189,6 +189,7 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
   const [demoDecks, setDemoDecks] = useState('pool');
   const [demoDoubleElim, setDemoDoubleElim] = useState(false);
   const [demoTables, setDemoTables] = useState(4);
+  const [demoLongDraft, setDemoLongDraft] = useState(true);
   const [demoStage, setDemoStage] = useState('running');
   const [demoSeedNonce, setDemoSeedNonce] = useState(0);
   const [demoOverride, setDemoOverride] = useState(null);
@@ -212,8 +213,8 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
 
   const demoBasePayload = useMemo(() => {
     if (!isDemo || cards.length === 0) return null;
-    return createDemoState({ mode: demoMode, decksMode: demoDecks, doubleElim: demoDoubleElim, tables: demoTables, stage: demoStage, cards });
-  }, [isDemo, demoMode, demoDecks, demoDoubleElim, demoTables, demoStage, cards]);
+    return createDemoState({ mode: demoMode, decksMode: demoDecks, doubleElim: demoDoubleElim, tables: demoTables, longDraft: demoLongDraft, stage: demoStage, cards });
+  }, [isDemo, demoMode, demoDecks, demoDoubleElim, demoTables, demoLongDraft, demoStage, cards]);
 
   const payload = isDemo ? demoOverride || demoBasePayload : livePayload;
 
@@ -235,12 +236,20 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
 
   const allDecks = useMemo(() => (st ? [...st.deckMap.values()] : []), [st]);
 
-  const switchDemo = (nextMode, nextDecks = demoDecks, nextStage = demoStage, nextDouble = demoDoubleElim, nextTables = demoTables) => {
+  const switchDemo = (
+    nextMode,
+    nextDecks = demoDecks,
+    nextStage = demoStage,
+    nextDouble = demoDoubleElim,
+    nextTables = demoTables,
+    nextLongDraft = demoLongDraft
+  ) => {
     setDemoOverride(null);
     setDemoMode(nextMode);
     setDemoDecks(nextDecks);
     setDemoDoubleElim(nextDouble);
     setDemoTables(nextTables);
+    setDemoLongDraft(nextLongDraft);
     setDemoStage(nextStage);
     setDemoSeedNonce((n) => n + 1);
   };
@@ -251,7 +260,9 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
 
   const mode = game.settings?.mode;
   const info = modeInfo(mode);
-  const stageKey = isDemo ? `${demoMode}-${demoDecks}-${demoDoubleElim ? 'de' : 'se'}-t${demoTables}-${demoStage}-${demoSeedNonce}` : `${code}-${mode}`;
+  const stageKey = isDemo
+    ? `${demoMode}-${demoDecks}-${demoDoubleElim ? 'de' : 'se'}-t${demoTables}-ld${demoLongDraft ? 1 : 0}-${demoStage}-${demoSeedNonce}`
+    : `${code}-${mode}`;
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-ink-950 text-white select-none">
@@ -297,7 +308,7 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
         ) : mode === 'life' ? (
           <TvLifeView key={stageKey} game={game} st={st} actions={actions} names={names} index={index} allDecks={allDecks} command={command} />
         ) : mode === 'movie' ? (
-          <TvMovieView key={stageKey} st={st} names={names} index={index} />
+          <TvMovieView key={stageKey} game={game} st={st} actions={actions} names={names} index={index} allDecks={allDecks} command={command} />
         ) : (
           <TvStandby status="This mode does not use TV Broadcast." code={code} isCast={isCast} />
         )}
@@ -333,6 +344,20 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
                 }`}
               >
                 {demoDoubleElim ? 'Double Elim (Winners + Losers)' : 'Single Elim'}
+              </button>
+            )}
+
+            {demoMode === 'life' && (
+              <button
+                type="button"
+                onClick={() => switchDemo('life', demoDecks, 'running', demoDoubleElim, demoTables, !demoLongDraft)}
+                className={`rounded-lg px-2.5 py-1.5 text-[11px] font-black ring-1 transition ${
+                  demoLongDraft
+                    ? 'bg-rose-500/25 text-rose-200 ring-rose-400/45 hover:bg-rose-500/35'
+                    : 'bg-amber-400/20 text-amber-200 ring-amber-400/45 hover:bg-amber-400/30'
+                }`}
+              >
+                {demoLongDraft ? 'Long Draft: ON' : 'Long Draft: OFF (Quick)'}
               </button>
             )}
 
@@ -375,16 +400,23 @@ export default function TvReceiverApp({ code: initialCode, isCast = false }) {
               {demoStage === 'lobby' ? 'Start Game' : 'Show Lobby'}
             </button>
 
-            {demoMode !== 'movie' && demoStage === 'running' && (
-              <button
-                type="button"
-                onClick={() => setDemoOverride((cur) => confirmNextDemoSwissTable(cur || demoBasePayload))}
-                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-black text-emerald-200 ring-1 ring-emerald-400/40 hover:bg-emerald-500/30"
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Confirm Match on Phones
-              </button>
-            )}
+            {demoStage === 'running' && (() => {
+              const pendingLife = demoMode === 'life' ? getDemoPendingLifeStep(demoOverride || demoBasePayload) : null;
+              return (
+                <button
+                  type="button"
+                  onClick={() => setDemoOverride((cur) => confirmNextDemoSwissTable(cur || demoBasePayload))}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-black text-emerald-200 ring-1 ring-emerald-400/40 hover:bg-emerald-500/30"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {pendingLife
+                    ? pendingLife.quick
+                      ? `Confirm Decks (${pendingLife.name} · ${pendingLife.readyCount}/${pendingLife.totalCount})`
+                      : `Confirm Life #${pendingLife.lifeNum} (${pendingLife.name})`
+                    : 'Confirm Match on Phones'}
+                </button>
+              );
+            })()}
 
             {demoStage === 'running' && demoMode === 'koth' && (
               <>

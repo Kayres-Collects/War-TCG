@@ -791,6 +791,55 @@ function Running({ code, game, results, actions, payouts, me, isHost, index, act
     );
   }
 
+  // When casting Life Mode to a TV, show phone confirmation for either Long Draft (per life) or Quick Draft (all decks)
+  const tvCastActive = actions.some((a) => a.type === 'lock' && a.data?.tvCastActive);
+  let tvLifePending = null;
+  let tvLifeQuick = null;
+  if (s.mode === 'life' && game.status === 'running' && st.rounds.length === 0 && tvCastActive) {
+    const rosterList = game.roster ?? [];
+    if (s.longDraft) {
+      const { draft } = dealLives(rosterList, game.pool ?? [], game.seed ?? 1);
+      const confirmedSteps = new Set();
+      for (const a of actions) {
+        if (a.type === 'lock' && a.data?.tvLifeReady && typeof a.data?.stepIdx === 'number') {
+          confirmedSteps.add(a.data.stepIdx);
+        }
+      }
+      const nextIdx = draft.findIndex((_, i) => !confirmedSteps.has(i));
+      if (nextIdx !== -1) {
+        const step = draft[nextIdx];
+        const deck = st.deckMap.get(step.key) ?? null;
+        const lifeNum = Math.floor(nextIdx / Math.max(1, rosterList.length)) + 1;
+        tvLifePending = { stepIdx: nextIdx, uid: step.uid, deck, lifeNum };
+      }
+    } else {
+      const confirmedUids = new Set();
+      for (const a of actions) {
+        if (a.type === 'lock' && a.data?.tvLifeAllReady) {
+          if (a.data.all) rosterList.forEach((p) => confirmedUids.add(p.uid));
+          else if (a.uid) confirmedUids.add(a.uid);
+        }
+      }
+      if (rosterList.length > 0 && confirmedUids.size < rosterList.length) {
+        const myKeys = st.lives?.[me] ?? [];
+        const myDeckNames = myKeys.map((k) => st.deckMap.get(k)?.name).filter(Boolean);
+        tvLifeQuick = {
+          iNeedConfirm: rosterList.some((p) => p.uid === me) && !confirmedUids.has(me),
+          readyCount: confirmedUids.size,
+          totalCount: rosterList.length,
+          myDeckNames
+        };
+      }
+    }
+  }
+
+  const confirmTvLife = (stepIdx) => {
+    sendAction(code, me, 'lock', 0, { tvLifeReady: true, stepIdx }).catch(() => {});
+  };
+  const confirmTvLifeQuick = (all = false) => {
+    sendAction(code, me, 'lock', 0, all ? { tvLifeAllReady: true, all: true } : { tvLifeAllReady: true }).catch(() => {});
+  };
+
   const liveCount = st.live.length;
   return (
     <>
@@ -798,6 +847,79 @@ function Running({ code, game, results, actions, payouts, me, isHost, index, act
         <p className="flex items-center gap-1.5 px-1 text-xs font-bold text-emerald-400">
           <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" /> Live · {liveCount} {liveCount === 1 ? 'table' : 'tables'} playing
         </p>
+      )}
+      {tvLifePending && tvLifePending.uid === me && (
+        <div className="flex items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-rose-500/20 via-ink-850 to-emerald-500/20 p-3.5 ring-2 ring-amber-400/70 shadow-lg animate-pop-in">
+          <div className="min-w-0">
+            <p className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-amber-300">
+              <Cast className="h-3.5 w-3.5" /> TV Life Draft · Life #{tvLifePending.lifeNum}
+            </p>
+            <p className="mt-0.5 truncate text-sm font-black text-white">
+              {tvLifePending.deck?.name ?? 'Your rolled deck'}
+            </p>
+            <p className="text-[11px] text-zinc-400">Grab your deck, then tap Confirm to roll the next player.</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => confirmTvLife(tvLifePending.stepIdx)}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2.5 text-xs font-black uppercase tracking-wide text-ink-950 shadow-md active:scale-95 transition"
+          >
+            <Check className="h-4 w-4 stroke-[3]" /> Got Deck
+          </button>
+        </div>
+      )}
+      {tvLifePending && tvLifePending.uid !== me && isHost && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl bg-ink-850/90 px-3.5 py-2.5 text-xs ring-1 ring-white/10">
+          <span className="min-w-0 truncate text-zinc-300">
+            <b className="text-amber-300">TV Draft:</b> Waiting for <b>{names.get(tvLifePending.uid)}</b> to grab{' '}
+            <b>{tvLifePending.deck?.name ?? `Life #${tvLifePending.lifeNum}`}</b>…
+          </span>
+          <button
+            type="button"
+            onClick={() => confirmTvLife(tvLifePending.stepIdx)}
+            className="shrink-0 rounded-lg bg-white/10 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:bg-white/20"
+          >
+            Confirm
+          </button>
+        </div>
+      )}
+      {tvLifeQuick && tvLifeQuick.iNeedConfirm && (
+        <div className="flex items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-rose-500/20 via-ink-850 to-emerald-500/20 p-3.5 ring-2 ring-amber-400/70 shadow-lg animate-pop-in">
+          <div className="min-w-0">
+            <p className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-amber-300">
+              <Cast className="h-3.5 w-3.5" /> TV Life Draft · Grab Your Decks
+            </p>
+            {tvLifeQuick.myDeckNames.length > 0 && (
+              <p className="mt-0.5 truncate text-sm font-black text-white">
+                {tvLifeQuick.myDeckNames.join(' · ')}
+              </p>
+            )}
+            <p className="text-[11px] text-zinc-400">
+              Grab your dealt decks, then confirm ({tvLifeQuick.readyCount}/{tvLifeQuick.totalCount} ready).
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => confirmTvLifeQuick(false)}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2.5 text-xs font-black uppercase tracking-wide text-ink-950 shadow-md active:scale-95 transition"
+          >
+            <Check className="h-4 w-4 stroke-[3]" /> Got Decks
+          </button>
+        </div>
+      )}
+      {tvLifeQuick && !tvLifeQuick.iNeedConfirm && isHost && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl bg-ink-850/90 px-3.5 py-2.5 text-xs ring-1 ring-white/10">
+          <span className="min-w-0 truncate text-zinc-300">
+            <b className="text-amber-300">TV Draft:</b> {tvLifeQuick.readyCount}/{tvLifeQuick.totalCount} players confirmed their decks…
+          </span>
+          <button
+            type="button"
+            onClick={() => confirmTvLifeQuick(true)}
+            className="shrink-0 rounded-lg bg-white/10 px-2.5 py-1 text-[11px] font-bold text-zinc-200 hover:bg-white/20"
+          >
+            Confirm All
+          </button>
+        </div>
       )}
       <div className="sticky top-[calc(env(safe-area-inset-top)+3.6rem)] z-10 grid grid-cols-3 gap-1 rounded-2xl bg-ink-800/95 p-1 ring-1 ring-white/10 backdrop-blur">
         {[
@@ -913,10 +1035,23 @@ export default function GameView({ code, onClose }) {
     };
   }, [canCast, code]);
 
+  const tvCastAnnouncedRef = useRef(false);
+
   useEffect(() => {
     if (!canCast || !game || !broadcasterRef.current) return;
     broadcasterRef.current.publish(serializeTvPayload({ code, game, players, results, actions }));
   }, [canCast, code, game, players, results, actions]);
+
+  useEffect(() => {
+    if (!canCast || !game || tvCastAnnouncedRef.current) return;
+    if (!castState.connected && !previewOpen) return;
+    if (actions.some((a) => a.type === 'lock' && a.data?.tvCastActive)) {
+      tvCastAnnouncedRef.current = true;
+      return;
+    }
+    tvCastAnnouncedRef.current = true;
+    sendAction(code, me, 'lock', 0, { tvCastActive: true }).catch(() => {});
+  }, [canCast, code, me, game, castState.connected, previewOpen, actions]);
 
   useEffect(() => {
     if (!isLgsGame) return;
