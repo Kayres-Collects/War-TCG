@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Crown, Loader2 } from 'lucide-react';
 import { playSfx } from '../lib/sfx';
 import { leaderGradient } from '../play/fxUtils';
