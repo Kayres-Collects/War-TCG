@@ -1,9 +1,32 @@
 // Release changelog displayed under General Settings → Changelog.
 // Add new releases to the top of CHANGELOG and bump APP_VERSION.
 
-export const APP_VERSION = '1.14';
+export const APP_VERSION = '1.15';
 
 export const CHANGELOG = [
+  {
+    version: '1.15',
+    date: 'Dec 25, 2026',
+    title: 'Google Cast & TV Broadcast Mode',
+    items: [
+      {
+        tag: 'New',
+        text: 'Google Cast & TV Broadcast Mode: hosts can cast Bracket, Swiss, King of the Hill, Life Mode, and Movie Night directly to a Google TV or second screen without changing the mobile experience. Every leader spin and lock-in waits for players to confirm on their phones, and the top-center match timer starts automatically once lock-ins finish.'
+      },
+      {
+        tag: 'New',
+        text: 'Animated Bracket TV: full Single-Elimination and Double-Elimination (Winners, Losers & Grand Finals) bracket trees with animated golden winner lines, Double-Elim loser drop-downs, Deck Pool leader rolls or BYOD lock-ins, a live tables view, and a Champion finale displaying the winner’s leaders.'
+      },
+      {
+        tag: 'New',
+        text: 'Swiss, King of the Hill, Life Mode & Movie Night TV: animated Swiss table-assignment shuffle that holds until the host starts the round; King of the Hill gliding crown draw, crackling lightning face-offs, and post-round crown transfer/defend animations; Life Mode per-player rolling draft (Long Draft) and instant all-player ready board (Quick Draft); plus Movie Night pre-round leader spins and lock-ins.'
+      },
+      {
+        tag: 'Improved',
+        text: 'Life Mode Even Deck Dealing: when the deck pool doesn’t divide evenly across all players, everyone now gets an equal number of lives and any leftover decks are randomly benched (in both Quick Draft and Long Draft), with a clear Lobby notice before starting.'
+      }
+    ]
+  },
   {
     version: '1.14',
     date: 'Dec 15, 2026',
